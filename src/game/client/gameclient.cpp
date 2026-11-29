@@ -533,6 +533,7 @@ void CGameClient::SyncFeatureProfile()
 		m_Avoid.OnReset();
 		m_ClassicAvoid.OnReset();
 		m_PilotBot.OnReset();
+		m_Tas.ResetFollowPath();
 		m_KrxAutoEdgeNew.OnReset();
 		m_RocketSave.OnReset();
 		m_Aimbot.OnReset();
@@ -648,7 +649,15 @@ void CGameClient::OnInput(const IInput::CEvent &Event)
 
 void CGameClient::OnDummySwap()
 {
-	m_LastDummyPacket = m_Controls.m_aLastData[!g_Config.m_ClDummy];
+	const int OldSlot = !g_Config.m_ClDummy;
+	m_KrxAutoEdgeNew.OnReset();
+	m_PilotBot.OnReset();
+	m_Tas.ResetFollowPath();
+	auto &OldInput = m_Controls.m_aInputData[OldSlot];
+	if(m_RocketSave.OwnsPendingFire(OldInput.m_Fire, m_aLocalIds[OldSlot], OldSlot))
+		OldInput.m_Fire = (OldInput.m_Fire + 1) & INPUT_STATE_MASK;
+	m_RocketSave.OnReset();
+	m_LastDummyPacket = m_Controls.m_aLastData[OldSlot];
 	if(g_Config.m_ClDummyResetOnSwitch)
 	{
 		int PlayerOrDummy = (g_Config.m_ClDummyResetOnSwitch == 2) ? g_Config.m_ClDummy : (!g_Config.m_ClDummy);

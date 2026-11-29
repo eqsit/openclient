@@ -7,6 +7,8 @@
 #include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 
+#include <generated/protocol7.h>
+
 #include <game/client/gameclient.h>
 #include <game/client/krx/msvc_sort.h>
 #include <game/client/krx/worker_pool.h>
@@ -335,13 +337,14 @@ namespace OpenKrx
 	{
 		Stop();
 		m_Done.store(false);
+		m_Slot = -1;
 		m_pInitial.reset();
 		m_pCollision.reset();
 		std::lock_guard Lock(m_Mutex);
 		m_vInputs.clear();
 		m_vPath.clear();
 		RestoreScanAim();
-		m_PausedForScan = false;
+		m_PausedScanSlot = -1;
 		m_ScanPosition = vec2(0.0f, 0.0f);
 	}
 
@@ -358,7 +361,7 @@ namespace OpenKrx
 			CNetObj_PlayerInput Base{};
 			const unsigned Workers = std::min<unsigned>(Settings.m_Actions, (unsigned)GameClient()->KrxEngine()->JobThreadCount());
 			CEvaluator Evaluator(World, m_Id, Field, Settings.m_LightTiles, Workers, GameClient()->KrxEngine());
-			for(int SearchTick = 0; SearchTick <= Settings.m_Ticks && !m_Cancel.load(); ++SearchTick)
+			for(int SearchTick = 0; SearchTick <= Settings.m_Ticks && !m_Cancel.load() && !m_StopAfterBatch.load(); ++SearchTick)
 			{
 				auto *pCharacter = World.GetCharacterById(m_Id);
 				if(!pCharacter)
@@ -501,12 +504,33 @@ namespace OpenKrx
 				OnReset();
 			return;
 		}
-		if(g_Config.m_AvoidAgentType != 3)
+		const int Slot = g_Config.m_ClDummy;
+		const int GateId = GameClient()->m_aLocalIds[Slot];
+		if(g_Config.m_AvoidAgentType != 3 ||
+			(m_Slot >= 0 && (m_Slot != Slot || (GateId >= 0 && GateId != m_Id))))
+		{
+			EndScanCamera();
+			// Discard a different agent's or tee's work before it can reach TAS.
+			// The worker checks cancellation inside a generation. Reap it later.
+			if(Running())
+				m_Cancel.store(true);
+			else if(m_Slot >= 0)
+				OnReset();
 			return;
+		}
+		if(Running() && !g_Config.m_AvoidFreeze)
+			m_StopAfterBatch.store(true);
+		if(m_Cancel.load() && m_Slot >= 0)
+		{
+			if(Running())
+				return;
+			OnReset();
+		}
+		if(m_Done.load())
+			EndScanCamera();
 		// The common agent dispatcher gates both new work and result publication.
 		// Temporary input/freeze gates preserve an already running search.
-		const int GateId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
-		const auto &GateInput = GameClient()->m_Controls.m_aInputData[g_Config.m_ClDummy];
+		const auto &GateInput = GameClient()->m_Controls.m_aInputData[Slot];
 		const auto *pGateCharacter = GateId >= 0 && GateId < MAX_CLIENTS ? GameClient()->KrxPredictedWorld().GetCharacterById(GateId) : nullptr;
 		if(Client()->State() != IClient::STATE_ONLINE || !pGateCharacter ||
 			!(GateInput.m_PlayerFlags & PLAYERFLAG_PLAYING) || GameClient()->m_Snap.m_SpecInfo.m_Active ||
@@ -526,6 +550,7 @@ namespace OpenKrx
 				GameClient()->m_Tas.ImportInputs(*m_pInitial, m_Id, m_vInputs);
 			}
 			g_Config.m_AvoidFreeze = 0;
+			m_Slot = -1;
 		}
 		const bool Enabled = g_Config.m_OpenKrxAvoidProvider == 0 && g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 3;
 		if(!Enabled)
@@ -536,7 +561,7 @@ namespace OpenKrx
 		const auto &Field = GameClient()->m_Tas.FlowField();
 		if(!Field.Ready())
 			return;
-		m_Id = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
+		m_Id = GateId;
 		const CGameWorld *pSource = GameClient()->m_Tas.Active() ? GameClient()->m_Tas.World() : &GameClient()->KrxPredictedWorld();
 		if(!pSource || !const_cast<CGameWorld *>(pSource)->GetCharacterById(m_Id))
 			return;
@@ -551,6 +576,9 @@ namespace OpenKrx
 		m_pInitial->RebindTuning(m_aSearchTuning.data());
 		m_pInitial->RebindCollision(m_pCollision.get());
 		m_pInitial->m_WorldConfig.m_KrxPrediction = true;
+		m_pInitial->m_WorldConfig.m_KrxCapturedAvoid = true;
+		m_pInitial->m_WorldConfig.m_KrxAvoidDeath = g_Config.m_AvoidLegitDeath;
+		m_pInitial->m_WorldConfig.m_KrxAvoidTeles = g_Config.m_AvoidLegitTeles;
 		m_pInitial->m_WorldConfig.m_KrxExplosionStrengthValid = true;
 		m_pInitial->m_WorldConfig.m_KrxExplosionStrength = GameClient()->m_aTuning[g_Config.m_ClDummy].m_ExplosionStrength;
 		const auto *pLocal = m_pInitial->GetCharacterById(m_Id);
@@ -586,7 +614,9 @@ namespace OpenKrx
 		}
 		Settings.m_LightTiles = g_Config.m_KrxFentLightTile != 0;
 		Settings.m_MouseRadius = GameClient()->m_Controls.GetMaxMouseDistance();
+		m_Slot = Slot;
 		m_Cancel.store(false);
+		m_StopAfterBatch.store(false);
 		m_Failed = false;
 		m_Running.store(true);
 		{
@@ -608,12 +638,33 @@ namespace OpenKrx
 		}
 	}
 
+	void CFent::ToggleScanPause(int Slot)
+	{
+		if(Client()->State() != IClient::STATE_ONLINE || (Slot != 0 && !Client()->DummyConnected()))
+			return;
+		if(Client()->IsSixup())
+		{
+			protocol7::CNetMsg_Cl_Say Msg;
+			Msg.m_Mode = protocol7::CHAT_ALL;
+			Msg.m_Target = -1;
+			Msg.m_pMessage = "/pause";
+			Client()->SendPackMsg(Slot, &Msg, MSGFLAG_VITAL, true);
+		}
+		else
+		{
+			CNetMsg_Cl_Say Msg;
+			Msg.m_Team = 0;
+			Msg.m_pMessage = "/pause";
+			Client()->SendPackMsg(Slot, &Msg, MSGFLAG_VITAL);
+		}
+	}
+
 	void CFent::EndScanCamera()
 	{
 		RestoreScanAim();
-		if(m_PausedForScan && Client()->State() == IClient::STATE_ONLINE)
-			GameClient()->m_Chat.SendChat(0, "/pause");
-		m_PausedForScan = false;
+		if(m_PausedScanSlot >= 0)
+			ToggleScanPause(m_PausedScanSlot);
+		m_PausedScanSlot = -1;
 	}
 
 	void CFent::UpdateScanCamera()
@@ -622,22 +673,25 @@ namespace OpenKrx
 			return;
 
 		std::lock_guard Lock(m_Mutex);
-		if(!g_Config.m_KrxFentSpectateScan || m_vPath.empty())
+		const int Slot = g_Config.m_ClDummy;
+		if(!g_Config.m_KrxFentSpectateScan || g_Config.m_AvoidAgentType != 3 || !g_Config.m_AvoidFreeze ||
+			!Running() || m_Done.load() || m_Cancel.load() || m_vPath.empty() || Slot != m_Slot)
 		{
 			EndScanCamera();
 			return;
 		}
-		if(!m_PausedForScan)
+		if(m_PausedScanSlot < 0)
 		{
-			GameClient()->m_Chat.SendChat(0, "/pause");
-			m_PausedForScan = true;
+			if(GameClient()->m_Snap.m_SpecInfo.m_Active)
+				return;
+			ToggleScanPause(Slot);
+			m_PausedScanSlot = Slot;
 		}
 		if(GameClient()->m_Snap.m_SpecInfo.m_Active)
 		{
 			const vec2 Position = m_vPath.back().m_Position;
 			if(Position != vec2(0, 0))
 			{
-				const int Slot = g_Config.m_ClDummy;
 				if(m_ScanAimSlot != Slot)
 				{
 					RestoreScanAim();
