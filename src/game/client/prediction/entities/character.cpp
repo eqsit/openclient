@@ -313,7 +313,7 @@ void CCharacter::FireWeapon()
 	{
 	case WEAPON_HAMMER:
 	{
-		m_LastHammerHitClientId = -1;
+		ClearLastHammerHitClientId();
 		if(m_Core.m_HammerHitDisabled)
 			break;
 
@@ -373,6 +373,7 @@ void CCharacter::FireWeapon()
 				GetCid(), m_Core.m_ActiveWeapon);
 			pTarget->Unfreeze();
 			m_LastHammerHitClientId = pTarget->GetCid();
+			m_LastHammerHitTick = GameWorld()->GameTick();
 
 			Hits++;
 
@@ -1522,6 +1523,7 @@ void CCharacter::AntiPingInterference(int ClientId, bool DisallowReset, bool Has
 
 void CCharacter::ResetPrediction()
 {
+	ClearLastHammerHitClientId();
 	SetSolo(false);
 	SetSuper(false);
 	m_Core.m_EndlessHook = false;

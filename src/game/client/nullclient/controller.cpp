@@ -45,7 +45,7 @@ namespace OpenKrx::NullClient
 			const bool Switch = Immediate && Settings.m_AutoWeapon;
 			const bool Grenade = ActiveWeapon >= 0 && Settings.m_Grenade && (ActiveWeapon == WEAPON_GRENADE || (Switch && pCharacter->GetWeaponGot(WEAPON_GRENADE) && pCharacter->GetWeaponAmmo(WEAPON_GRENADE) != 0));
 			const bool Hammer = ActiveWeapon >= 0 && Settings.m_Hammer && (ActiveWeapon == WEAPON_HAMMER || (Switch && pCharacter->GetWeaponGot(WEAPON_HAMMER) && pCharacter->GetWeaponAmmo(WEAPON_HAMMER) != 0));
-			const auto Target = RocketTarget ? World.NearestRocketThreat() : World.NearestCharacter(120.0f);
+			const auto Target = RocketTarget ? World.NearestRocketThreat() : World.NearestCharacter(120.0f, Settings.m_PartnerId);
 			AddWeaponCandidates(vMoves, vPoints, World.Position(), Grenade, Hammer ? Target : std::nullopt, CanJump, ActiveWeapon, pCharacter->DiagnosticReloadTimer());
 		}
 		m_Planner.SetCandidates(std::move(vMoves));
@@ -568,11 +568,15 @@ namespace OpenKrx::NullClient
 		const bool OwnImpulse = Frame.m_Tick - m_LastOwnProjectile < 2 || RecentAttack;
 		const bool SelfAcceleration = OwnImpulse || pCharacter->Core()->m_HookState == HOOK_FLYING || pCharacter->Core()->m_HookState == HOOK_GRABBED || JumpChanged;
 		vec2 HookerPosition;
-		const int Hooker = World.IncomingHooker(&HookerPosition);
+		const int Hooker = World.IncomingHooker(&HookerPosition, Settings.m_PartnerId);
 		if(Hooker != m_CounterHooker)
 			m_CounterLocked = false;
 		m_CounterHooker = Hooker;
-		const bool ShockKnockback = Shock >= 6.0f && Speed > PreviousSpeed && !SelfAcceleration;
+		const auto *pPartner = World.World().GetCharacterById(Settings.m_PartnerId);
+		const bool PartnerImpulse = pPartner && pPartner->GetLastHammerHitClientId() == pCharacter->GetCid() &&
+			pPartner->GetLastHammerHitTick() >= 0 &&
+			static_cast<unsigned>(Frame.m_Tick) - static_cast<unsigned>(pPartner->GetLastHammerHitTick()) <= 3U;
+		const bool ShockKnockback = Shock >= 6.0f && Speed > PreviousSpeed && !SelfAcceleration && !PartnerImpulse;
 		const bool UnderPull = Hooker >= 0 || ShockKnockback;
 		if(OwnImpulse)
 			m_LastKnockback = -1000;

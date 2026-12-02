@@ -16,6 +16,7 @@ namespace OpenKrx::NullClient
 		int m_Mode = MODE_GOD;
 		int m_LegitHook = 0;
 		int m_Dummy = 0;
+		int m_PartnerId = -1;
 		int m_Horizon = 40;
 		int m_React = 15;
 		int m_PlanHorizon = 10;

@@ -48,6 +48,7 @@ namespace OpenKrx
 		// Called once at the end of the original SnapInput pipeline, before send.
 		bool ProcessInput();
 		CNetObj_PlayerInput NetworkInput() const;
+		const CNetObj_PlayerInput *PlaybackInput(int Slot, int Tick) const;
 		bool Active() const;
 		CGameWorld *World();
 		CGameWorld *RenderWorld();
@@ -99,6 +100,7 @@ namespace OpenKrx
 		int NullTasCursor() const { return static_cast<int>(m_NullTas.m_Tick); }
 		void SeekNullTas(size_t Tick, bool UpdatePositions = false);
 		void LeaveNullTasProfile();
+		void SuspendKrxTasProfile(bool SwitchReplay);
 		bool ProcessNullTasInput(const CNetObj_PlayerInput &Raw, const CNetObj_PlayerInput &Last, CNetObj_PlayerInput &Packet);
 
 	private:
@@ -144,6 +146,13 @@ namespace OpenKrx
 		void RenderNullTas();
 
 		CReplay m_Replay;
+		struct CSuspendedReplay
+		{
+			CReplay m_Replay;
+			std::array<int, 2> m_aIds{-1, -1}, m_aInputSlots{0, 1};
+			int m_StartTick = 0, m_FinishTick = 0, m_FinishDuration = 0;
+		};
+		CSuspendedReplay m_SuspendedReplay;
 		std::unique_ptr<CGameWorld> m_pWorld, m_pPreviousWorld, m_pInitialWorld;
 		std::vector<std::shared_ptr<CGameWorld>> m_vWorlds;
 		std::vector<size_t> m_vSnapshotBytes;

@@ -32,39 +32,61 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		return;
 	}
 	// Whole-client profiles: the selector is outside every provider's pages.
-	static CButtonContainer s_aProfiles[2];
+	static CButtonContainer s_aProfiles[std::size(OpenKrx::PROFILE_NAMES)];
 	CUIRect ProfileBar, ProfileButton;
 	MainView.HSplitTop(28.0f, &ProfileBar, &MainView);
-	const char *apProfiles[] = {"KRX", "NullClient"};
-	for(int Profile = 0; Profile < 2; ++Profile)
+	for(size_t Profile = 0; Profile < std::size(OpenKrx::PROFILE_NAMES); ++Profile)
 	{
-		ProfileBar.VSplitLeft(MainView.w / 2, &ProfileButton, &ProfileBar);
-		if(DoButton_MenuTab(&s_aProfiles[Profile], apProfiles[Profile],
-			g_Config.m_OpenKrxAvoidProvider == Profile, &ProfileButton, IGraphics::CORNER_ALL))
+		ProfileBar.VSplitLeft(MainView.w / std::size(OpenKrx::PROFILE_NAMES), &ProfileButton, &ProfileBar);
+		if(DoButton_MenuTab(&s_aProfiles[Profile], OpenKrx::PROFILE_NAMES[Profile],
+			g_Config.m_OpenKrxAvoidProvider == static_cast<int>(Profile), &ProfileButton, IGraphics::CORNER_ALL))
 			GameClient()->SetFeatureProfile(Profile);
 	}
 	MainView.HSplitTop(8.0f, nullptr, &MainView);
-	if(g_Config.m_OpenKrxAvoidProvider == 1)
+	if(OpenKrx::NullProfileActive())
 	{
 		RenderSettingsNullClient(MainView);
 		return;
 	}
-	static CButtonContainer s_aTabs[6];
-	const char *const apTabs[] = {"Aimbot", "Misc", "Visuals & HUD", "Avoid", "TAS", "Settings"};
+	const bool Nrx = OpenKrx::NrxProfileActive();
+	constexpr int DummyTab = 6;
+	const char *const apTabs[] = {"Aimbot", "Misc", "Visuals & HUD", "Avoid", "TAS", "Settings", "Dummy"};
+	constexpr int aTabOrder[] = {0, 1, DummyTab, 2, 3, 4, 5};
+	static CButtonContainer s_aTabs[std::size(apTabs)];
 	CUIRect Tabs, Button;
 	MainView.HSplitTop(20.0f, &Tabs, &MainView);
-	const float TabWidth = Tabs.w / 6.0f;
-	g_Config.m_KrxMenuTab = std::clamp(g_Config.m_KrxMenuTab, 0, 5);
-	for(int Index = 0; Index < 6; ++Index)
+	const float TabWidth = Tabs.w / (Nrx ? std::size(apTabs) : DummyTab);
+	g_Config.m_KrxMenuTab = std::clamp(g_Config.m_KrxMenuTab, 0, Nrx ? DummyTab : DummyTab - 1);
+	for(const int Index : aTabOrder)
 	{
+		if(Index == DummyTab && !Nrx)
+			continue;
 		Tabs.VSplitLeft(TabWidth, &Button, &Tabs);
-		// 2482d0 uses the constructor's masks {5, 0, 0, 0, 0, 10}:
-		// only the outside ends of the strip are rounded, at radius 4.
+		// Match the KRX strip, with rounded corners at the two ends.
 		const int Corners = Index == 0 ? IGraphics::CORNER_L : Index == 5 ? IGraphics::CORNER_R : IGraphics::CORNER_NONE;
 		if(DoButton_MenuTab(&s_aTabs[Index], Localize(apTabs[Index]), g_Config.m_KrxMenuTab == Index, &Button,
 			   Corners, nullptr, nullptr, nullptr, nullptr, 4.0f))
 			g_Config.m_KrxMenuTab = Index;
 	}
+	if(Nrx && g_Config.m_KrxMenuTab == 0)
+	{
+		RenderSettingsNullClient(MainView, ENrxSettings::AIMBOT);
+		return;
+	}
+	static bool s_NrxWarlist = false;
+	if(Nrx && g_Config.m_KrxMenuTab == DummyTab)
+	{
+		CUIRect Navigation;
+		MainView.HSplitTop(6.0f, nullptr, &MainView);
+		MainView.HSplitTop(20.0f, &Navigation, &MainView);
+		Navigation.VSplitRight(100.0f, nullptr, &Navigation);
+		static CButtonContainer s_Warlist;
+		if(DoButton_Menu(&s_Warlist, Localize(s_NrxWarlist ? "Back" : "Warlist"), 0, &Navigation))
+			s_NrxWarlist = !s_NrxWarlist;
+		RenderSettingsNullClient(MainView, s_NrxWarlist ? ENrxSettings::WARLIST : ENrxSettings::DUMMY);
+		return;
+	}
+	s_NrxWarlist = false;
 	if(g_Config.m_KrxMenuTab == 3)
 	{
 		// Original Avoid page has a 20-unit agent dropdown after two 2-unit gaps.
@@ -73,8 +95,17 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		static CUi::SDropDownState s_AgentDropDown;
 		static CScrollRegion s_AgentDropDownScroll;
 		s_AgentDropDown.m_SelectionPopupContext.m_pScrollRegion = &s_AgentDropDownScroll;
-		const char *apAgents[] = {"Basic", "Legit", "Blatant", "Fent Bot", "Pilot Bot"};
-		const int Agent = Ui()->DoDropDown(&Button, std::clamp(g_Config.m_AvoidAgentType, 0, 4), apAgents, 5, s_AgentDropDown);
+		const char *apAgents[] = {"Basic", "Legit", "Blatant", "Fent Bot", "Pilot Bot", Localize("Fly mode")};
+		constexpr int FlyAgent = 5;
+		const int Previous = OpenKrx::NrxFlySelected() ? FlyAgent : std::clamp(g_Config.m_AvoidAgentType, 0, 4);
+		const int Agent = Ui()->DoDropDown(&Button, Previous, apAgents, Nrx ? 6 : 5, s_AgentDropDown);
+		if(Agent != Previous && Nrx)
+			g_Config.m_NrxFlySelected = Agent == FlyAgent;
+		if(Agent == FlyAgent)
+		{
+			RenderSettingsNullClient(MainView, ENrxSettings::FLY);
+			return;
+		}
 		if(Agent != g_Config.m_AvoidAgentType)
 		{
 			g_Config.m_AvoidAgentType = Agent;
@@ -201,6 +232,14 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		Value = Ui()->DoDropDown(&Row, Value, ppNames, Count, s_aDropDowns[Index]);
 	};
 	const auto Key = [&](int Index, const char *pLabel, const char *pCommand, const char *pLegacyCommand = nullptr) {
+		char aNrxCommand[160];
+		if(Nrx && (str_startswith(pCommand, "toggle krx_") || str_startswith(pCommand, "+toggle krx_")))
+		{
+			const char *pSpace = str_find(pCommand, " ");
+			str_format(aNrxCommand, sizeof(aNrxCommand), "%.*s nlrx_%s", static_cast<int>(pSpace - pCommand), pCommand, pSpace + 1);
+			pCommand = aNrxCommand;
+			pLegacyCommand = nullptr;
+		}
 		static CButtonContainer s_aKeys[24], s_aClear[24];
 		CBindSlot Current = EMPTY_BIND_SLOT;
 		for(int Modifier = 0; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
@@ -478,7 +517,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				Check(g_Config.m_KrxGhostMoveHookClosest, "Hook closest", false, "Makes it so you hook the closest tee, others don't see you changing aim at all and the hook is invisible to them");
 			}
 		}
-		if(Card(Right, g_Config.m_KrxDummyFly ? 105.0f : 65.0f, "Dummy Fly"))
+		if(!Nrx && Card(Right, g_Config.m_KrxDummyFly ? 105.0f : 65.0f, "Dummy Fly"))
 		{
 			Check(g_Config.m_KrxDummyFly, "Enable", false, "The dummy becomes your hammer-fly partner");
 			if(g_Config.m_KrxDummyFly)

@@ -264,6 +264,14 @@ class CConfigManager : public IConfigManager
 	std::vector<SConfigVariable *> m_vpAllVariables;
 	std::vector<SConfigVariable *> m_vpGameVariables;
 	std::vector<const char *> m_vpUnknownCommands;
+	struct SNrxVariable
+	{
+		SConfigVariable *m_pBase;
+		SConfigVariable *m_pNrx;
+	};
+	std::vector<SNrxVariable> m_vNrxVariables;
+	CConfig m_NrxConfig{};
+	bool m_NrxSettingsActive = false;
 	CHeap m_ConfigHeap;
 
 	static void Con_Reset(IConsole::IResult *pResult, void *pUserData);
@@ -276,6 +284,7 @@ public:
 	void Init() override;
 	void Reset(const char *pScriptName) override;
 	void ResetGameSettings() override;
+	void SetNrxSettingsActive(bool Active) override;
 	void SetReadOnly(const char *pScriptName, bool ReadOnly) override;
 	void SetGameSettingsReadOnly(bool ReadOnly) override;
 	bool Save() override;

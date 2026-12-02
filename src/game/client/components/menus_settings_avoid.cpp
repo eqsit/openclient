@@ -5,6 +5,7 @@
 #include <base/str.h>
 
 #include <engine/font_icons.h>
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 
 #include <game/client/components/key_binder.h>
@@ -102,7 +103,9 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	if(Card(Left, 90.0f, "Hotkeys", Body))
 	{
 		static const char *const apLabels[] = {"Auto Drag", "Track Point"};
-		static const char *const apCommands[] = {"+toggle krx_avoid_tile_auto_drag 1 0", "toggle krx_avoid_tile_track_points 1 0"};
+		static const char *const apKrxCommands[] = {"+toggle krx_avoid_tile_auto_drag 1 0", "toggle krx_avoid_tile_track_points 1 0"};
+		static const char *const apNrxCommands[] = {"+toggle nlrx_krx_avoid_tile_auto_drag 1 0", "toggle nlrx_krx_avoid_tile_track_points 1 0"};
+		const auto &apCommands = OpenKrx::NrxProfileActive() ? apNrxCommands : apKrxCommands;
 		static CButtonContainer s_aKeyButtons[2], s_aClearButtons[2];
 		for(int Index = 0; Index < 2; ++Index)
 		{

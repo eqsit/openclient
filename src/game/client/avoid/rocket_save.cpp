@@ -5,6 +5,7 @@
 #include <base/vmath.h>
 
 #include <engine/serverbrowser.h>
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 
 #include <game/client/gameclient.h>
@@ -505,7 +506,7 @@ namespace OpenKrx
 
 	CNetObj_PlayerInput CRocketSave::AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, bool ManualJump)
 	{
-		if(g_Config.m_OpenKrxAvoidProvider == 1)
+		if(NullProfileActive())
 		{
 			if(m_GeneratedFire >= 0 && Input.m_Fire == m_GeneratedFire && (Input.m_Fire & 1))
 				Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;

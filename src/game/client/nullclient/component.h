@@ -25,6 +25,7 @@ namespace OpenKrx::NullClient
 	{
 		void RenderVisuals();
 		void RenderWeaponLines();
+		void RenderAimbot();
 		struct CRescueSnapshot
 		{
 			std::vector<CRescuePath> m_vPaths;
@@ -49,9 +50,9 @@ namespace OpenKrx::NullClient
 		CFly m_Fly;
 		CAimbot m_Aimbot;
 		CSerial m_Serial;
-		CWarlist m_Warlist;
+		CWarlist m_Warlist, m_NrxWarlist;
 		CReports m_Reports;
-		CNetObj_PlayerInput ApplyAvoid(CNetObj_PlayerInput Input, int Slot);
+		CNetObj_PlayerInput ApplyAvoid(CNetObj_PlayerInput Input, int Slot, CGameWorld &Source, const CCharacter *pAuthoritative);
 		std::array<CController, 2> m_aControllers;
 		std::vector<CProjectilePath> m_vShotPaths;
 		int m_ShotPathTick = -1;
@@ -63,12 +64,17 @@ namespace OpenKrx::NullClient
 		std::array<CNetObj_PlayerInput, 2> m_aRaw{};
 		std::array<int, 2> m_aClientIds{-1, -1};
 		bool m_WasSelected = false;
+		int m_NrxSerialFire = 0;
+		std::unique_ptr<CCollision> m_pNrxDummyCollision;
+		int m_NrxDummyDoorVersion = -1;
+		CSettings SlotSettings(int Slot) const;
+		void ResetAvoidSlot(int Slot);
 		void SynchronizeSlot();
 
 	public:
 		int Sizeof() const override { return sizeof(*this); }
 		void OnReset() override;
-		void OnInit() override { m_Warlist.Load(Storage()); }
+		void OnInit() override;
 		void OnRender() override;
 		void OnConsoleInit() override;
 		void OnMessage(int MsgId, void *pRawMsg) override;
@@ -81,26 +87,25 @@ namespace OpenKrx::NullClient
 		void OpenProfileFolder();
 		CNetObj_PlayerInput SimulationInput(int Slot) const;
 		bool DummyLaserReady(int Slot);
+		void ResetNrxRoles();
+		bool NrxFlyActive() const;
+		CNetObj_PlayerInput ApplyNrxFly(CNetObj_PlayerInput Input, int Slot);
+		CNetObj_PlayerInput ApplyNrxAim(CNetObj_PlayerInput Input, int Slot, bool AimReserved);
+		bool NrxAimPreservesSafety(const CNetObj_PlayerInput &Base, const CNetObj_PlayerInput &Aimed, int Slot) const;
+		void ClearAimTarget() { m_Aimbot.ClearTarget(); }
+		CNetObj_PlayerInput ApplyNrxDummy(CNetObj_PlayerInput Input, int Slot, bool LaserReady, bool Hammer);
 		CNetObj_PlayerInput Apply(CNetObj_PlayerInput Input, int Slot, bool SkipDummySerial = false, bool *pDummyLaserApplied = nullptr);
 		bool Selected() const;
 		bool HasRescueCalculation() const { return m_SavedRescue.has_value(); }
 		bool ForceFakeAimSend(int Slot) const { return m_Helpers.ForceSend(Slot); }
 		const CAimbot &Aimbot() const { return m_Aimbot; }
-		CWarlist &Warlist() { return m_Warlist; }
-		bool SaveWarlist() { return m_Warlist.Save(Storage()); }
+		CWarlist &Warlist();
+		bool SaveWarlist();
 		bool HandleWarlistCommand(const char *pLine);
 		bool VisibleAim(int Slot, vec2 &Aim) const { return m_Helpers.VisibleAim(Slot, Aim); }
 		const CController &Controller(int Slot) const { return m_aControllers[Slot]; }
 		void ConfigurePrediction(CGameWorld &World) const;
-		void CancelWeaponReturn(int Slot)
-		{
-			if(!Selected() || Slot < 0 || Slot > 1)
-				return;
-			m_aControllers[Slot].Output().m_RestoreWeapon = -1;
-			m_aNativeReturn[Slot].Reset();
-			m_aWeaponRestore[Slot].Reset();
-			m_aRestoreProbeTicks[Slot] = -1;
-		}
+		void CancelWeaponReturn(int Slot);
 	};
 }
 

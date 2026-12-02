@@ -366,10 +366,10 @@ public:
 
 	CInputTiming GetInputTiming(int Conn) const override;
 	int GetPredictionTime() override;
-	CSnapItem SnapGetItem(int SnapId, int Index) const override;
+	CSnapItem SnapGetItem(int SnapId, int Index, int Conn = -1) const override;
 	int GetPredictionTick() override;
-	const void *SnapFindItem(int SnapId, int Type, int Id) const override;
-	int SnapNumItems(int SnapId) const override;
+	const void *SnapFindItem(int SnapId, int Type, int Id, int Conn = -1) const override;
+	int SnapNumItems(int SnapId, int Conn = -1) const override;
 	void SnapSetStaticsize(int ItemType, int Size) override;
 	void SnapSetStaticsize7(int ItemType, int Size) override;
 

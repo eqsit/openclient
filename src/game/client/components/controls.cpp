@@ -35,10 +35,16 @@ static void CopyInputCounters(CNetObj_PlayerInput &Dummy, const CNetObj_PlayerIn
 	Dummy.m_PrevWeapon = static_cast<unsigned>(Dummy.m_PrevWeapon) + Current.m_PrevWeapon - Previous.m_PrevWeapon;
 }
 
+static bool SharesAim(const CNetObj_PlayerInput &Before, const CNetObj_PlayerInput &After)
+{
+	return Before.m_TargetX == After.m_TargetX && Before.m_TargetY == After.m_TargetY &&
+		Before.m_Hook == After.m_Hook && Before.m_Fire == After.m_Fire && Before.m_WantedWeapon == After.m_WantedWeapon;
+}
+
 static OpenKrx::CAimbotSettings CurrentKrxAimbotSettings()
 {
 	OpenKrx::CAimbotSettings S;
-	S.m_Enabled = g_Config.m_KrxAimbot;
+	S.m_Enabled = !OpenKrx::NrxProfileActive() && g_Config.m_KrxAimbot;
 	S.m_AutoHook = g_Config.m_KrxAimbotAutoHookKey;
 	S.m_AutoShoot = g_Config.m_KrxAimbotAutoShootKey;
 	S.m_PerfectSilent = g_Config.m_KrxAimbotPerfectSilent;
@@ -82,6 +88,7 @@ void CControls::OnReset()
 void CControls::ResetInput(int Dummy)
 {
 	m_aPhysicalHook[Dummy] = 0;
+	m_aPhysicalFire[Dummy] = false;
 	m_PhysicalJump = 0;
 	m_ManualJumpConsumed = false;
 	m_aLastData[Dummy].m_Direction = 0;
@@ -142,6 +149,8 @@ void CControls::ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData)
 
 	int *pVariable = pState->m_apVariables[g_Config.m_ClDummy];
 	const int Stroke = pResult->GetInteger(0);
+	if(pVariable == &pState->m_pControls->m_aInputData[g_Config.m_ClDummy].m_Fire)
+		pState->m_pControls->m_aPhysicalFire[g_Config.m_ClDummy] = Stroke != 0;
 	unsigned Counter = *pVariable;
 	if(static_cast<int>(Counter & 1U) != Stroke)
 	{
@@ -300,6 +309,21 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 int CControls::SnapInput(int *pData)
 {
 	OpenKrx::NullClient::CScopedInputRestore NullInputRestore;
+	OpenKrx::NullClient::CScopedInputRestore NrxInputRestore;
+	const bool NrxFlySelected = OpenKrx::NrxFlySelected();
+	const bool NrxFlyActive = NrxFlySelected && GameClient()->m_NullClient.NrxFlyActive();
+	if(m_NrxFlyWasSelected != NrxFlySelected || m_NrxFlyWasActive != NrxFlyActive)
+	{
+		m_NrxFlyWasSelected = NrxFlySelected;
+		m_NrxFlyWasActive = NrxFlyActive;
+		GameClient()->m_Avoid.OnReset();
+		GameClient()->m_ClassicAvoid.OnReset();
+		GameClient()->m_PilotBot.OnReset();
+		m_aKrxInput[0] = {};
+		const int Slot = g_Config.m_ClDummy;
+		m_aInputData[Slot].m_Hook = m_aPhysicalHook[Slot];
+		m_aInputData[Slot].m_Jump = m_PhysicalJump && !m_ManualJumpConsumed;
+	}
 	// 23e670 -> 2f7650: playback bypasses the live input/bot pipeline and
 	// always supplies a full input, including unchanged frames.
 	if(OpenKrx::KrxProfileActive() && g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay)
@@ -506,74 +530,117 @@ int CControls::SnapInput(int *pData)
 			// running it after SnapInput can skip a necessary rescue packet.
 			const int KrxSlot = g_Config.m_ClDummy;
 			const int KrxClientId = GameClient()->m_aLocalIds[KrxSlot];
+			auto &KrxInput = m_aInputData[KrxSlot];
+			const auto ManualInput = KrxInput;
+			const bool Nrx = OpenKrx::NrxProfileActive();
+			const bool Fly = NrxFlyActive;
 			// The reference reads the authoritative world here. HookTick from the
 			// prediction can be ahead by several ticks and release the hook early.
 			CCharacter *pKrxCharacter = GameClient()->m_GameWorld.GetCharacterById(KrxClientId);
 			const CCharacterCore *pKrxCore = pKrxCharacter ? pKrxCharacter->Core() : nullptr;
 			GameClient()->m_PreTasVisuals.PredictTrajectory();
-			m_aKrxInput[0].ApplyMoonwalk(m_aInputData[KrxSlot], m_aLastData[KrxSlot],
-				m_aInputDirectionLeft[KrxSlot] != 0, m_aInputDirectionRight[KrxSlot] != 0, g_Config.m_KrxMoonwalk);
-			GameClient()->m_KrxMovementPreTas.GhostMove(m_aInputData[KrxSlot]);
-			m_aInputData[KrxSlot] = GameClient()->m_MediumBots.HookRide(GameClient(), m_aInputData[KrxSlot]);
-			m_aInputData[KrxSlot] = GameClient()->m_MediumBots.HookNearest(GameClient(), m_aInputData[KrxSlot]);
-			GameClient()->m_KrxMisc.BeforeAvoid(GameClient());
-			m_aKrxInput[0].ApplyAutoFire(m_aInputData[KrxSlot], g_Config.m_KrxAutoFire);
-			m_aKrxInput[0].ApplyAutoRehook(m_aInputData[KrxSlot],
-				pKrxCore ? pKrxCore->HookedPlayer() : -1, pKrxCore ? pKrxCore->m_HookTick : 0,
-				g_Config.m_KrxAutoRehook, pKrxCharacter != nullptr);
-			GameClient()->m_RescueBots.AdjustDummyFly(GameClient());
-			GameClient()->m_KrxMiscPreTas.VoteBeforeHookSpam();
-			m_aKrxInput[0].ApplyHookSpam(m_aInputData[KrxSlot], g_Config.m_KrxHookSpam);
-			m_aInputData[KrxSlot] = GameClient()->m_RescueBots.AdjustAutoShotgun(GameClient(), m_aInputData[KrxSlot], KrxClientId);
-			m_aInputData[KrxSlot] = GameClient()->m_MediumBots.JetRide(GameClient(), m_aInputData[KrxSlot]);
-			m_aInputData[KrxSlot] = GameClient()->m_RescueBots.AdjustAutoAled(GameClient(), m_aInputData[KrxSlot], KrxClientId);
-			GameClient()->m_KrxAutoEdgeNew.AutoEdge(m_aInputData[KrxSlot]);
-			GameClient()->m_MediumVisuals.UpdateIdentity();
-			GameClient()->m_KrxMiscPreTas.BeforeInput();
-			// AutoDrag uses current settings and the current Avoid snapshot.
-			auto AimbotSettings = CurrentKrxAimbotSettings();
-			GameClient()->m_Aimbot.SetSettings(AimbotSettings);
-			TracePipelineStart = g_Config.m_AvoidDebug ? time_get_nanoseconds().count() : 0;
-			TraceRaw = m_aInputData[g_Config.m_ClDummy];
-			TraceEvaluated = true;
-			m_aInputData[g_Config.m_ClDummy] = GameClient()->m_Avoid.AdjustInput(
-				GameClient(), m_aInputData[g_Config.m_ClDummy],
-				GameClient()->m_aLocalIds[g_Config.m_ClDummy], m_aMousePos[g_Config.m_ClDummy], m_aPhysicalHook[g_Config.m_ClDummy] != 0);
-			TraceAvoid = m_aInputData[g_Config.m_ClDummy];
-			m_aInputData[KrxSlot] = GameClient()->m_PilotBot.AdjustInput(GameClient(), m_aInputData[KrxSlot], KrxClientId);
-			m_aInputData[KrxSlot] = GameClient()->m_ClassicAvoid.AdjustInput(GameClient(), m_aInputData[KrxSlot], KrxClientId);
-			// The coordinator runs Avoid before the main aimbot. AutoDrag above
-			// has already selected and checked its own Avoid snapshot.
-			// Preserve that order before fake aim and the later Rocket Save pass.
-			const auto AimDecision = GameClient()->m_Aimbot.AdjustInput(GameClient(), m_aInputData[KrxSlot], KrxClientId, m_aMousePos[KrxSlot], AimbotSettings);
-			m_aInputData[KrxSlot] = AimDecision.m_Input;
-			if(AimDecision.m_ChangeVisibleAim)
-				m_aMousePos[KrxSlot] = AimDecision.m_VisibleAim;
-			m_aInputData[KrxSlot] = GameClient()->m_MediumBots.FakeAim(GameClient(), m_aInputData[KrxSlot]);
-			GameClient()->m_KrxMisc.AfterAvoid(GameClient());
-			m_aInputData[KrxSlot] = GameClient()->m_RescueBots.AdjustAutoUnfreeze(GameClient(), m_aInputData[KrxSlot], KrxClientId);
-			m_aInputData[KrxSlot] = GameClient()->m_MediumBots.Balance(GameClient(), m_aInputData[KrxSlot]);
-			// Original 26d2d0 applies PixelWalk and QuickStop after Avoid.
-			bool KrxGrounded = false;
-			if(g_Config.m_KrxQuickStop && g_Config.m_KrxQuickStopGrounded && KrxClientId >= 0 && KrxClientId < MAX_CLIENTS)
+			if(Fly)
 			{
-				const vec2 Pos = GameClient()->m_aClients[KrxClientId].m_Predicted.m_Pos;
-				KrxGrounded = Collision()->CheckPoint(round_to_int(Pos.x + 14.0f), round_to_int(Pos.y + 19.0f)) ||
-					      Collision()->CheckPoint(round_to_int(Pos.x - 14.0f), round_to_int(Pos.y + 19.0f)) ||
-					      (Collision()->GetMoveRestrictions(Pos + vec2(0, 18.0f), 0.0f) & CANTMOVE_DOWN);
+				GameClient()->m_KrxMisc.BeforeAvoid(GameClient());
+				NrxInputRestore.Capture(KrxInput);
+				KrxInput = GameClient()->m_NullClient.ApplyNrxFly(KrxInput, KrxSlot);
+				GameClient()->m_NullClient.ClearAimTarget();
 			}
-			const bool KrxCanBrake = pKrxCharacter && Client()->State() == IClient::STATE_ONLINE &&
-						 (m_aInputData[KrxSlot].m_PlayerFlags & PLAYERFLAG_PLAYING) && !GameClient()->m_Snap.m_SpecInfo.m_Active &&
-						 !OpenKrx::IsKrxCharacterFrozen(GameClient(), KrxClientId);
-			m_aKrxInput[0].ApplyLate(m_aInputData[KrxSlot], GameClient()->m_PredictedChar.m_Vel.x,
-				KrxCanBrake, KrxGrounded, g_Config.m_KrxPixelWalk, g_Config.m_KrxQuickStop, g_Config.m_KrxQuickStopGrounded);
+			else
+			{
+				m_aKrxInput[0].ApplyMoonwalk(m_aInputData[KrxSlot], m_aLastData[KrxSlot],
+					m_aInputDirectionLeft[KrxSlot] != 0, m_aInputDirectionRight[KrxSlot] != 0, g_Config.m_KrxMoonwalk);
+				GameClient()->m_KrxMovementPreTas.GhostMove(m_aInputData[KrxSlot]);
+				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.HookRide(GameClient(), m_aInputData[KrxSlot]);
+				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.HookNearest(GameClient(), m_aInputData[KrxSlot]);
+				GameClient()->m_KrxMisc.BeforeAvoid(GameClient());
+				m_aKrxInput[0].ApplyAutoFire(m_aInputData[KrxSlot], g_Config.m_KrxAutoFire);
+				m_aKrxInput[0].ApplyAutoRehook(m_aInputData[KrxSlot],
+					pKrxCore ? pKrxCore->HookedPlayer() : -1, pKrxCore ? pKrxCore->m_HookTick : 0,
+					g_Config.m_KrxAutoRehook, pKrxCharacter != nullptr);
+				if(!Nrx || GameClient()->NrxPairFlyOwnsDummy())
+					GameClient()->m_RescueBots.AdjustDummyFly(GameClient());
+				GameClient()->m_KrxMiscPreTas.VoteBeforeHookSpam();
+				m_aKrxInput[0].ApplyHookSpam(m_aInputData[KrxSlot], g_Config.m_KrxHookSpam);
+				m_aInputData[KrxSlot] = GameClient()->m_RescueBots.AdjustAutoShotgun(GameClient(), m_aInputData[KrxSlot], KrxClientId);
+				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.JetRide(GameClient(), m_aInputData[KrxSlot]);
+				m_aInputData[KrxSlot] = GameClient()->m_RescueBots.AdjustAutoAled(GameClient(), m_aInputData[KrxSlot], KrxClientId);
+				GameClient()->m_KrxAutoEdgeNew.AutoEdge(m_aInputData[KrxSlot]);
+				GameClient()->m_MediumVisuals.UpdateIdentity();
+				GameClient()->m_KrxMiscPreTas.BeforeInput();
+				// AutoDrag uses current settings and the current Avoid snapshot.
+				auto AimbotSettings = CurrentKrxAimbotSettings();
+				GameClient()->m_Aimbot.SetSettings(AimbotSettings);
+				TracePipelineStart = g_Config.m_AvoidDebug ? time_get_nanoseconds().count() : 0;
+				TraceRaw = m_aInputData[g_Config.m_ClDummy];
+				TraceEvaluated = true;
+				m_aInputData[g_Config.m_ClDummy] = GameClient()->m_Avoid.AdjustInput(
+					GameClient(), m_aInputData[g_Config.m_ClDummy],
+					GameClient()->m_aLocalIds[g_Config.m_ClDummy], m_aMousePos[g_Config.m_ClDummy], m_aPhysicalHook[g_Config.m_ClDummy] != 0);
+				TraceAvoid = m_aInputData[g_Config.m_ClDummy];
+				if(OpenKrx::KrxAvoidAgentsActive())
+				{
+					KrxInput = GameClient()->m_PilotBot.AdjustInput(GameClient(), KrxInput, KrxClientId);
+					KrxInput = GameClient()->m_ClassicAvoid.AdjustInput(GameClient(), KrxInput, KrxClientId);
+				}
+				// The coordinator runs Avoid before the main aimbot. AutoDrag above
+				// has already selected and checked its own Avoid snapshot.
+				// Preserve that order before fake aim and the later Rocket Save pass.
+				if(!Nrx)
+				{
+					const auto AimDecision = GameClient()->m_Aimbot.AdjustInput(GameClient(), KrxInput, KrxClientId, m_aMousePos[KrxSlot], AimbotSettings);
+					KrxInput = AimDecision.m_Input;
+					if(AimDecision.m_ChangeVisibleAim)
+						m_aMousePos[KrxSlot] = AimDecision.m_VisibleAim;
+					KrxInput = GameClient()->m_MediumBots.FakeAim(GameClient(), KrxInput);
+				}
+				GameClient()->m_KrxMisc.AfterAvoid(GameClient());
+				m_aInputData[KrxSlot] = GameClient()->m_RescueBots.AdjustAutoUnfreeze(GameClient(), m_aInputData[KrxSlot], KrxClientId);
+				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.Balance(GameClient(), m_aInputData[KrxSlot]);
+				// Original 26d2d0 applies PixelWalk and QuickStop after Avoid.
+				bool KrxGrounded = false;
+				if(g_Config.m_KrxQuickStop && g_Config.m_KrxQuickStopGrounded && KrxClientId >= 0 && KrxClientId < MAX_CLIENTS)
+				{
+					const vec2 Pos = GameClient()->m_aClients[KrxClientId].m_Predicted.m_Pos;
+					KrxGrounded = Collision()->CheckPoint(round_to_int(Pos.x + 14.0f), round_to_int(Pos.y + 19.0f)) ||
+						      Collision()->CheckPoint(round_to_int(Pos.x - 14.0f), round_to_int(Pos.y + 19.0f)) ||
+						      (Collision()->GetMoveRestrictions(Pos + vec2(0, 18.0f), 0.0f) & CANTMOVE_DOWN);
+				}
+				const bool KrxCanBrake = pKrxCharacter && Client()->State() == IClient::STATE_ONLINE &&
+							 (m_aInputData[KrxSlot].m_PlayerFlags & PLAYERFLAG_PLAYING) && !GameClient()->m_Snap.m_SpecInfo.m_Active &&
+							 !OpenKrx::IsKrxCharacterFrozen(GameClient(), KrxClientId);
+				m_aKrxInput[0].ApplyLate(m_aInputData[KrxSlot], GameClient()->m_PredictedChar.m_Vel.x,
+					KrxCanBrake, KrxGrounded, g_Config.m_KrxPixelWalk, g_Config.m_KrxQuickStop, g_Config.m_KrxQuickStopGrounded);
 
-			m_aInputData[KrxSlot] = GameClient()->m_MediumBots.AutoJumpSave(GameClient(), m_aInputData[KrxSlot]);
+				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.AutoJumpSave(GameClient(), m_aInputData[KrxSlot]);
+			}
+			const auto BeforeRocket = KrxInput;
 
 			// KRX's pipeline evaluates the grenade saver after Avoid and before
 			// packet change detection, so a rescue shot cannot be dropped.
 			m_aInputData[g_Config.m_ClDummy] = GameClient()->m_RocketSave.AdjustInput(
 				GameClient(), m_aInputData[g_Config.m_ClDummy], GameClient()->m_aLocalIds[g_Config.m_ClDummy], m_PhysicalJump && !m_ManualJumpConsumed);
+			if(Nrx && !Fly)
+			{
+				const bool PlannerHook = GameClient()->m_Avoid.Diagnostic().m_OwnedHookAfter;
+				const bool Reserved = PlannerHook || ManualInput.m_TargetX != BeforeRocket.m_TargetX ||
+					ManualInput.m_TargetY != BeforeRocket.m_TargetY || ManualInput.m_Hook != BeforeRocket.m_Hook ||
+					ManualInput.m_WantedWeapon != BeforeRocket.m_WantedWeapon || !SharesAim(BeforeRocket, KrxInput) ||
+					GameClient()->m_RocketSave.OwnsPendingFire(KrxInput.m_Fire, KrxClientId, KrxSlot);
+				const auto Aimed = GameClient()->m_NullClient.ApplyNrxAim(KrxInput, KrxSlot, Reserved);
+				if(!SharesAim(KrxInput, Aimed) && GameClient()->m_NullClient.NrxAimPreservesSafety(KrxInput, Aimed, KrxSlot))
+				{
+					NrxInputRestore.Capture(KrxInput);
+					KrxInput = Aimed;
+				}
+				else
+				{
+					if(!SharesAim(KrxInput, Aimed))
+						GameClient()->m_NullClient.ClearAimTarget();
+					if(!Reserved)
+						KrxInput = GameClient()->m_MediumBots.FakeAim(GameClient(), KrxInput);
+				}
+			}
 		}
 		// Keep Null's emitted movement out of the persistent key state. The
 		// original restores after copying both the packet and m_aLastData,
@@ -589,6 +656,9 @@ int CControls::SnapInput(int *pData)
 
 		// check if we need to send input
 		Send = Send || (OpenKrx::KrxProfileActive() ? g_Config.m_KrxFakeAimSendAlways : (g_Config.m_NullFakeAimSendAlways && GameClient()->m_NullClient.ForceFakeAimSend(g_Config.m_ClDummy)));
+		if(OpenKrx::NrxProfileActive() && GameClient()->m_NullClient.Aimbot().Target() >= 0)
+			Send = Send || m_aInputData[g_Config.m_ClDummy].m_TargetX != m_aLastData[g_Config.m_ClDummy].m_TargetX ||
+				m_aInputData[g_Config.m_ClDummy].m_TargetY != m_aLastData[g_Config.m_ClDummy].m_TargetY;
 		Send = Send || m_aInputData[g_Config.m_ClDummy].m_Direction != m_aLastData[g_Config.m_ClDummy].m_Direction;
 		Send = Send || m_aInputData[g_Config.m_ClDummy].m_Jump != m_aLastData[g_Config.m_ClDummy].m_Jump;
 		Send = Send || m_aInputData[g_Config.m_ClDummy].m_Fire != m_aLastData[g_Config.m_ClDummy].m_Fire;

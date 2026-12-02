@@ -9,6 +9,7 @@
 
 #include <engine/graphics.h>
 #include <engine/image.h>
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 #include <engine/textrender.h>
 
@@ -210,7 +211,7 @@ namespace OpenKrx
 
 	void CMediumVisuals::RenderTargetIndicators()
 	{
-		if(!g_Config.m_KrxAimbot)
+		if(NrxProfileActive() || !g_Config.m_KrxAimbot)
 			return;
 		const int Id = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
 		if(Id < 0 || Id >= MAX_CLIENTS || !GameClient()->KrxPredictedWorld().GetCharacterById(Id))
@@ -305,7 +306,14 @@ namespace OpenKrx
 			Add(g_Config.m_KrxIdStealer, "Id Stealer");
 			Add(g_Config.m_KrxAutoFire, "Auto Fire");
 			Add(g_Config.m_KrxFakeAim, "Fake Aim");
-			Add(g_Config.m_KrxAimbot, "Aimbot");
+			Add(NrxProfileActive() ? g_Config.m_NrxAimbot : g_Config.m_KrxAimbot, "Aimbot");
+			if(NrxProfileActive())
+			{
+				Add(g_Config.m_NrxDummyAvoid, "Dummy Avoid Freeze");
+				Add(g_Config.m_NrxDummySerial, "Serial killer on the dummy");
+				Add(g_Config.m_NrxDummyLaser, "Dummy laser auto unfreeze");
+				Add(GameClient()->m_NullClient.NrxFlyActive(), "Fly mode");
+			}
 			Add(g_Config.m_KrxGhostMove, "Ghost Move");
 			Add(g_Config.m_KrxQuickStop, "Quick Stop");
 			Add(g_Config.m_KrxAutoJumpSave, "Auto Jump Save");

@@ -6,14 +6,45 @@
 #include <engine/client.h>
 #include <engine/graphics.h>
 #include <engine/map.h>
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 
+#include <game/client/avoid/simulation.h>
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
 
+#include <cstdlib>
+
 namespace OpenKrx::NullClient
 {
-	bool CNullClient::Selected() const { return g_Config.m_OpenKrxAvoidProvider == 1; }
+	bool CNullClient::Selected() const { return NullProfileActive(); }
+
+	void CNullClient::OnInit()
+	{
+		m_Warlist.Load(Storage());
+		if(!g_NullStandalone)
+			m_NrxWarlist.Load(Storage(), "nlrx_warlist.cfg");
+	}
+
+	CWarlist &CNullClient::Warlist()
+	{
+		return NrxProfileActive() ? m_NrxWarlist : m_Warlist;
+	}
+
+	bool CNullClient::SaveWarlist()
+	{
+		return NrxProfileActive() ? m_NrxWarlist.Save(Storage(), "nlrx_warlist.cfg") : m_Warlist.Save(Storage());
+	}
+
+	void CNullClient::CancelWeaponReturn(int Slot)
+	{
+		if((!Selected() && !NrxProfileActive()) || Slot < 0 || Slot > 1)
+			return;
+		m_aControllers[Slot].Output().m_RestoreWeapon = -1;
+		m_aNativeReturn[Slot].Reset();
+		m_aWeaponRestore[Slot].Reset();
+		m_aRestoreProbeTicks[Slot] = -1;
+	}
 
 	void CNullClient::ConfigurePrediction(CGameWorld &World) const
 	{
@@ -53,13 +84,16 @@ namespace OpenKrx::NullClient
 		m_aRestoreProbeInputs = {};
 		m_aClientIds = {-1, -1};
 		m_WasSelected = false;
+		m_NrxSerialFire = 0;
+		m_pNrxDummyCollision.reset();
+		m_NrxDummyDoorVersion = -1;
 	}
 
-	CNetObj_PlayerInput CNullClient::ApplyAvoid(CNetObj_PlayerInput Input, int Slot)
+	CNetObj_PlayerInput CNullClient::ApplyAvoid(CNetObj_PlayerInput Input, int Slot, CGameWorld &Source, const CCharacter *pAuthoritative)
 	{
-		if(!Selected() || Slot < 0 || Slot > 1 || GameClient()->m_Tas.Active())
+		if((!Selected() && !NrxProfileActive()) || Slot < 0 || Slot > 1 || GameClient()->m_Tas.Active())
 			return Input;
-		auto Settings = SettingsFromConfig();
+		auto Settings = SlotSettings(Slot);
 		// The UI uses OpenKRX's acknowledged grenade return in place of the
 		// original immediate switch-back. Keep that policy out of the reference comparison.
 		if(g_Config.m_NullRocketRestoreWeapon)
@@ -67,7 +101,7 @@ namespace OpenKrx::NullClient
 		const bool Dummy = Slot != g_Config.m_ClDummy;
 		const bool Enabled = Dummy ? Settings.m_Dummy : Settings.m_Enabled;
 		const int Id = GameClient()->m_aLocalIds[Slot];
-		const auto *pCharacter = GameClient()->KrxPredictedWorld().GetCharacterById(Id);
+		const auto *pCharacter = Source.GetCharacterById(Id);
 		if(Client()->State() != IClient::STATE_ONLINE || GameClient()->m_Snap.m_SpecInfo.m_Active ||
 			(!Dummy && !(Input.m_PlayerFlags & PLAYERFLAG_PLAYING)) || m_aClientIds[Slot] != Id || !pCharacter)
 		{
@@ -92,11 +126,10 @@ namespace OpenKrx::NullClient
 		}
 		auto &State = Controller.Output();
 		const bool GrenadeAction = State.m_HasPlan && State.m_WeaponAction == WEAPON_GRENADE;
-		const int EmissionWeapon = State.m_WeaponAction >= 0 ? WeaponOnDirectInput(GameClient()->KrxPredictedWorld(), Id, Input) : pCharacter->GetActiveWeapon();
+		const int EmissionWeapon = State.m_WeaponAction >= 0 ? WeaponOnDirectInput(Source, Id, Input) : pCharacter->GetActiveWeapon();
 		const auto NativeInput = m_aNativeReturn[Slot].Prepare(Input, State, Settings);
 		auto Output = State.Apply(NativeInput, true, true, true, EmissionWeapon, Settings);
 		m_aNativeReturn[Slot].Observe(Input, Output, Settings.m_RestoreWeapon);
-		const auto *pAuthoritative = GameClient()->KrxGameWorld().GetCharacterById(Id);
 		if(!g_Config.m_NullRocketRestoreWeapon || !pAuthoritative ||
 			(Restore.Weapon() >= 0 && !pAuthoritative->Core()->m_aWeapons[Restore.Weapon()].m_Got))
 		{
@@ -112,7 +145,7 @@ namespace OpenKrx::NullClient
 			m_aRestoreProbeInputs[Slot] = Output;
 			m_aRestoreSafe[Slot] = false;
 			CSimulation ProbeWorld;
-			if(ProbeWorld.Initialize(GameClient()->KrxPredictedWorld(), Id, Settings, m_Idle.Idle()))
+			if(ProbeWorld.Initialize(Source, Id, Settings, m_Idle.Idle()))
 			{
 				// Existing shells remain; a new grenade may not make this test
 				// pass. This also covers an unnecessary switch without a shot.
@@ -137,7 +170,7 @@ namespace OpenKrx::NullClient
 		const int ClientId = pClient->m_aLocalIds[Slot];
 		const bool Hammer = Dummy && ClientId >= 0 && ClientId < MAX_CLIENTS &&
 			g_Config.m_ClDummyHammer && g_Config.m_NullGodmodeDummy;
-		if(const auto *pPlan = m_Serial.Plan(Slot); pPlan && !Hammer)
+		if(const auto *pPlan = m_Serial.Plan(Slot); pPlan && !Hammer && NullSerialActive(Slot))
 			return *pPlan;
 
 		const auto &Controls = pClient->m_Controls;
@@ -169,7 +202,8 @@ namespace OpenKrx::NullClient
 
 	bool CNullClient::DummyLaserReady(int Slot)
 	{
-		return Selected() && Client()->State() == IClient::STATE_ONLINE &&
+		return (Selected() || (NrxProfileActive() && !NrxManualDummy() && !GameClient()->NrxPairFlyOwnsDummy() && !g_Config.m_KrxLoadReplay)) &&
+			Client()->State() == IClient::STATE_ONLINE &&
 			!GameClient()->m_Tas.Active() && !GameClient()->m_Tas.NullPlaybackActive() &&
 			m_Helpers.DummyLaserReady(GameClient(), Slot);
 	}
@@ -187,7 +221,8 @@ namespace OpenKrx::NullClient
 		if(Main && !(Input.m_PlayerFlags & PLAYERFLAG_PLAYING))
 			return Input;
 		const auto SerialInput = !Main && SkipDummySerial ? Input : m_Serial.Apply(GameClient(), Input, Slot);
-		auto Output = Main && m_Fly.Active() ? m_Fly.Apply(SerialInput, Slot) : ApplyAvoid(SerialInput, Slot);
+		auto Output = Main && m_Fly.Active() ? m_Fly.Apply(SerialInput, Slot) :
+			ApplyAvoid(SerialInput, Slot, GameClient()->KrxPredictedWorld(), GameClient()->KrxGameWorld().GetCharacterById(GameClient()->m_aLocalIds[Slot]));
 		if(!Main)
 		{
 			// 0x1401f8800 compares the fields needed by dummy laser after Serial.
@@ -214,6 +249,209 @@ namespace OpenKrx::NullClient
 		Output = m_Aimbot.Apply(GameClient(), Output, Slot, Changed);
 		return m_Helpers.Apply(GameClient(), Output, Slot, Changed, FireChanged, HookGate);
 	}
+	CSettings CNullClient::SlotSettings(int Slot) const
+	{
+		auto Settings = SettingsFromConfig();
+		if(NrxProfileActive())
+		{
+			Settings.m_Enabled = false;
+			Settings.m_PartnerId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
+			Settings.m_Dummy = Slot != g_Config.m_ClDummy && (g_Config.m_NrxDummyAvoid || NullSerialActive(Slot));
+		}
+		return Settings;
+	}
+
+	void CNullClient::ResetAvoidSlot(int Slot)
+	{
+		m_aControllers[Slot].Reset();
+		m_aWeaponRestore[Slot].Reset();
+		m_aNativeReturn[Slot].Reset();
+		m_aRestoreProbeTicks[Slot] = -1;
+	}
+
+	void CNullClient::ResetNrxRoles()
+	{
+		for(int Slot = 0; Slot < NUM_DUMMIES; ++Slot)
+			ResetAvoidSlot(Slot);
+		m_aClientIds = {-1, -1};
+		m_NrxSerialFire = 0;
+		if(m_pNrxDummyCollision)
+			InvalidateWorkerCollisions();
+		m_pNrxDummyCollision.reset();
+		m_NrxDummyDoorVersion = -1;
+		m_Serial.Reset();
+		m_Aimbot.Reset();
+		m_Fly.Reset();
+	}
+
+	bool CNullClient::NrxFlyActive() const
+	{
+		return NrxFlySelected() && m_Fly.Active() && !GameClient()->m_Tas.Active() &&
+			!g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay &&
+			Client()->State() == IClient::STATE_ONLINE && !GameClient()->m_Snap.m_SpecInfo.m_Active;
+	}
+
+	CNetObj_PlayerInput CNullClient::ApplyNrxFly(CNetObj_PlayerInput Input, int Slot)
+	{
+		if(!NrxFlyActive())
+			return Input;
+		m_Fly.Update(GameClient(), false);
+		return m_Fly.Apply(Input, Slot);
+	}
+
+	CNetObj_PlayerInput CNullClient::ApplyNrxAim(CNetObj_PlayerInput Input, int Slot, bool AimReserved)
+	{
+		if(GameClient()->m_Tas.Active() || g_Config.m_KrxRecordReplay || GameClient()->m_Snap.m_SpecInfo.m_Active)
+		{
+			m_Aimbot.Reset();
+			return Input;
+		}
+		return m_Aimbot.Apply(GameClient(), Input, Slot, AimReserved);
+	}
+
+	bool CNullClient::NrxAimPreservesSafety(const CNetObj_PlayerInput &Base, const CNetObj_PlayerInput &Aimed, int Slot) const
+	{
+		auto *pClient = GameClient();
+		const int Id = pClient->m_aLocalIds[Slot];
+		auto &Source = pClient->KrxPredictedWorld();
+		const auto *pCharacter = Source.GetCharacterById(Id);
+		if(!g_Config.m_AvoidFreeze || !KrxAvoidAgentsActive() || !pCharacter)
+			return true;
+		const bool HookStarts = Aimed.m_Hook && pCharacter->Core()->m_HookState == HOOK_IDLE;
+		const bool Grenade = pCharacter->GetActiveWeapon() == WEAPON_GRENADE &&
+			((Aimed.m_Fire & 1) || CountInput(pClient->m_Controls.m_aLastData[Slot].m_Fire, Aimed.m_Fire).m_Presses > 0);
+		if(!HookStarts && !Grenade)
+			return true;
+		CGameWorldSimulation World;
+		World.CopyFrom(Source, Id, Grenade);
+		World.PreparePlayers(true, pClient);
+		const int Ticks = g_Config.m_AvoidAgentType == 2 ? g_Config.m_AvoidBlatantCheckTicks : g_Config.m_AvoidLegitCheckTicks;
+		const int Life = CBlatantPlanner::ConstantLife(World, Aimed, Ticks);
+		return Life == CBlatantPlan::SAFE || Life >= CBlatantPlanner::ConstantLife(World, Base, Ticks);
+	}
+
+	CNetObj_PlayerInput CNullClient::ApplyNrxDummy(CNetObj_PlayerInput Input, int Slot, bool LaserReady, bool Hammer)
+	{
+		auto *pClient = GameClient();
+		const int Id = pClient->m_aLocalIds[Slot];
+		auto &ActiveWorld = pClient->KrxPredictedWorld();
+		const bool Visible = Id >= 0 && Id < MAX_CLIENTS && pClient->m_Snap.m_aCharacters[Id].m_Active && ActiveWorld.GetCharacterById(Id);
+		const auto Settings = SlotSettings(Slot);
+		const auto *pOwnCharacter = !Visible && Settings.m_Dummy && Id >= 0 && Id < MAX_CLIENTS ?
+			static_cast<const CNetObj_Character *>(Client()->SnapFindItem(IClient::SNAP_CURRENT, NETOBJTYPE_CHARACTER, Id, Slot)) : nullptr;
+		const int Tick = Client()->PredGameTick(g_Config.m_ClDummy);
+		const int SnapTick = Client()->GameTick(Slot);
+		const bool OwnSnapshot = pOwnCharacter && SnapTick > 0 &&
+			std::abs(static_cast<int64_t>(Tick) - SnapTick) < Client()->GameTickSpeed();
+		if(NrxManualDummy() || pClient->NrxPairFlyOwnsDummy() || pClient->m_Tas.Active() || g_Config.m_KrxLoadReplay || g_Config.m_KrxRecordReplay ||
+			Client()->State() != IClient::STATE_ONLINE || pClient->m_Snap.m_SpecInfo.m_Active ||
+			(!Visible && !OwnSnapshot))
+		{
+			if(m_aClientIds[Slot] >= 0)
+				ResetAvoidSlot(Slot);
+			m_aClientIds[Slot] = -1;
+			m_NrxSerialFire = m_Serial.FireCounter(Slot);
+			return Input;
+		}
+
+		const bool Serial = NullSerialActive(Slot);
+		if(Serial)
+			m_Serial.Update(pClient, m_NrxWarlist, m_Idle.Idle());
+		const auto *pSerialPlan = Serial ? m_Serial.Plan(Slot) : nullptr;
+		const int SerialFire = m_Serial.FireCounter(Slot);
+		const unsigned SerialDelta = (SerialFire - m_NrxSerialFire) & INPUT_STATE_MASK;
+		m_NrxSerialFire = SerialFire;
+		auto Output = Input;
+		if(pSerialPlan && !Hammer)
+		{
+			if(LaserReady)
+			{
+				// Rescue owns the shared aim and weapon, while the hunt's
+				// movement can continue under the Avoid controller.
+				Output.m_Direction = pSerialPlan->m_Direction;
+				Output.m_Jump = pSerialPlan->m_Jump;
+			}
+			else
+			{
+				Output = m_Serial.Apply(pClient, Input, Slot);
+				const unsigned Fire = Input.m_Fire;
+				Output.m_Fire = (Fire + (Fire & 1U) + (SerialDelta == 2 ? 2U : 0U)) & INPUT_STATE_MASK;
+			}
+		}
+
+		if(m_aClientIds[Slot] != Id || !Settings.m_Dummy)
+			ResetAvoidSlot(Slot);
+		m_aClientIds[Slot] = Settings.m_Dummy ? Id : -1;
+		if(Settings.m_Dummy)
+		{
+			auto &Controller = m_aControllers[Slot];
+			CTuningParams aDummyTuning[TuneZone::NUM];
+			CGameWorld DummyWorld;
+			if(OwnSnapshot)
+			{
+				const auto *pCollision = pClient->Collision();
+				if(!m_pNrxDummyCollision)
+					m_pNrxDummyCollision = pCollision->CreateIsolatedCopy();
+				if(m_NrxDummyDoorVersion != pCollision->DoorVersion())
+					m_pNrxDummyCollision->CopyDoorsFrom(*pCollision);
+				pClient->BuildNrxDummyWorld(DummyWorld, *m_pNrxDummyCollision, aDummyTuning, *pOwnCharacter, Slot, Tick, Settings.m_Weapons);
+				m_NrxDummyDoorVersion = DummyWorld.FindFirst(CGameWorld::ENTTYPE_DOOR) ? -1 : pCollision->DoorVersion();
+			}
+			auto &Source = OwnSnapshot ? DummyWorld : ActiveWorld;
+			const auto &Snapshot = OwnSnapshot ? *pOwnCharacter : pClient->m_Snap.m_aCharacters[Id].m_Cur;
+			if(Controller.LastTick() != Tick)
+			{
+				CGameWorld Shots;
+				const bool ImportShots = Settings.m_Weapons && !Source.m_WorldConfig.m_PredictWeapons;
+				if(ImportShots)
+				{
+					Shots.CopyWorldIsolated(&Source);
+					Shots.m_WorldConfig.m_PredictWeapons = true;
+					for(const auto &Entity : pClient->SnapEntities())
+					{
+						const int Type = Entity.m_Item.m_Type;
+						if(Type == NETOBJTYPE_PROJECTILE || Type == NETOBJTYPE_DDRACEPROJECTILE || Type == NETOBJTYPE_DDNETPROJECTILE ||
+							Type == NETOBJTYPE_LASER || Type == NETOBJTYPE_DDNETLASER)
+							Shots.NetObjAdd(Entity.m_Item.m_Id, Type, Entity.m_Item.m_pData, Entity.m_pDataEx);
+					}
+				}
+				Controller.BeginTick(Tick);
+				CSimulation World;
+				if(World.Initialize(ImportShots ? Shots : Source, Id, Settings, m_Idle.Idle()))
+				{
+					CFrame Frame;
+					Frame.m_Tick = Tick;
+					Frame.m_Dummy = true;
+					Frame.m_DummyControlled = pSerialPlan && !Hammer;
+					Frame.m_ResolvePendingWeapon = true;
+					Frame.m_AuthoritativeWeapon = Snapshot.m_Weapon;
+					Frame.m_AuthoritativeAttackTick = Snapshot.m_AttackTick;
+					Controller.Decide(World, Settings, Output, Frame);
+				}
+			}
+			m_aRaw[Slot] = Output;
+			const auto BeforeAvoid = Output;
+			const auto &Decision = Controller.Output();
+			const bool VetoFire = Decision.m_HasVeto && Decision.m_VetoFire && !Decision.m_HasPlan;
+			Output = ApplyAvoid(Output, Slot, Source, OwnSnapshot ? Source.GetCharacterById(Id) : pClient->KrxGameWorld().GetCharacterById(Id));
+
+			const bool AimOverridden = Output.m_TargetX != BeforeAvoid.m_TargetX || Output.m_TargetY != BeforeAvoid.m_TargetY ||
+				Output.m_Hook != BeforeAvoid.m_Hook || Output.m_WantedWeapon != BeforeAvoid.m_WantedWeapon;
+			const unsigned LastFire = pClient->m_LastDummyPacket.m_Fire;
+			const unsigned Released = (LastFire + (LastFire & 1U)) & INPUT_STATE_MASK;
+			if(VetoFire)
+				Output.m_Fire = Released;
+			else if(CountInput(BeforeAvoid.m_Fire, Output.m_Fire).m_Presses > 0)
+				Output.m_Fire = (Released + 2U) & INPUT_STATE_MASK;
+			else if(AimOverridden && CountInput(LastFire, BeforeAvoid.m_Fire).m_Presses > 0)
+				Output.m_Fire = Released;
+		}
+		if(LaserReady && Output.m_TargetX == Input.m_TargetX && Output.m_TargetY == Input.m_TargetY &&
+			Output.m_Hook == Input.m_Hook && Output.m_Fire == Input.m_Fire && Output.m_WantedWeapon == Input.m_WantedWeapon)
+			m_Helpers.ApplyDummyLaser(pClient, Output, Slot);
+		return Output;
+	}
+
 	void CNullClient::SynchronizeSlot()
 	{
 		// Switching the dummy slot must not wipe the other slot: the original
@@ -227,6 +465,18 @@ namespace OpenKrx::NullClient
 
 	void CNullClient::OnRender()
 	{
+		if(NrxProfileActive())
+		{
+			if(Client()->State() == IClient::STATE_ONLINE && !GameClient()->m_Snap.m_SpecInfo.m_Active && !GameClient()->m_Tas.Active())
+			{
+				if(g_Config.m_NrxDummyAvoid || g_Config.m_NrxDummySerial)
+					m_Idle.Update(GameClient());
+				m_Serial.Update(GameClient(), m_NrxWarlist, m_Idle.Idle());
+				m_Fly.Update(GameClient());
+				RenderVisuals();
+			}
+			return;
+		}
 		if(Selected() && Client()->State() == IClient::STATE_DEMOPLAYBACK)
 		{
 			RenderRescueScene();
@@ -352,8 +602,9 @@ namespace OpenKrx::NullClient
 {
 bool CNullClient::OnCursorMove(float X, float Y, IInput::ECursorType CursorType)
 {
-	if(!Selected() || GameClient()->m_Menus.IsActive() || GameClient()->m_Chat.IsActive() || GameClient()->m_GameConsole.IsActive()) return false;
-	SynchronizeSlot();
+	if((!Selected() && !NrxFlyActive()) || GameClient()->m_Menus.IsActive() || GameClient()->m_Chat.IsActive() || GameClient()->m_GameConsole.IsActive()) return false;
+	if(Selected())
+		SynchronizeSlot();
 	return m_Fly.OnCursorMove(GameClient(), X, Y);
 }
 }

@@ -430,8 +430,11 @@ int *CClient::GetInput(int Tick, int IsDummy) const
 {
 	int Best = -1;
 	const int d = IsDummy ^ g_Config.m_ClDummy;
-	for(int i = 0; i < 200; i++)
+	int i = m_aCurrentInput[d];
+	for(int Offset = 0; Offset < 200; ++Offset)
 	{
+		if(--i < 0)
+			i = 199;
 		if(m_aInputs[d][i].m_Tick != -1 && m_aInputs[d][i].m_Tick <= Tick && (Best == -1 || m_aInputs[d][Best].m_Tick < m_aInputs[d][i].m_Tick))
 			Best = i;
 	}
@@ -933,10 +936,10 @@ void CClient::LoadDebugFont()
 
 // ---
 
-IClient::CSnapItem CClient::SnapGetItem(int SnapId, int Index) const
+IClient::CSnapItem CClient::SnapGetItem(int SnapId, int Index, int Conn) const
 {
 	dbg_assert(SnapId >= 0 && SnapId < NUM_SNAPSHOT_TYPES, "invalid SnapId");
-	const CSnapshot *pSnapshot = m_aapSnapshots[g_Config.m_ClDummy][SnapId]->m_pAltSnap;
+	const CSnapshot *pSnapshot = m_aapSnapshots[Conn < 0 ? g_Config.m_ClDummy : Conn][SnapId]->m_pAltSnap;
 	const CSnapshotItem *pSnapshotItem = pSnapshot->GetItem(Index);
 	CSnapItem Item;
 	Item.m_Type = pSnapshot->GetItemType(Index);
@@ -946,20 +949,17 @@ IClient::CSnapItem CClient::SnapGetItem(int SnapId, int Index) const
 	return Item;
 }
 
-const void *CClient::SnapFindItem(int SnapId, int Type, int Id) const
+const void *CClient::SnapFindItem(int SnapId, int Type, int Id, int Conn) const
 {
-	if(!m_aapSnapshots[g_Config.m_ClDummy][SnapId])
-		return nullptr;
-
-	return m_aapSnapshots[g_Config.m_ClDummy][SnapId]->m_pAltSnap->FindItem(Type, Id);
+	const auto *pHolder = m_aapSnapshots[Conn < 0 ? g_Config.m_ClDummy : Conn][SnapId];
+	return pHolder ? pHolder->m_pAltSnap->FindItem(Type, Id) : nullptr;
 }
 
-int CClient::SnapNumItems(int SnapId) const
+int CClient::SnapNumItems(int SnapId, int Conn) const
 {
 	dbg_assert(SnapId >= 0 && SnapId < NUM_SNAPSHOT_TYPES, "invalid SnapId");
-	if(!m_aapSnapshots[g_Config.m_ClDummy][SnapId])
-		return 0;
-	return m_aapSnapshots[g_Config.m_ClDummy][SnapId]->m_pAltSnap->NumItems();
+	const auto *pHolder = m_aapSnapshots[Conn < 0 ? g_Config.m_ClDummy : Conn][SnapId];
+	return pHolder ? pHolder->m_pAltSnap->NumItems() : 0;
 }
 
 void CClient::SnapSetStaticsize(int ItemType, int Size)
@@ -5232,7 +5232,7 @@ int main(int argc, const char **argv)
 	pConfigManager->Init();
 	if(OpenKrx::g_NullStandalone)
 	{
-		g_Config.m_OpenKrxAvoidProvider = 1;
+		g_Config.m_OpenKrxAvoidProvider = OpenKrx::PROFILE_NULL;
 		pConfigManager->SetReadOnly("openkrx_profile", true);
 	}
 	pNotifications->Init(GAME_NAME " Client");
@@ -5317,6 +5317,7 @@ int main(int argc, const char **argv)
 	pConsole->ParseArguments(argc - 1, &argv[1]);
 	pConsole->SetUnknownCommandCallback(IConsole::EmptyUnknownCommandCallback, nullptr);
 
+	pConfigManager->SetNrxSettingsActive(OpenKrx::NrxProfileActive());
 	pDiscord->Initialize(OpenKrx::KrxProfileActive() && g_Config.m_KrxDiscordRpc != 0, g_Config.m_KrxDiscordRpcId, g_Config.m_KrxDiscordRpcCustom);
 
 	if(pSteam->GetConnectAddress())

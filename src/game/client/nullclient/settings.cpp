@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include <base/str.h>
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 
 #include <algorithm>
@@ -139,20 +140,25 @@ namespace OpenKrx::NullClient
 	// 0x140219ea0 detects external preset edits as well as mode changes.
 	void SyncAvoidModeSettings(bool KeepCurrentValues)
 	{
-		static int s_PreviousMode = -1;
-		static std::array<CAvoidValues, 4> s_aValues;
-		static std::array<std::string, 4> s_aPreviousBanks;
+		struct CModeState
+		{
+			int m_PreviousMode = -1;
+			std::array<CAvoidValues, 4> m_aValues;
+			std::array<std::string, 4> m_aPreviousBanks;
+		};
+		static CModeState s_aStates[2];
+		auto &[PreviousMode, aValuesByMode, aPreviousBanks] = s_aStates[NrxProfileActive()];
 		const int Mode = std::clamp(g_Config.m_NullAvoidMode, 0, 3);
-		bool Reload = s_PreviousMode < 0;
+		bool Reload = PreviousMode < 0;
 		for(int Index = 1; Index <= 3; ++Index)
-			Reload |= s_aPreviousBanks[Index] != AvoidBank(Index).m_pText;
+			Reload |= aPreviousBanks[Index] != AvoidBank(Index).m_pText;
 		bool WriteBanks = Reload;
 		if(Reload)
 		{
 			for(int Index = 1; Index <= 3; ++Index)
 			{
 				const char *pText = AvoidBank(Index).m_pText;
-				auto &Values = s_aValues[Index];
+				auto &Values = aValuesByMode[Index];
 				if(!*pText && Index == 3 && Mode == 3)
 					Values = ReadAvoidValues();
 				else if(!ParseAvoidValues(pText, Index, Values))
@@ -160,27 +166,27 @@ namespace OpenKrx::NullClient
 						Values[Field] = s_aAvoidOptions[Field].m_aDefaults[Index - 1];
 			}
 		}
-		const int EditedMode = KeepCurrentValues ? Mode : s_PreviousMode;
+		const int EditedMode = KeepCurrentValues ? Mode : PreviousMode;
 		if(EditedMode > 0 && (!Reload || KeepCurrentValues))
 		{
 			const auto Values = ReadAvoidValues();
-			if(s_aValues[EditedMode] != Values)
+			if(aValuesByMode[EditedMode] != Values)
 			{
-				s_aValues[EditedMode] = Values;
+				aValuesByMode[EditedMode] = Values;
 				WriteBanks = true;
 			}
 		}
-		if(Mode > 0 && (Reload || Mode != s_PreviousMode))
-			for(size_t Field = 0; Field < s_aValues[Mode].size(); ++Field)
-				g_Config.*s_aAvoidOptions[Field].m_pValue = s_aValues[Mode][Field];
+		if(Mode > 0 && (Reload || Mode != PreviousMode))
+			for(size_t Field = 0; Field < aValuesByMode[Mode].size(); ++Field)
+				g_Config.*s_aAvoidOptions[Field].m_pValue = aValuesByMode[Mode][Field];
 		if(WriteBanks)
 			for(int Index = 1; Index <= 3; ++Index)
 			{
 				const CAvoidBank Bank = AvoidBank(Index);
-				StoreAvoidValues(Bank, s_aValues[Index]);
-				s_aPreviousBanks[Index] = Bank.m_pText;
+				StoreAvoidValues(Bank, aValuesByMode[Index]);
+				aPreviousBanks[Index] = Bank.m_pText;
 			}
-		s_PreviousMode = Mode;
+		PreviousMode = Mode;
 	}
 
 	void ResetSelectedAvoidMode()

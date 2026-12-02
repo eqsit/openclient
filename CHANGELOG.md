@@ -1,5 +1,11 @@
 # Changes
 
+## v2026.12.02
+
+- Добавлен профиль NRX с отдельными настройками, аимботом NullClient и режимом Fly.
+- Во вкладке «Дамми» доступны Avoid Freeze, Serial Killer, лазерная авторазморозка и Dummy Fly. Avoid Freeze работает за пределами обзора основного персонажа.
+- Исправлены ввод дамми в TAS, счётчик выстрелов Dummy Fly и горячие клавиши Blatant.
+
 ## 0.1.1 Preview
 
 - Fix Fly mouse steering, held keys and releases through menus.

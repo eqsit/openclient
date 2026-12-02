@@ -575,7 +575,11 @@ protected:
 
 	// found in menus_settings_avoid.cpp
 	void RenderSettingsAvoid(CUIRect MainView);
-	void RenderSettingsNullClient(CUIRect MainView);
+	enum class ENrxSettings
+	{
+		NONE, AIMBOT, DUMMY, FLY, WARLIST
+	};
+	void RenderSettingsNullClient(CUIRect MainView, ENrxSettings Section = ENrxSettings::NONE);
 	void ResetSettingsNullClient();
 	void RenderSettingsKrx(CUIRect MainView);
 

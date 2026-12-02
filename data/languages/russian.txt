@@ -4760,3 +4760,51 @@ No calculation yet: enable Avoid and perform a rescue.
 
 Replay calculation in demo
 == Повторить расчёт в демо
+
+Marker color
+== Цвет маркера
+
+Resist dragging
+== Сопротивление перетаскиванию
+
+Laser auto unfreeze
+== Лазерная авторазморозка
+
+Avoid preset
+== Пресет Avoid
+
+Ballistics
+== Баллистика
+
+Hotkeys
+== Горячие клавиши
+
+Simulation
+== Симуляция
+
+Target Priority: Closest to Player
+== Ближайший к персонажу
+
+Target Priority: Closest to Crosshair
+== Ближайший к прицелу
+
+Target priority
+== Приоритет цели
+
+Max knockback range
+== Дальность отбрасывания
+
+Main
+== Основное
+
+Enable
+== Включить
+
+Advanced settings
+== Расширенные настройки
+
+Avoid rockets
+== Избегать гранатомётчиков
+
+Dummy Fly
+== Полёт с дамми

@@ -15,7 +15,7 @@ class CAimbot
 	enum class EStatus { CLEAR, AVOID, INACTIVE_WEAPON, BUSY, NOBODY };
 	struct CState
 	{
-		int m_Target = -1, m_StickyTarget = -1, m_LastFire = 0, m_Weapon = -1, m_StickyWeapon = -2;
+		int m_Target = -1, m_StickyTarget = -1, m_LastFire = -1, m_Weapon = -1, m_StickyWeapon = -2;
 		bool m_LastHook = false;
 		EStatus m_Status = EStatus::CLEAR;
 		int m_Seen = 0, m_Far = 0, m_Behind = 0, m_NoShot = 0;
@@ -24,6 +24,7 @@ class CAimbot
 	CState m_State;
 public:
 	void Reset() { m_State = {}; }
+	void ClearTarget() { m_State.m_Target = -1; }
 	CNetObj_PlayerInput Apply(CGameClient *pClient, CNetObj_PlayerInput Input, int Slot, bool AvoidChanged);
 	int Target() const { return m_State.m_Target; }
 	int Weapon() const { return m_State.m_Weapon; }

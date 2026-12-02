@@ -658,7 +658,7 @@ void CPlayers::RenderPlayer(
 		if(OpenKrx::IsKrxCharacterFrozen(GameClient(), ClientId))
 			KrxTintTee(RenderInfo, KrxPlayerColor(g_Config.m_KrxCustomFreezeColorTeeCol, false, Client()->LocalTime()));
 	}
-	if((OpenKrx::KrxProfileActive() && g_Config.m_KrxAimbot) && g_Config.m_KrxAimbotTargetGlow && in_range(ClientId, MAX_CLIENTS - 1))
+	if((OpenKrx::KrxProfileActive() && !OpenKrx::NrxProfileActive() && g_Config.m_KrxAimbot) && g_Config.m_KrxAimbotTargetGlow && in_range(ClientId, MAX_CLIENTS - 1))
 	{
 		unsigned Glow = 0;
 		if(g_Config.m_KrxAimbotWeaponHook && ClientId == GameClient()->m_Aimbot.HookTarget())

@@ -322,7 +322,7 @@ namespace OpenKrx
 
 	bool CFent::Busy() const
 	{
-		return Running() || m_Done.load() || (g_Config.m_OpenKrxAvoidProvider == 0 && g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 3);
+		return Running() || m_Done.load() || (KrxAvoidAgentsActive() && g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 3);
 	}
 
 	void CFent::Stop()
@@ -498,7 +498,7 @@ namespace OpenKrx
 	{
 		// Provider switches discard a search result without importing it into
 		// TAS or turning off the stored KRX enable setting.
-		if(g_Config.m_OpenKrxAvoidProvider != 0)
+		if(!KrxAvoidAgentsActive())
 		{
 			if(Running() || m_Done.load())
 				OnReset();
@@ -552,7 +552,7 @@ namespace OpenKrx
 			g_Config.m_AvoidFreeze = 0;
 			m_Slot = -1;
 		}
-		const bool Enabled = g_Config.m_OpenKrxAvoidProvider == 0 && g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 3;
+		const bool Enabled = KrxAvoidAgentsActive() && g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 3;
 		if(!Enabled)
 			return;
 		if(Running())
@@ -706,7 +706,7 @@ namespace OpenKrx
 
 	void CFent::OnRender()
 	{
-		if(g_Config.m_OpenKrxAvoidProvider != 0 || g_Config.m_AvoidAgentType != 3 || !g_Config.m_AvoidDrawPath)
+		if(!KrxAvoidAgentsActive() || g_Config.m_AvoidAgentType != 3 || !g_Config.m_AvoidDrawPath)
 			return;
 		std::lock_guard Lock(m_Mutex);
 		if(m_vPath.empty())

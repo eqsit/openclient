@@ -310,10 +310,10 @@ bool CAimbot::DebugMessage(char *pBuffer, int Size) const
 
 CNetObj_PlayerInput CAimbot::Apply(CGameClient *pClient, CNetObj_PlayerInput Input, int Slot, bool AvoidChanged)
 {
-	if(!NullProfileActive() || Slot < 0 || Slot > 1)
+	if((!NullProfileActive() && !NrxProfileActive()) || Slot < 0 || Slot > 1)
 		return Input;
 	auto &State = m_State;
-	const int PreviousFire = State.m_LastFire;
+	const int PreviousFire = State.m_LastFire < 0 ? Input.m_Fire : State.m_LastFire;
 	const bool NewHook = Input.m_Hook && !State.m_LastHook;
 	State.m_LastHook = Input.m_Hook;
 	State.m_LastFire = Input.m_Fire;
@@ -321,7 +321,7 @@ CNetObj_PlayerInput CAimbot::Apply(CGameClient *pClient, CNetObj_PlayerInput Inp
 	const bool HoldHook = g_Config.m_NullBindAimbotHook && pClient->Input()->KeyIsPressed(g_Config.m_NullBindAimbotHook);
 	if(pClient->Client()->State() != IClient::STATE_ONLINE)
 		return Input;
-	if(!g_Config.m_NullAimbot && !HoldHook)
+	if(!NullAimActive() && !HoldHook)
 	{
 		State.m_Status = EStatus::INACTIVE_WEAPON;
 		return Input;

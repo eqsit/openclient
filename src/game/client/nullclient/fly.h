@@ -24,7 +24,7 @@ public:
 	bool HasPlan(int Slot) const { return m_HasPlan && Slot == m_Slot && Active(); }
 	bool OnInput(CGameClient *pClient, const IInput::CEvent &Event);
 	bool OnCursorMove(CGameClient *pClient, float X, float Y);
-	void Update(CGameClient *pClient);
+	void Update(CGameClient *pClient, bool MoveMarker = true);
 	CNetObj_PlayerInput Apply(CNetObj_PlayerInput Input, int Slot) const;
 	bool HasMarker() const { return m_ValidMarker && Active(); }
 	vec2 Marker() const { return m_Marker; }

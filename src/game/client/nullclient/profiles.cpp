@@ -8,6 +8,7 @@
 #include <game/localization.h>
 #include <engine/console.h>
 #include <engine/storage.h>
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 #include <engine/shared/linereader.h>
 #include <algorithm>
@@ -71,6 +72,8 @@ const std::vector<std::string> &CNullClient::Profiles(bool Refresh)
 
 bool CNullClient::SaveProfile(const char *pName)
 {
+	if(NrxProfileActive())
+		return false;
 	const std::string Name = ProfileName(pName);
 	if(Name.empty()) return false;
 	Storage()->CreateFolder("null_profiles", IStorage::TYPE_SAVE);
@@ -107,6 +110,8 @@ bool CNullClient::SaveProfile(const char *pName)
 
 bool CNullClient::LoadProfile(const char *pName)
 {
+	if(NrxProfileActive())
+		return false;
 	const std::string Name = ProfileName(pName);
 	if(Name.empty()) return false;
 	const std::string Path = "null_profiles/" + Name + ".cfg";
@@ -170,16 +175,21 @@ void CNullClient::OpenProfileFolder()
 void CNullClient::OnConsoleInit()
 {
 	Console()->Register("null_serial_lock", "", CFGFLAG_CLIENT, [](IConsole::IResult *, void *pUser) {
-		auto *pSelf = static_cast<CNullClient *>(pUser); if(pSelf->Selected()) { pSelf->SynchronizeSlot(); pSelf->m_Serial.Lock(pSelf->GameClient(), pSelf->m_Warlist); }
+		auto *pSelf = static_cast<CNullClient *>(pUser); if(pSelf->Selected()) { pSelf->SynchronizeSlot(); pSelf->m_Serial.Lock(pSelf->GameClient(), pSelf->m_Warlist, g_Config.m_ClDummy); }
 	}, this, "Lock serial killer onto whoever is nearest the crosshair, or let the current one go");
+	Console()->Register("nlrx_serial_lock", "", CFGFLAG_CLIENT, [](IConsole::IResult *, void *pUser) {
+		auto *pSelf = static_cast<CNullClient *>(pUser);
+		if(NrxProfileActive() && NullSerialActive(!g_Config.m_ClDummy))
+			pSelf->m_Serial.Lock(pSelf->GameClient(), pSelf->m_NrxWarlist, !g_Config.m_ClDummy);
+	}, this, "Lock the NRX dummy's Serial killer target, or release its lock");
 	Console()->Register("null_warlist_add", "s[group] r[name]", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUser) {
 		auto *pSelf = static_cast<CNullClient *>(pUser);
 		if(pSelf->m_Warlist.Edit(pResult->GetString(0), pResult->GetString(1), true))
-			pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "null/warlist", pSelf->SaveWarlist() ? "member added" : "could not save warlist");
+			pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "null/warlist", pSelf->m_Warlist.Save(pSelf->Storage()) ? "member added" : "could not save warlist");
 	}, this, "Add an exact player name to a warlist group");
 	Console()->Register("null_warlist_remove", "s[group] r[name]", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUser) {
 		auto *pSelf = static_cast<CNullClient *>(pUser);
-		if(pSelf->m_Warlist.Edit(pResult->GetString(0), pResult->GetString(1), false)) pSelf->SaveWarlist();
+		if(pSelf->m_Warlist.Edit(pResult->GetString(0), pResult->GetString(1), false)) pSelf->m_Warlist.Save(pSelf->Storage());
 	}, this, "Remove an exact player name from a warlist group");
 	Console()->Register("null_autopsy_now", "", CFGFLAG_CLIENT, [](IConsole::IResult *, void *pUser) {
 		auto *pSelf = static_cast<CNullClient *>(pUser); pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "null/autopsy", pSelf->m_Reports.Dump(pSelf->GameClient(),g_Config.m_ClDummy,true,"manual") ? "report saved" : "nothing recorded yet - switch null_autopsy on first");
@@ -246,7 +256,7 @@ void CNullClient::OnConsoleInit()
 
 bool CNullClient::HandleWarlistCommand(const char *pLine)
 {
-	if(!Selected()) return false;
+	if(!Selected() && !NrxProfileActive()) return false;
 	while(*pLine == ' ')
 		++pLine;
 	struct CCommand { const char *m_pCommand, *m_pGroup, *m_pChanged, *m_pUnchanged, *m_pUsage; bool m_Add; };
@@ -270,11 +280,12 @@ bool CNullClient::HandleWarlistCommand(const char *pLine)
 			GameClient()->m_Chat.Echo(Localize(Command.m_pUsage));
 			return true;
 		}
-		auto Previous = m_Warlist;
-		const bool Changed = m_Warlist.Edit(Command.m_pGroup, aName, Command.m_Add);
+		auto &ActiveWarlist = Warlist();
+		auto Previous = ActiveWarlist;
+		const bool Changed = ActiveWarlist.Edit(Command.m_pGroup, aName, Command.m_Add);
 		if(Changed && !SaveWarlist())
 		{
-			m_Warlist = std::move(Previous);
+			ActiveWarlist = std::move(Previous);
 			GameClient()->m_Chat.Echo(Localize("Could not save the warlist"));
 			return true;
 		}
@@ -291,7 +302,25 @@ bool CNullClient::OnInput(const IInput::CEvent &Event)
 	// The input dispatcher forwards releases through active UI components.
 	// Let Fly clear its latches before applying the UI/selected-profile gate.
 	if(Event.m_Flags & IInput::FLAG_RELEASE)
-		return m_Fly.OnInput(GameClient(), Event);
+		return (Selected() || NrxProfileActive()) && m_Fly.OnInput(GameClient(), Event);
+	if(NrxProfileActive() && !GameClient()->m_Menus.IsActive() && !GameClient()->m_Chat.IsActive() &&
+		!GameClient()->m_GameConsole.IsActive() && !GameClient()->m_KeyBinder.IsActive())
+	{
+		if(Event.m_Flags & IInput::FLAG_PRESS)
+		{
+			if(g_Config.m_NullBindAimbot && Event.m_Key == g_Config.m_NullBindAimbot)
+				return g_Config.m_NrxAimbot ^= 1, true;
+			if(g_Config.m_NullBindGodmodeDummy && Event.m_Key == g_Config.m_NullBindGodmodeDummy)
+				return g_Config.m_NrxDummyAvoid ^= 1, true;
+			if(g_Config.m_NullBindSerialDummy && Event.m_Key == g_Config.m_NullBindSerialDummy)
+				return g_Config.m_NrxDummySerial ^= 1, true;
+			if(g_Config.m_NullBindDummyLaserUnfreeze && Event.m_Key == g_Config.m_NullBindDummyLaserUnfreeze)
+				return g_Config.m_NrxDummyLaser ^= 1, true;
+			if(NrxFlySelected() && g_Config.m_NullBindFlymode && Event.m_Key == g_Config.m_NullBindFlymode)
+				return g_Config.m_NrxFly ^= 1, true;
+		}
+		return NrxFlySelected() && m_Fly.OnInput(GameClient(), Event);
+	}
 	if(!Selected() || GameClient()->m_GameConsole.IsActive() || GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive() || GameClient()->m_KeyBinder.IsActive())
 		return false;
 	// Initialize before capturing the first held key, so OnRender cannot erase it.

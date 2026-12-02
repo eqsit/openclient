@@ -1,6 +1,7 @@
 #include "simulation.h"
 
 #include <engine/engine.h>
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 #include <engine/shared/jobs.h>
 
@@ -119,14 +120,15 @@ namespace OpenKrx
 		return pResult;
 	}
 
-	void CGameWorldSimulation::CopyFrom(const CGameWorld &SourceWorld, int LocalClientId)
+	void CGameWorldSimulation::CopyFrom(const CGameWorld &SourceWorld, int LocalClientId, bool PredictWeapons)
 	{
 		m_World.CopyWorldIsolated(&SourceWorld);
+		m_World.m_WorldConfig.m_PredictWeapons |= PredictWeapons;
 		// Avoid and Rocket share the recovered KRX speculative projectile rules.
 		// The live DDNet world keeps its normal rules unless explicitly opted in.
 		m_World.m_WorldConfig.m_KrxPrediction = true;
-		m_World.m_WorldConfig.m_KrxAvoidDeath = g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 2 && g_Config.m_AvoidBlatantDeath;
-		m_World.m_WorldConfig.m_KrxAvoidTeles = g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 2 && g_Config.m_AvoidBlatantTeles;
+		m_World.m_WorldConfig.m_KrxAvoidDeath = KrxAvoidAgentsActive() && g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 2 && g_Config.m_AvoidBlatantDeath;
+		m_World.m_WorldConfig.m_KrxAvoidTeles = KrxAvoidAgentsActive() && g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 2 && g_Config.m_AvoidBlatantTeles;
 		m_LocalClientId = LocalClientId;
 		m_pLocal = LocalClientId >= 0 ? m_World.GetCharacterById(LocalClientId) : nullptr;
 		m_pGameClient = nullptr;

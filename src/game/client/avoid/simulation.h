@@ -38,7 +38,7 @@ public:
 	std::optional<vec2> HookPoint(vec2 Aim) const override;
 	std::optional<vec2> DragAim() override;
 
-	void CopyFrom(const CGameWorld &SourceWorld, int LocalClientId);
+	void CopyFrom(const CGameWorld &SourceWorld, int LocalClientId, bool PredictWeapons = false);
 	std::unique_ptr<CGameWorldSimulation> CloneForJob() const;
 	// User-authorized coupling fix: a pending Rocket press is not a promise
 	// to hold Fire/aim through reload. Existing projectiles remain simulated.

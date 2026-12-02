@@ -57,6 +57,7 @@ namespace OpenKrx::NullClient
 		CGameWorld m_Root;
 		CGameWorld m_World;
 		int m_ClientId = -1;
+		int m_PartnerId = -1;
 		int m_Adversarial = 0;
 		int m_Steps = 0;
 		std::array<bool, MAX_CLIENTS> m_aIdle{};
@@ -108,8 +109,8 @@ namespace OpenKrx::NullClient
 		const std::vector<std::pair<int, float>> &RocketContactThreats() const { return m_vRocketContactThreats; }
 		int HammerThreatCount() const { return static_cast<int>(m_vHammerThreats.size()); }
 		int RocketThreatCount() const { return static_cast<int>(m_vRocketThreats.size()); }
-		int IncomingHooker(vec2 *pPosition = nullptr) const;
-		std::optional<vec2> NearestCharacter(float Radius) const;
+		int IncomingHooker(vec2 *pPosition = nullptr, int IgnoreId = -1) const;
+		std::optional<vec2> NearestCharacter(float Radius, int IgnoreId = -1) const;
 		std::optional<vec2> NearestRocketThreat() const;
 		int RocketApproach(int Ticks) const;
 		bool HasProjectiles() const;

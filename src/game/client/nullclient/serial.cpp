@@ -124,8 +124,18 @@ namespace OpenKrx::NullClient
 		const int Id = pClient->m_aLocalIds[Slot];
 		if(Mode == 4)
 		{
-			const int MainTarget = m_aStates[g_Config.m_ClDummy].m_Target;
-			return MainTarget >= 0 && MainTarget < MAX_CLIENTS && MainTarget != Id && pClient->m_Snap.m_aCharacters[MainTarget].m_Active ? MainTarget : -1;
+			const bool Nrx = NrxProfileActive();
+			const int MainTarget = Nrx ? pClient->m_NullClient.Aimbot().Target() : m_aStates[g_Config.m_ClDummy].m_Target;
+			const bool Valid = MainTarget >= 0 && MainTarget < MAX_CLIENTS && MainTarget != Id &&
+				pClient->m_Snap.m_aCharacters[MainTarget].m_Active;
+			if(!Nrx)
+				return Valid ? MainTarget : -1;
+			if(Valid && (g_Config.m_NullSerialOwn || MainTarget != pClient->m_aLocalIds[g_Config.m_ClDummy]) &&
+				(!g_Config.m_NullSerialIgnoreFriends || !pClient->m_aClients[MainTarget].m_Friend) &&
+				Id >= 0 && Id < MAX_CLIENTS &&
+				distance(pClient->m_aClients[MainTarget].m_RenderPos, pClient->m_aClients[Id].m_RenderPos) <= g_Config.m_NullSerialRange)
+				return MainTarget;
+			Mode = 1;
 		}
 		if(Id < 0 || Id >= MAX_CLIENTS)
 			return -1;
@@ -156,10 +166,10 @@ namespace OpenKrx::NullClient
 		}
 		return Best;
 	}
-	void CSerial::Lock(CGameClient *pClient, const CWarlist &Warlist)
+	void CSerial::Lock(CGameClient *pClient, const CWarlist &Warlist, int Slot)
 	{
-		auto &State = m_aStates[g_Config.m_ClDummy];
-		const int Own = pClient->m_aLocalIds[g_Config.m_ClDummy];
+		auto &State = m_aStates[Slot];
+		const int Own = pClient->m_aLocalIds[Slot];
 		if(State.m_Id != Own)
 		{
 			State = {};
@@ -172,7 +182,7 @@ namespace OpenKrx::NullClient
 		}
 		else
 		{
-			State.m_Target = Pick(pClient, Warlist, g_Config.m_ClDummy, 0);
+			State.m_Target = Pick(pClient, Warlist, Slot, 0);
 			State.m_Locked = State.m_Target >= 0;
 			pClient->Echo(State.m_Locked ? "serial: target locked" : "serial: nobody there");
 		}
@@ -187,7 +197,7 @@ namespace OpenKrx::NullClient
 		auto &S = m_aStates[Slot];
 		const bool Main = Slot == g_Config.m_ClDummy;
 		const int Id = pClient->m_aLocalIds[Slot];
-		if(!NullProfileActive() || !(Main ? g_Config.m_NullSerialKiller : g_Config.m_NullSerialKillerDummy) ||
+		if(!NullSerialActive(Slot) ||
 			Id < 0 || Id >= MAX_CLIENTS || !pClient->m_Snap.m_aCharacters[Id].m_Active || pClient->m_Snap.m_SpecInfo.m_Active)
 		{
 			const int PreviousFire = S.m_Id == Id ? S.m_Plan.m_Fire : 0;
@@ -633,7 +643,7 @@ namespace OpenKrx::NullClient
 	CNetObj_PlayerInput CSerial::Apply(CGameClient *pClient, CNetObj_PlayerInput Input, int Slot) const
 	{
 		const auto &S = m_aStates[Slot];
-		if(!S.m_HasPlan || S.m_Id != pClient->m_aLocalIds[Slot] || !(Slot == g_Config.m_ClDummy ? g_Config.m_NullSerialKiller : g_Config.m_NullSerialKillerDummy))
+		if(!S.m_HasPlan || S.m_Id != pClient->m_aLocalIds[Slot] || !NullSerialActive(Slot))
 			return Input;
 		Input.m_Direction = S.m_Plan.m_Direction;
 		Input.m_Jump = S.m_Plan.m_Jump;

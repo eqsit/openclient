@@ -52,7 +52,7 @@ void CMenus::RenderSettings(CUIRect MainView)
 		Localize("Sound"),
 		Localize("DDNet"),
 		Localize("Assets"),
-		OpenKrx::g_NullStandalone ? "NullClient" : "KRX / NullClient",
+		OpenKrx::ClientName(),
 		Localize("Credits")};
 	static CButtonContainer s_aTabButtons[SETTINGS_LENGTH];
 

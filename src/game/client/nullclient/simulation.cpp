@@ -232,6 +232,7 @@ namespace OpenKrx::NullClient
 		m_vWorkerContexts.clear();
 		m_pCounters = std::make_shared<CCounters>();
 		m_ClientId = ClientId;
+		m_PartnerId = Settings.m_PartnerId;
 		m_aIdle = aIdle;
 		m_Root.CopyWorldIsolated(&Source);
 		++m_pCounters->m_Copies;
@@ -253,7 +254,7 @@ namespace OpenKrx::NullClient
 		Prune(Radii);
 		m_Adversarial = 0;
 		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
-			if(Id != ClientId && m_Root.GetCharacterById(Id))
+			if(Id != ClientId && Id != m_PartnerId && m_Root.GetCharacterById(Id))
 			{
 				m_Adversarial = Settings.m_Adversarial;
 				break;
@@ -270,6 +271,7 @@ namespace OpenKrx::NullClient
 		m_World.m_WorldConfig.m_NullPrediction = true;
 		m_World.m_WorldConfig.m_KrxPrediction = false;
 		m_Adversarial = 0;
+		m_PartnerId = -1;
 		m_Steps = 0;
 		auto *pLocal = Character();
 		if(!pLocal)
@@ -343,7 +345,7 @@ namespace OpenKrx::NullClient
 		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
 		{
 			auto *pOther = m_Root.GetCharacterById(Id);
-			if(Id == m_ClientId || !pOther || FrozenThreat(pOther))
+			if(Id == m_ClientId || Id == Settings.m_PartnerId || !pOther || FrozenThreat(pOther))
 				continue;
 			const bool Hooker = pOther->Core()->HookedPlayer() == m_ClientId;
 			if(Settings.m_HammerDodge && !pOther->HammerHitDisabled() &&
@@ -395,6 +397,7 @@ namespace OpenKrx::NullClient
 		pCopy->m_Root.CopyWorldIsolated(&m_World);
 		++pCopy->m_pCounters->m_Copies;
 		pCopy->m_ClientId = m_ClientId;
+		pCopy->m_PartnerId = m_PartnerId;
 		pCopy->m_Adversarial = m_Adversarial;
 		pCopy->m_aIdle = m_aIdle;
 		pCopy->m_vHammerThreats = m_vHammerThreats;
@@ -416,6 +419,7 @@ namespace OpenKrx::NullClient
 		pCopy->m_Root.RebindCollision(pCopy->m_pCollisionOwner.get());
 		pCopy->m_Root.RebindTuning(pCopy->m_pTuningOwner->data());
 		pCopy->m_ClientId = m_ClientId;
+		pCopy->m_PartnerId = m_PartnerId;
 		pCopy->m_Adversarial = m_Adversarial;
 		pCopy->m_aIdle = m_aIdle;
 		pCopy->m_vHammerThreats = m_vHammerThreats;
@@ -595,7 +599,7 @@ namespace OpenKrx::NullClient
 			for(int Id = 0; Id < MAX_CLIENTS; ++Id)
 			{
 				auto *pOther = m_World.GetCharacterById(Id);
-				if(Id == m_ClientId || !pOther || pOther->Core()->m_HookHitDisabled)
+				if(Id == m_ClientId || Id == m_PartnerId || !pOther || pOther->Core()->m_HookHitDisabled)
 					continue;
 				if(m_Adversarial != 2 && pOther->Core()->HookedPlayer() != m_ClientId && pOther->Core()->m_HookState != HOOK_FLYING)
 					continue;
@@ -741,10 +745,10 @@ namespace OpenKrx::NullClient
 		return 0;
 	}
 
-	int CSimulation::IncomingHooker(vec2 *pPosition) const
+	int CSimulation::IncomingHooker(vec2 *pPosition, int IgnoreId) const
 	{
 		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
-			if(const auto *p = const_cast<CGameWorld &>(m_World).GetCharacterById(Id); Id != m_ClientId && p && p->Core()->HookedPlayer() == m_ClientId)
+			if(const auto *p = const_cast<CGameWorld &>(m_World).GetCharacterById(Id); Id != m_ClientId && Id != IgnoreId && p && p->Core()->HookedPlayer() == m_ClientId)
 			{
 				if(pPosition)
 					*pPosition = p->GetPos();
@@ -752,11 +756,11 @@ namespace OpenKrx::NullClient
 			}
 		return -1;
 	}
-	std::optional<vec2> CSimulation::NearestCharacter(float Radius) const
+	std::optional<vec2> CSimulation::NearestCharacter(float Radius, int IgnoreId) const
 	{
 		std::optional<vec2> Result;
 		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
-			if(const auto *p = const_cast<CGameWorld &>(m_World).GetCharacterById(Id); Id != m_ClientId && p && distance(Position(), p->GetPos()) <= Radius)
+			if(const auto *p = const_cast<CGameWorld &>(m_World).GetCharacterById(Id); Id != m_ClientId && Id != IgnoreId && p && distance(Position(), p->GetPos()) <= Radius)
 			{
 				Radius = distance(Position(), p->GetPos());
 				Result = p->GetPos();

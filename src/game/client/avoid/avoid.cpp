@@ -4,6 +4,7 @@
 
 #include <base/dbg.h>
 
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 #include <engine/graphics.h>
 
@@ -42,7 +43,7 @@ namespace OpenKrx
 
 	bool CAvoid::Active() const
 	{
-		return g_Config.m_OpenKrxAvoidProvider == 0 && g_Config.m_AvoidFreeze != 0 && g_Config.m_AvoidAgentType == 2;
+		return KrxAvoidAgentsActive() && g_Config.m_AvoidFreeze != 0 && g_Config.m_AvoidAgentType == 2;
 	}
 
 	void CAvoid::Render(CGameClient *pGameClient)
@@ -111,7 +112,7 @@ namespace OpenKrx
 		m_Diagnostic.m_ManualHook = ManualHook;
 		m_Diagnostic.m_OwnedHookBefore = m_OwnsHook;
 		// Changing implementation invalidates only its transient plan, not settings.
-		if(g_Config.m_OpenKrxAvoidProvider != 0 && m_WasActive)
+		if(!KrxAvoidAgentsActive() && m_WasActive)
 			OnReset();
 		if(!Active() || ClientId < 0 || pGameClient->Client()->State() != IClient::STATE_ONLINE ||
 			pGameClient->m_Snap.m_SpecInfo.m_Active || !pGameClient->m_Snap.m_pLocalCharacter ||

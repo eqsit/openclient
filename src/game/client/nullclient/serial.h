@@ -37,8 +37,9 @@ namespace OpenKrx::NullClient
 	public:
 		void Reset() { m_aStates = {}; }
 		void Update(CGameClient *pClient, const CWarlist &Warlist, const std::array<bool, MAX_CLIENTS> &Idle);
-		void Lock(CGameClient *pClient, const CWarlist &Warlist);
+		void Lock(CGameClient *pClient, const CWarlist &Warlist, int Slot);
 		static std::optional<vec2> FindHookAnchor(CCollision *pCollision, vec2 Position, vec2 Delta, float HookLength);
+		int FireCounter(int Slot) const { return m_aStates[Slot].m_Plan.m_Fire; }
 		int Target(int Slot) const { return m_aStates[Slot].m_Target; }
 		bool Locked(int Slot) const { return m_aStates[Slot].m_Locked; }
 		const CNetObj_PlayerInput *Plan(int Slot) const { return HasPlan(Slot) ? &m_aStates[Slot].m_Plan : nullptr; }

@@ -382,7 +382,8 @@ CNetObj_PlayerInput CHelpers::Apply(CGameClient *pClient, CNetObj_PlayerInput In
 
 bool CHelpers::DummyLaserReady(CGameClient *pClient, int Slot)
 {
-	if(!g_Config.m_NullDummyLaserUnfreeze || Slot == g_Config.m_ClDummy ||
+	const bool Enabled = NrxProfileActive() ? g_Config.m_NrxDummyLaser : g_Config.m_NullDummyLaserUnfreeze;
+	if(!Enabled || Slot == g_Config.m_ClDummy ||
 		!pClient->Client()->DummyConnected() || pClient->m_Snap.m_SpecInfo.m_Active)
 		return false;
 	const int Shooter = pClient->m_aLocalIds[Slot];
@@ -404,7 +405,7 @@ bool CHelpers::DummyLaserReady(CGameClient *pClient, int Slot)
 	// 0x140220f60 reuses a successful scan during the same tick at identical positions.
 	const vec2 ShooterPos = pShooter->Core()->m_Pos;
 	const vec2 TargetPos = pTarget->Core()->m_Pos;
-	const bool ReusePlan = State.m_LaserAim && State.m_LaserScanTick == Tick &&
+	const bool ReusePlan = (NrxProfileActive() || State.m_LaserAim) && State.m_LaserScanTick == Tick &&
 		State.m_LaserShooter == Shooter && State.m_LaserTarget == Target &&
 		ShooterPos == State.m_LaserShooterPos && TargetPos == State.m_LaserTargetPos;
 	if(!ReusePlan)
@@ -427,7 +428,7 @@ bool CHelpers::ApplyDummyLaser(CGameClient *pClient, CNetObj_PlayerInput &Input,
 	if(Input.m_Hook && pShooter->Core()->m_HookState != HOOK_GRABBED)
 		return false;
 	auto &State = m_aSlots[Slot];
-	const int Tick = State.m_LaserScanTick;
+	const int Tick = NrxProfileActive() ? pClient->Client()->GameTick(Slot) : State.m_LaserScanTick;
 	Input.m_WantedWeapon = WEAPON_LASER + 1;
 	Input.m_TargetX = round_to_int(State.m_LaserAim->x * 10000.0f);
 	Input.m_TargetY = round_to_int(State.m_LaserAim->y * 10000.0f);

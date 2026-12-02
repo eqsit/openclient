@@ -15,6 +15,7 @@ public:
 	virtual void Init() = 0;
 	virtual void Reset(const char *pScriptName) = 0;
 	virtual void ResetGameSettings() = 0;
+	virtual void SetNrxSettingsActive(bool Active) = 0;
 	virtual void SetReadOnly(const char *pScriptName, bool ReadOnly) = 0;
 	virtual void SetGameSettingsReadOnly(bool ReadOnly) = 0;
 	virtual bool Save() = 0;

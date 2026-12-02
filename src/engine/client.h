@@ -298,9 +298,10 @@ public:
 	};
 
 	// TODO: Refactor: should redo this a bit i think, too many virtual calls
-	virtual int SnapNumItems(int SnapId) const = 0;
-	virtual const void *SnapFindItem(int SnapId, int Type, int Id) const = 0;
-	virtual CSnapItem SnapGetItem(int SnapId, int Index) const = 0;
+	// Conn defaults to the currently controlled connection.
+	virtual int SnapNumItems(int SnapId, int Conn = -1) const = 0;
+	virtual const void *SnapFindItem(int SnapId, int Type, int Id, int Conn = -1) const = 0;
+	virtual CSnapItem SnapGetItem(int SnapId, int Index, int Conn = -1) const = 0;
 
 	virtual void SnapSetStaticsize(int ItemType, int Size) = 0;
 	virtual void SnapSetStaticsize7(int ItemType, int Size) = 0;

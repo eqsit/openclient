@@ -18,17 +18,18 @@
 #include <algorithm>
 #include <initializer_list>
 #include <map>
+#include <span>
 
-void CMenus::RenderSettingsNullClient(CUIRect MainView)
+void CMenus::RenderSettingsNullClient(CUIRect MainView, ENrxSettings Section)
 {
 	// Null draws its own controls. Scope out the host KRX neutral-fill color
 	// adapter without changing the user's saved theme or the KRX pages.
 	struct CThemeScope
 	{
 		int m_Saved = g_Config.m_KrxCustomTheme;
-		CThemeScope() { g_Config.m_KrxCustomTheme = 0; }
+		explicit CThemeScope(bool Nrx) { if(!Nrx) g_Config.m_KrxCustomTheme = 0; }
 		~CThemeScope() { g_Config.m_KrxCustomTheme = m_Saved; }
-	} ThemeScope;
+	} ThemeScope(Section != ENrxSettings::NONE);
 	OpenKrx::NullClient::SyncAvoidModeSettings();
 	struct CSetting
 	{
@@ -270,32 +271,342 @@ void CMenus::RenderSettingsNullClient(CUIRect MainView)
 		TextRender()->TextColor(Color);
 		return Ui()->DoButtonLogic(pId, 0, &Rect, BUTTONFLAG_LEFT);
 	};
-	static int s_Page = 0;
-	static CButtonContainer s_aTabs[8];
-	CUIRect Tabs, Tab;
-	CUIRect Branding, ResetAll, Status;
-	MainView.HSplitTop(34, &Branding, &MainView);
-	Branding.VSplitRight(90, &Branding, &ResetAll);
-	Ui()->DoLabel(&Branding, "NullClient", 24, TEXTALIGN_ML);
-	static CButtonContainer s_ResetAll;
-	if(DoButton_Menu(&s_ResetAll, Localize("Reset all"), 0, &ResetAll))
-		PopupConfirm(Localize("Reset Null settings"), Localize("Reset every Null setting to its default value?"), Localize("Reset"), Localize("Cancel"), &CMenus::ResetSettingsNullClient);
-	MainView.HSplitTop(18, &Status, &MainView);
-	char aStatus[192], aPath[48];
-	if(g_Config.m_NullPathliner) str_format(aPath, sizeof(aPath), Localize("path: %d ticks"), g_Config.m_NullPathlinerTicks);
-	else str_copy(aPath, Localize("path: off"));
-	str_format(aStatus, sizeof(aStatus), "%s   ·   %s   ·   %s", Localize(g_Config.m_NullGodmode ? "god mode: on" : "god mode: off"), Localize(g_Config.m_NullFlymode ? "fly mode: on" : "fly mode: off"), aPath);
-	const auto StatusColor = TextRender()->GetTextColor(); TextRender()->TextColor(1, 1, 1, .5f);
-	Ui()->DoLabel(&Status, aStatus, 11, TEXTALIGN_ML); TextRender()->TextColor(StatusColor);
-	MainView.HSplitTop(6, nullptr, &MainView);
-	MainView.HSplitTop(20, &Tabs, &MainView);
-	const char *apPages[] = {"Survival", "Combat", "Aimbot", "Vision", "Misc", "Binds", "Diagnostics", "Warlist"};
-	const float TabWidth = Tabs.w / 8;
-	for(int i = 0; i < 8; ++i)
+	const auto VisibleSetting = [&](const CCard &Card, const CSetting &Setting) {
+		if(Card.m_pEnabled == &g_Config.m_NullAimbot && AimWeapon < 2 &&
+			((Setting.m_pValue == nullptr && Setting.m_Choice == 0) || Setting.m_pValue == &g_Config.m_NullAimbotKnockRange))
+			return false;
+		if(Setting.m_pValue == &g_Config.m_NullGodmodeRestoreWeapon)
+			return g_Config.m_NullGodmodeAutoWeapon != 0;
+		if(Setting.m_pValue == &g_Config.m_NullAvoidLegitHook)
+			return g_Config.m_NullAvoidMode == 0;
+		if(Card.m_pEnabled == &g_Config.m_NullGodmode &&
+			Setting.m_pValue != &g_Config.m_NullAvoidMode && Setting.m_pValue != &g_Config.m_NullAvoidAdvanced)
+			return g_Config.m_NullAvoidAdvanced && g_Config.m_NullAvoidMode != 0;
+		if(Setting.m_pValue == &g_Config.m_NullAvoidAdvanced)
+			return g_Config.m_NullAvoidMode != 0;
+		return true;
+	};
+	const auto DrawSetting = [&](const CSetting &Setting, CUIRect Row) {
+		if(Setting.m_Choice == 6)
+		{
+			Ui()->DoLabel(&Row, Localize(Setting.m_pLabel), 12, TEXTALIGN_ML);
+		}
+		else if(Setting.m_pColor)
+		{
+			static std::map<unsigned *, CButtonContainer> s_ColorReset;
+			DoLine_ColorPicker(&s_ColorReset[Setting.m_pColor], 20, 13, 0, &Row, Localize(Setting.m_pLabel), Setting.m_pColor, color_cast<ColorRGBA>(ColorHSLA(Setting.m_DefaultColor)), false);
+		}
+		else if(Setting.m_pText)
+		{
+			static CLineInput s_VersionName;
+			s_VersionName.SetBuffer(Setting.m_pText, Setting.m_TextSize);
+			s_VersionName.SetEmptyText(Localize("DDNet, no build hash"));
+			Ui()->DoClearableEditBox(&s_VersionName, &Row, 13);
+		}
+		else if(Setting.m_Choice == 5)
+		{
+			static CButtonContainer s_aWeapons[6];
+			const float Width = Row.w / 6;
+			int Weapon = 0;
+			for(const char *pName : Setting.m_Options)
+			{
+				CUIRect Tab;
+				Row.VSplitLeft(Width, &Tab, &Row);
+				if(DoButton_MenuTab(&s_aWeapons[Weapon], Localize(pName), *Setting.m_pValue == Weapon, &Tab, IGraphics::CORNER_ALL))
+					*Setting.m_pValue = Weapon;
+				++Weapon;
+			}
+		}
+		else if(Setting.m_Key)
+		{
+			struct CKeyButtons { CButtonContainer m_Key, m_Clear; };
+			static std::map<int *, CKeyButtons> s_Keys;
+			auto &Buttons = s_Keys[Setting.m_pValue];
+			CUIRect Label;
+			Row.VSplitLeft(Section == ENrxSettings::NONE ? 90.0f : Row.w * .48f, &Label, &Row);
+			Ui()->DoLabel(&Label, Localize(Setting.m_pLabel), 13, TEXTALIGN_ML);
+			const CBindSlot Current(*Setting.m_pValue, 0);
+			const auto Result = GameClient()->m_KeyBinder.DoKeyReader(&Buttons.m_Key, &Buttons.m_Clear, &Row, Current, false, false);
+			if(!Result.m_Aborted && Result.m_Bind != Current)
+				*Setting.m_pValue = Result.m_Bind == EMPTY_BIND_SLOT ? 0 : Result.m_Bind.m_Key;
+		}
+		else if(Setting.m_Choice == 4)
+		{
+			struct CChoiceState { CUi::SDropDownState m_Choice; CScrollRegion m_Scroll; };
+			static std::map<int *, CChoiceState> s_Choices;
+			auto &Choice = s_Choices[Setting.m_pValue];
+			Choice.m_Choice.m_SelectionPopupContext.m_pScrollRegion = &Choice.m_Scroll;
+			std::vector<const char *> vNames;
+			for(const char *pName : Setting.m_Options)
+				vNames.push_back(Localize(pName));
+			if(*Setting.m_pLabel)
+			{
+				CUIRect Label;
+				Row.VSplitMid(&Label, &Row, 5.0f);
+				Ui()->DoLabel(&Label, Localize(Setting.m_pLabel), 13.0f, TEXTALIGN_ML);
+			}
+			const int Previous = *Setting.m_pValue;
+			*Setting.m_pValue = Ui()->DoDropDown(&Row, Previous, vNames.data(), vNames.size(), Choice.m_Choice);
+			if(Setting.m_pValue == &g_Config.m_NullAvoidMode && Previous != *Setting.m_pValue)
+				OpenKrx::NullClient::SyncAvoidModeSettings();
+		}
+		else if(Setting.m_Choice == 3)
+		{
+			static CUi::SDropDownState s_ReturnMode;
+			static CScrollRegion s_ReturnModeScroll;
+			s_ReturnMode.m_SelectionPopupContext.m_pScrollRegion = &s_ReturnModeScroll;
+			const char *apModes[] = {Localize("Do not switch back"), Localize("Switch back: NullClient"), Localize("Switch back: OpenKRX (confirmed shot)")};
+			const int Current = g_Config.m_NullRocketRestoreWeapon ? 2 : g_Config.m_NullGodmodeRestoreWeapon ? 1 :
+															   0;
+			const int Selected = Ui()->DoDropDown(&Row, Current, apModes, 3, s_ReturnMode);
+			if(Selected != Current)
+			{
+				g_Config.m_NullRocketRestoreWeapon = Selected == 2;
+				g_Config.m_NullGodmodeRestoreWeapon = Selected == 1;
+			}
+			if(Section == ENrxSettings::NONE)
+				Ui()->DoToolTip(Setting.m_pValue, &Row, Localize("NullClient uses its original weapon return. OpenKRX waits for a confirmed grenade shot or a safe cancellation."));
+		}
+		else if(Setting.m_Choice)
+		{
+			static CUi::SDropDownState s_aChoice[2];
+			static CScrollRegion s_aChoiceScroll[2];
+			auto &Choice = s_aChoice[Setting.m_Choice - 1];
+			Choice.m_SelectionPopupContext.m_pScrollRegion = &s_aChoiceScroll[Setting.m_Choice - 1];
+			const char *apHammer[] = {Localize("Only whoever is hooking you"), Localize("Anyone holding a hammer")};
+			const char *apKnockback[] = {Localize("Only when idle"), Localize("Also during a fight")};
+			*Setting.m_pValue = Ui()->DoDropDown(&Row, *Setting.m_pValue, Setting.m_Choice == 1 ? apHammer : apKnockback, 2, Choice);
+		}
+		else if(Setting.m_Min == 0 && Setting.m_Max == 1)
+		{
+			if(Setting.m_pValue == &g_Config.m_NullGodmodeRestoreWeapon)
+				Row.VSplitLeft(20, nullptr, &Row);
+			if(DoButton_CheckBox(Setting.m_pValue, Localize(Setting.m_pLabel), *Setting.m_pValue, &Row))
+				*Setting.m_pValue ^= 1;
+		}
+		else
+			Ui()->DoScrollbarOption(Setting.m_pValue, Setting.m_pValue, &Row, Localize(Setting.m_pLabel), Setting.m_Min, Setting.m_Max, &CUi::ms_LinearScrollbarScale, 0, Localize(Setting.m_pSuffix));
+	};
+	if(Section == ENrxSettings::AIMBOT || Section == ENrxSettings::FLY || Section == ENrxSettings::DUMMY)
 	{
-		Tabs.VSplitLeft(TabWidth, &Tab, &Tabs);
-		if(DoButton_MenuTab(&s_aTabs[i], Localize(apPages[i]), s_Page == i, &Tab, IGraphics::CORNER_ALL))
-			s_Page = i;
+		static CScrollRegion s_aNrxScroll[3];
+		auto &Scroll = s_aNrxScroll[static_cast<int>(Section) - static_cast<int>(ENrxSettings::AIMBOT)];
+		CScrollRegionParams Params;
+		Params.m_ScrollUnit = 120.0f;
+		Scroll.Begin(&MainView, &Params);
+		CUIRect Left, Right;
+		MainView.VSplitMid(&Left, &Right);
+		Right.VMargin(10.0f, &Right);
+
+		const auto DrawCard = [&](CUIRect &Column, const char *pTitle, std::span<const CSetting> Settings) {
+			CUIRect Panel, Body, Title, Row;
+			Column.HSplitTop(10.0f, nullptr, &Column);
+			Column.HSplitTop(45.0f + 20.0f * Settings.size(), &Panel, &Column);
+			if(!Scroll.AddRect(Panel))
+				return;
+			Panel.Draw(ColorRGBA(1, 1, 1, .25f), IGraphics::CORNER_ALL, 10.0f);
+			Panel.VMargin(10.0f, &Body);
+			Body.HSplitTop(5.0f, nullptr, &Body);
+			Body.HSplitTop(30.0f, &Title, &Body);
+			pTitle = Localize(pTitle);
+			const float TitleSize = 20.0f * std::min(1.0f, Title.w / std::max(1.0f, TextRender()->TextWidth(20.0f, pTitle)));
+			Ui()->DoLabel(&Title, pTitle, TitleSize, TEXTALIGN_ML);
+			for(const auto &Setting : Settings)
+			{
+				Body.HSplitTop(20.0f, &Row, &Body);
+				if(Scroll.AddRect(Row))
+					DrawSetting(Setting, Row);
+			}
+		};
+		const auto DrawRows = [&](CUIRect &Column, const char *pTitle, std::initializer_list<CSetting> Settings) {
+			DrawCard(Column, pTitle, {Settings.begin(), Settings.size()});
+		};
+		if(Section == ENrxSettings::AIMBOT)
+		{
+			DrawRows(Left, "Main", {
+				{&g_Config.m_NrxAimbot, "Enable"},
+				{&g_Config.m_NullAimbotIgnoreFriends, "Never target a friend"},
+				{&g_Config.m_NullAimbotSticky, "Stay on the current target"},
+				{&g_Config.m_NullAimbotStickyMargin, "Switch only if another is better by", 0, 90, "%"},
+				{&g_Config.m_NullGodmodeDebug, "Debug overlay"}});
+			DrawRows(Left, "Ballistics", {
+				{&g_Config.m_NullAimbotLead, "Lead moving targets"},
+				{&g_Config.m_NullPingLead, "Ping compensation (ticks)", 0, 10},
+				{&g_Config.m_NullAimbotArc, "Lob grenades over walls"},
+				{&g_Config.m_NullAimbotWallbounce, "Bounce lasers off walls"},
+				{&g_Config.m_NullAimbotWallbounceRays, "Wall bounce search angles", 24, 360},
+				{&g_Config.m_NullAimbotKnockRange, "Max knockback range", 40, 800}});
+			DrawRows(Left, "Hotkeys", {
+				{&g_Config.m_NullBindAimbot, "Aimbot", 0, 2048, "", 0, {}, true},
+				{&g_Config.m_NullBindAimbotHook, "Aimbot hook", 0, 2048, "", 0, {}, true}});
+			const char *const apWeapons[] = {"Hook", "Hammer", "Pistol", "Shotgun", "Grenade", "Laser"};
+			for(size_t Weapon = 0; Weapon < std::size(apWeapons); ++Weapon)
+			{
+				const CSetting aWeaponSettings[] = {
+					{apAimEnabled[Weapon], "Enable"},
+					{apAimFov[Weapon], "Field of view", 5, 360, "°"},
+					{apAimPriority[Weapon], *apAimPriority[Weapon] ? "Target Priority: Closest to Player" : "Target Priority: Closest to Crosshair"},
+					{apAimDraw[Weapon], "On-screen range ring", 0, 2, "", 4, {"Don't show", "Always show", "Show only when held"}},
+					{apAimAlpha[Weapon], "Ring opacity", 5, 100, "%"},
+					{apAimKnock[Weapon], "Aim for maximum knockback"}};
+				const size_t NumRows = !*apAimEnabled[Weapon] ? 1 : apAimKnock[Weapon] ? 6 : 5;
+				DrawCard(Right, apWeapons[Weapon], {aWeaponSettings, NumRows});
+			}
+		}
+		else if(Section == ENrxSettings::DUMMY)
+		{
+			static int s_AvoidAdvanced = 0, s_CombatAdvanced = 0, s_SerialAdvanced = 0;
+			DrawRows(Left, "Main", {
+				{&g_Config.m_NrxDummyAvoid, "Avoid Freeze"},
+				{&g_Config.m_NrxDummySerial, "Serial killer"},
+				{&g_Config.m_NrxDummyLaser, "Laser auto unfreeze"}});
+			if(g_Config.m_NrxDummySerial)
+			{
+				DrawRows(Left, "Serial killer", {
+					{&g_Config.m_NullSerialPickDummy, "Target priority", 0, 3, "", 4, {"Nearest", "War list", "Attack list", "Same as main"}},
+					{&g_Config.m_NullSerialRange, "Chase targets within", 100, 4000},
+					{&g_Config.m_NullSerialHook, "Hold them with the hook"},
+					{&g_Config.m_NullSerialHammer, "Hammer at point-blank range"},
+					{&g_Config.m_NullSerialGrenade, "Use the grenade in between"},
+					{&g_Config.m_NullSerialIgnoreFriends, "Never target a friend"},
+					{&s_SerialAdvanced, "Advanced settings"}});
+			}
+			if(g_Config.m_KrxDummyFly)
+				DrawRows(Left, "Dummy Fly", {{&g_Config.m_KrxDummyFly, "Enable"}, {&g_Config.m_KrxDummyFlyHook, "Hook"}, {&g_Config.m_KrxDummyFlyKinta, "Kinta"}});
+			else
+				DrawRows(Left, "Dummy Fly", {{&g_Config.m_KrxDummyFly, "Enable"}});
+			DrawRows(Left, "Hotkeys", {
+				{&g_Config.m_NullBindGodmodeDummy, "Avoid Freeze", 0, 2048, "", 0, {}, true},
+				{&g_Config.m_NullBindSerialDummy, "Serial killer", 0, 2048, "", 0, {}, true},
+				{&g_Config.m_NullBindDummyLaserUnfreeze, "Laser auto unfreeze", 0, 2048, "", 0, {}, true}});
+
+			DrawRows(Right, "Combat", {
+				{&g_Config.m_NullGodmodeKnockback, "Resist dragging"},
+				{&g_Config.m_NullGodmodeHookCounter, "Hook counter"},
+				{&g_Config.m_NullGodmodeHammerDodge, "Avoid hammers"},
+				{&g_Config.m_NullGodmodeAvoidRocket, "Avoid rockets"},
+				{&g_Config.m_NullGodmodeWeapons, "Dodging shots"},
+				{&s_CombatAdvanced, "Advanced settings"}});
+			DrawRows(Right, "Avoid Freeze", {
+				{&g_Config.m_NullGodmodeIndicator, "Show the ring while it acts"},
+				{&s_AvoidAdvanced, "Advanced settings"}});
+
+			for(const auto &Card : aCards)
+			{
+				const auto *pEnabled = Card.m_pEnabled;
+				if(pEnabled == &g_Config.m_NullSerialKiller && g_Config.m_NrxDummySerial && s_SerialAdvanced)
+				{
+					std::vector<CSetting> vSettings{{&g_Config.m_NullSerialOwn, "Let the dummy hunt your own tee"}};
+					for(const auto &Setting : Card.m_Settings)
+					{
+						const auto *pValue = Setting.m_pValue;
+						if(pValue != &g_Config.m_NullSerialPick && pValue != &g_Config.m_NullSerialRange &&
+							pValue != &g_Config.m_NullSerialHook && pValue != &g_Config.m_NullSerialHammer &&
+							pValue != &g_Config.m_NullSerialGrenade && pValue != &g_Config.m_NullSerialIgnoreFriends)
+							vSettings.push_back(Setting);
+					}
+					DrawCard(Left, "Advanced settings", vSettings);
+					continue;
+				}
+				const bool CombatSetting = pEnabled == &g_Config.m_NullGodmodeKnockback || pEnabled == &g_Config.m_NullGodmodeHookCounter ||
+					pEnabled == &g_Config.m_NullGodmodeHammerDodge || pEnabled == &g_Config.m_NullGodmodeAvoidRocket ||
+					pEnabled == &g_Config.m_NullGodmodeWeapons;
+				if(s_CombatAdvanced && CombatSetting && *pEnabled)
+				{
+					DrawCard(Right, pEnabled == &g_Config.m_NullGodmodeKnockback ? "Resist dragging" : Card.m_pTitle, Card.m_Settings);
+					continue;
+				}
+				if(s_AvoidAdvanced && pEnabled == &g_Config.m_NullGodmode)
+				{
+					std::vector<CSetting> vSettings;
+					for(auto Setting : Card.m_Settings)
+					{
+						if(Setting.m_pValue == &g_Config.m_NullAvoidAdvanced || Setting.m_pValue == &g_Config.m_NullAvoidLegitHook)
+							continue;
+						if(Setting.m_pValue == &g_Config.m_NullAvoidMode)
+							Setting.m_pLabel = "Avoid preset";
+						vSettings.push_back(Setting);
+					}
+					DrawCard(Right, "Avoid preset", vSettings);
+					continue;
+				}
+				if(s_AvoidAdvanced && (Card.m_Child || str_comp(Card.m_pTitle, "Calculation depth") == 0))
+				{
+					if(pEnabled)
+					{
+						std::vector<CSetting> vSettings{{Card.m_pEnabled, "Enable"}};
+						vSettings.insert(vSettings.end(), Card.m_Settings.begin(), Card.m_Settings.end());
+						DrawCard(Right, Card.m_pTitle, vSettings);
+					}
+					else
+						DrawCard(Right, Card.m_pTitle, Card.m_Settings);
+				}
+			}
+			if(s_CombatAdvanced && g_Config.m_NullGodmodeWeapons)
+			{
+				DrawRows(Right, "Weapon defense", {
+					{&g_Config.m_NullGodmodeGrenade, "Fire your grenade to save yourself"},
+					{&g_Config.m_NullGodmodeHammer, "Hammer back at point-blank range"},
+					{&g_Config.m_NullGodmodeAutoWeapon, "Switch to a better weapon to survive"},
+					{&g_Config.m_NullRocketRestoreWeapon, "Weapon return", 0, 2, "", 3}});
+			}
+		}
+		else
+		{
+			DrawRows(Left, "Fly mode", {
+				{&g_Config.m_NrxFly, "Enable"},
+				{&g_Config.m_NullFlymodeSpeed, "Marker speed", 50, 4000},
+				{nullptr, "Marker color", 0, 1, "", 0, {}, false, &g_Config.m_NullFlymodeColor, nullptr, 0, DefaultConfig::NullFlymodeColor}});
+			DrawRows(Left, "Hotkeys", {
+				{&g_Config.m_NullBindFlymode, "Fly Mode", 0, 2048, "", 0, {}, true},
+				{&g_Config.m_NullBindFlyhold, "Fly Mode (hold)", 0, 2048, "", 0, {}, true}});
+			DrawRows(Right, "Pathfinding", {
+				{&g_Config.m_NullFlymodePathfinder, "Enable"},
+				{&g_Config.m_NullFlymodePathDraw, "Show the route"},
+				{&g_Config.m_NullFlymodePathAvoidFreeze, "Keep the route out of freeze"},
+				{&g_Config.m_NullFlymodePathInterval, "Recalculate every", 1, 200, " ticks"},
+				{&g_Config.m_NullFlymodePathNodes, "Route search effort (tiles)", 500, 2000000}});
+			DrawRows(Right, "Simulation", {
+				{&g_Config.m_NullFlymodeHorizon, "Lookahead", 4, 80, " ticks"},
+				{&g_Config.m_NullFlymodeSafetyTicks, "Check this far beyond each move", 0, 60, " ticks"},
+				{&g_Config.m_NullFlymodeHookAngles, "Surface scan resolution", 8, 128},
+				{&g_Config.m_NullFlymodeSimRadius, "Simulated surroundings", 0, 4000},
+				{&g_Config.m_NullFlymodeProfile, "Report planning time to the console"}});
+		}
+		Scroll.End();
+		return;
+	}
+
+	static int s_NullPage = 0;
+	int s_Page = Section == ENrxSettings::WARLIST ? 7 : s_NullPage;
+	static CButtonContainer s_aTabs[8];
+	if(Section == ENrxSettings::NONE)
+	{
+		CUIRect Tabs, Tab;
+		CUIRect Branding, ResetAll, Status;
+		MainView.HSplitTop(34, &Branding, &MainView);
+		Branding.VSplitRight(90, &Branding, &ResetAll);
+		Ui()->DoLabel(&Branding, "NullClient", 24, TEXTALIGN_ML);
+		static CButtonContainer s_ResetAll;
+		if(DoButton_Menu(&s_ResetAll, Localize("Reset all"), 0, &ResetAll))
+			PopupConfirm(Localize("Reset Null settings"), Localize("Reset every Null setting to its default value?"), Localize("Reset"), Localize("Cancel"), &CMenus::ResetSettingsNullClient);
+		MainView.HSplitTop(18, &Status, &MainView);
+		char aStatus[192], aPath[48];
+		if(g_Config.m_NullPathliner) str_format(aPath, sizeof(aPath), Localize("path: %d ticks"), g_Config.m_NullPathlinerTicks);
+		else str_copy(aPath, Localize("path: off"));
+		str_format(aStatus, sizeof(aStatus), "%s   ·   %s   ·   %s", Localize(g_Config.m_NullGodmode ? "god mode: on" : "god mode: off"), Localize(g_Config.m_NullFlymode ? "fly mode: on" : "fly mode: off"), aPath);
+		const auto StatusColor = TextRender()->GetTextColor(); TextRender()->TextColor(1, 1, 1, .5f);
+		Ui()->DoLabel(&Status, aStatus, 11, TEXTALIGN_ML); TextRender()->TextColor(StatusColor);
+		MainView.HSplitTop(6, nullptr, &MainView);
+		MainView.HSplitTop(20, &Tabs, &MainView);
+		const char *apPages[] = {"Survival", "Combat", "Aimbot", "Vision", "Misc", "Binds", "Diagnostics", "Warlist"};
+		const float TabWidth = Tabs.w / 8;
+		for(int i = 0; i < 8; ++i)
+		{
+			Tabs.VSplitLeft(TabWidth, &Tab, &Tabs);
+			if(DoButton_MenuTab(&s_aTabs[i], Localize(apPages[i]), s_Page == i, &Tab, IGraphics::CORNER_ALL))
+				s_NullPage = s_Page = i;
+		}
 	}
 	MainView.HSplitTop(10, nullptr, &MainView);
 	static CScrollRegion s_aScroll[8];
@@ -491,21 +802,7 @@ void CMenus::RenderSettingsNullClient(CUIRect MainView)
 			Column.HSplitTop(12, nullptr, &Column);
 		}
 	}
-	const auto VisibleSetting = [&](const CCard &Card, const CSetting &Setting) {
-		if(Card.m_pEnabled == &g_Config.m_NullAimbot && AimWeapon < 2 &&
-			((Setting.m_pValue == nullptr && Setting.m_Choice == 0) || Setting.m_pValue == &g_Config.m_NullAimbotKnockRange))
-			return false;
-		if(Setting.m_pValue == &g_Config.m_NullGodmodeRestoreWeapon)
-			return g_Config.m_NullGodmodeAutoWeapon != 0;
-		if(Setting.m_pValue == &g_Config.m_NullAvoidLegitHook)
-			return g_Config.m_NullAvoidMode == 0;
-		if(Card.m_pEnabled == &g_Config.m_NullGodmode &&
-			Setting.m_pValue != &g_Config.m_NullAvoidMode && Setting.m_pValue != &g_Config.m_NullAvoidAdvanced)
-			return g_Config.m_NullAvoidAdvanced && g_Config.m_NullAvoidMode != 0;
-		if(Setting.m_pValue == &g_Config.m_NullAvoidAdvanced)
-			return g_Config.m_NullAvoidMode != 0;
-		return true;
-	};
+
 	for(size_t i = 0; i < std::size(aCards); ++i)
 	{
 		const auto &Card = aCards[i];
@@ -745,98 +1042,7 @@ void CMenus::RenderSettingsNullClient(CUIRect MainView)
 			Body.HSplitTop(2, nullptr, &Body);
 			if(!Scroll.AddRect(Row))
 				continue;
-			if(Setting.m_Choice == 6)
-			{
-				Ui()->DoLabel(&Row, Localize(Setting.m_pLabel), 12, TEXTALIGN_ML);
-			}
-			else if(Setting.m_pColor)
-			{
-				static CButtonContainer s_aColorReset[4];
-				const size_t ColorIndex = &Setting - Card.m_Settings.begin();
-				DoLine_ColorPicker(&s_aColorReset[ColorIndex], 20, 13, 0, &Row, Localize(Setting.m_pLabel), Setting.m_pColor, color_cast<ColorRGBA>(ColorHSLA(Setting.m_DefaultColor)), false);
-			}
-			else if(Setting.m_pText)
-			{
-				static CLineInput s_VersionName;
-				s_VersionName.SetBuffer(Setting.m_pText, Setting.m_TextSize);
-				s_VersionName.SetEmptyText(Localize("DDNet, no build hash"));
-				Ui()->DoClearableEditBox(&s_VersionName, &Row, 13);
-			}
-			else if(Setting.m_Choice == 5)
-			{
-				static CButtonContainer s_aWeapons[6];
-				const float Width = Row.w / 6;
-				int Weapon = 0;
-				for(const char *pName : Setting.m_Options)
-				{
-					CUIRect Tab;
-					Row.VSplitLeft(Width, &Tab, &Row);
-					if(DoButton_MenuTab(&s_aWeapons[Weapon], Localize(pName), *Setting.m_pValue == Weapon, &Tab, IGraphics::CORNER_ALL))
-						*Setting.m_pValue = Weapon;
-					++Weapon;
-				}
-			}
-			else if(Setting.m_Key)
-			{
-				static CButtonContainer s_aKeys[2], s_aClear[2];
-				const int KeyIndex = Setting.m_pValue == &g_Config.m_NullBindAutoGrenade;
-				CUIRect Label;
-				Row.VSplitLeft(90, &Label, &Row);
-				Ui()->DoLabel(&Label, Localize(Setting.m_pLabel), 13, TEXTALIGN_ML);
-				const CBindSlot Current(*Setting.m_pValue, 0);
-				const auto Result = GameClient()->m_KeyBinder.DoKeyReader(&s_aKeys[KeyIndex], &s_aClear[KeyIndex], &Row, Current, false, false);
-				if(!Result.m_Aborted && Result.m_Bind != Current)
-					*Setting.m_pValue = Result.m_Bind == EMPTY_BIND_SLOT ? 0 : Result.m_Bind.m_Key;
-			}
-			else if(Setting.m_Choice == 4)
-			{
-				struct CChoiceState { CUi::SDropDownState m_Choice; CScrollRegion m_Scroll; };
-				static std::map<int *, CChoiceState> s_Choices;
-				auto &Choice = s_Choices[Setting.m_pValue];
-				Choice.m_Choice.m_SelectionPopupContext.m_pScrollRegion = &Choice.m_Scroll;
-				std::vector<const char *> vNames;
-				for(const char *pName : Setting.m_Options)
-					vNames.push_back(Localize(pName));
-				const int Previous = *Setting.m_pValue;
-				*Setting.m_pValue = Ui()->DoDropDown(&Row, Previous, vNames.data(), vNames.size(), Choice.m_Choice);
-				if(Setting.m_pValue == &g_Config.m_NullAvoidMode && Previous != *Setting.m_pValue)
-					OpenKrx::NullClient::SyncAvoidModeSettings();
-			}
-			else if(Setting.m_Choice == 3)
-			{
-				static CUi::SDropDownState s_ReturnMode;
-				static CScrollRegion s_ReturnModeScroll;
-				s_ReturnMode.m_SelectionPopupContext.m_pScrollRegion = &s_ReturnModeScroll;
-				const char *apModes[] = {Localize("Do not switch back"), Localize("Switch back: NullClient"), Localize("Switch back: OpenKRX (confirmed shot)")};
-				const int Current = g_Config.m_NullRocketRestoreWeapon ? 2 : g_Config.m_NullGodmodeRestoreWeapon ? 1 :
-																   0;
-				const int Selected = Ui()->DoDropDown(&Row, Current, apModes, 3, s_ReturnMode);
-				if(Selected != Current)
-				{
-					g_Config.m_NullRocketRestoreWeapon = Selected == 2;
-					g_Config.m_NullGodmodeRestoreWeapon = Selected == 1;
-				}
-				Ui()->DoToolTip(Setting.m_pValue, &Row, Localize("NullClient uses its original weapon return. OpenKRX waits for a confirmed grenade shot or a safe cancellation."));
-			}
-			else if(Setting.m_Choice)
-			{
-				static CUi::SDropDownState s_aChoice[2];
-				static CScrollRegion s_aChoiceScroll[2];
-				auto &Choice = s_aChoice[Setting.m_Choice - 1];
-				Choice.m_SelectionPopupContext.m_pScrollRegion = &s_aChoiceScroll[Setting.m_Choice - 1];
-				const char *apHammer[] = {Localize("Only whoever is hooking you"), Localize("Anyone holding a hammer")};
-				const char *apKnockback[] = {Localize("Only when idle"), Localize("Also during a fight")};
-				*Setting.m_pValue = Ui()->DoDropDown(&Row, *Setting.m_pValue, Setting.m_Choice == 1 ? apHammer : apKnockback, 2, Choice);
-			}
-			else if(Setting.m_Min == 0 && Setting.m_Max == 1)
-			{
-				if(Setting.m_pValue == &g_Config.m_NullGodmodeRestoreWeapon)
-					Row.VSplitLeft(20, nullptr, &Row);
-				if(DoButton_CheckBox(Setting.m_pValue, Localize(Setting.m_pLabel), *Setting.m_pValue, &Row))
-					*Setting.m_pValue ^= 1;
-			}
-			else
-				Ui()->DoScrollbarOption(Setting.m_pValue, Setting.m_pValue, &Row, Localize(Setting.m_pLabel), Setting.m_Min, Setting.m_Max, &CUi::ms_LinearScrollbarScale, 0, Localize(Setting.m_pSuffix));
+			DrawSetting(Setting, Row);
 		}
 		if(Rescue)
 		{

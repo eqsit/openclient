@@ -173,6 +173,7 @@ namespace OpenKrx
 		StopAnalysisWorker();
 		CancelPathFinding();
 		ClearReplay();
+		m_SuspendedReplay = {};
 		m_pWorld.reset();
 		m_pPreviousWorld.reset();
 		m_pInitialWorld.reset();
@@ -184,6 +185,32 @@ namespace OpenKrx
 		g_Config.m_KrxRecordReplay = g_Config.m_KrxLoadReplay = 0;
 		g_Config.m_KrxTasRewind = g_Config.m_KrxTasForward = g_Config.m_KrxTasRespawn = 0;
 		m_LastPlaybackGameTick = -1;
+	}
+
+	void CKrxTas::SuspendKrxTasProfile(bool SwitchReplay)
+	{
+		g_Config.m_KrxRecordReplay = g_Config.m_KrxLoadReplay = 0;
+		g_Config.m_KrxTasRewind = g_Config.m_KrxTasForward = g_Config.m_KrxTasRespawn = 0;
+		m_WasRecording = m_PlaybackWasActive = m_RewindHeld = m_ForwardHeld = false;
+		m_LastPlaybackGameTick = -1;
+		m_PlaybackTick = 0;
+		if(!SwitchReplay)
+			return;
+
+		StopAnalysisWorker();
+		std::swap(m_Replay, m_SuspendedReplay.m_Replay);
+		std::swap(m_aIds, m_SuspendedReplay.m_aIds);
+		std::swap(m_aReplayInputSlots, m_SuspendedReplay.m_aInputSlots);
+		std::swap(m_StartTick, m_SuspendedReplay.m_StartTick);
+		std::swap(m_FinishTick, m_SuspendedReplay.m_FinishTick);
+		std::swap(m_ReplayFinishTicks, m_SuspendedReplay.m_FinishDuration);
+		ClearSnapshots();
+		m_pWorld.reset();
+		m_pPreviousWorld.reset();
+		m_pInitialWorld.reset();
+		m_OverwriteName.clear();
+		m_Status.clear();
+		m_LastReplayTimeTicks = 0;
 	}
 
 	void CKrxTas::OnMapLoad()
@@ -575,6 +602,17 @@ namespace OpenKrx
 				}
 			}
 		Rewind(BestRewind);
+	}
+
+	const CNetObj_PlayerInput *CKrxTas::PlaybackInput(int Slot, int Tick) const
+	{
+		if(!g_Config.m_KrxLoadReplay || g_Config.m_KrxRecordReplay || !m_PlaybackWasActive ||
+			m_LastPlaybackGameTick != Tick || m_PlaybackTick < 0)
+			return nullptr;
+		for(int Track = 0; Track < NUM_DUMMIES; ++Track)
+			if(m_aReplayInputSlots[Track] == Slot && static_cast<size_t>(m_PlaybackTick) < m_Replay.m_aFrames[Track].size())
+				return &m_Replay.m_aFrames[Track][m_PlaybackTick].m_Input;
+		return nullptr;
 	}
 
 	void CKrxTas::Playback()

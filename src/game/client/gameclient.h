@@ -646,6 +646,8 @@ public:
 	void OnUpdate() override;
 	void SetFeatureProfile(int Profile);
 	void SyncFeatureProfile();
+	bool NrxPairFlyOwnsDummy() const;
+	int SnapNrxDummyInput(int *pData, int Slot, bool Force);
 	bool FeatureComponentActive(const CComponent *pComponent) const;
 	int m_LastFeatureProfile = -1;
 	void OnDummyDisconnect() override;
@@ -726,6 +728,8 @@ public:
 	CNetObj_PlayerInput m_DummyInput;
 	CNetObj_PlayerInput m_LastDummyPacket{};
 	bool m_DummyProfileReleasePending = false;
+	bool m_NrxDummyWasManual = false;
+	bool m_NrxDummyWasPair = false;
 	CNetObj_PlayerInput m_HammerInput;
 	unsigned int m_DummyFire;
 	bool m_ReceivedDDNetPlayer;
@@ -764,6 +768,7 @@ public:
 
 	CGameWorld &KrxGameWorld() { return m_Tas.Active() ? *m_Tas.World() : m_GameWorld; }
 	CGameWorld &KrxPredictedWorld() { return m_Tas.Active() ? *m_Tas.World() : m_PredictedWorld; }
+	void BuildNrxDummyWorld(CGameWorld &World, CCollision &Collision, CTuningParams *pTuning, const CNetObj_Character &Local, int Slot, int Tick, bool Weapons);
 	std::vector<SSwitchers> &Switchers() { return m_GameWorld.m_Core.m_vSwitchers; }
 	std::vector<SSwitchers> &PredSwitchers() { return m_PredictedWorld.m_Core.m_vSwitchers; }
 
@@ -970,6 +975,7 @@ private:
 
 	std::vector<CSnapEntities> m_vSnapEntities;
 	void SnapCollectEntities();
+	void EvolveSnapshotCharacter(CNetObj_Character &Character, int Tick);
 
 	bool m_aDDRaceMsgSent[NUM_DUMMIES];
 	int m_aShowOthers[NUM_DUMMIES];

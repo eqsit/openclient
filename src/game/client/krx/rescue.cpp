@@ -6,6 +6,7 @@
 #include "parallel_prediction.h"
 
 #include <engine/graphics.h>
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 
 #include <game/client/animstate.h>
@@ -280,8 +281,11 @@ namespace OpenKrx
 		Source.CopyWorldIsolated(&pGameClient->KrxPredictedWorld());
 		Source.m_WorldConfig.m_InfiniteAmmo = true;
 		Source.m_WorldConfig.m_KrxPrediction = true;
+		auto DummyLiveInput = pGameClient->m_Controls.m_aInputData[!Slot];
+		if(NrxProfileActive())
+			DummyLiveInput.m_Fire = pGameClient->m_LastDummyPacket.m_Fire;
 		pGameClient->m_DummyInput = DummyFlyWorld(Source, LocalId, DummyId, pGameClient->m_DummyInput,
-			pGameClient->m_Controls.m_aInputData[!Slot], pGameClient->m_Controls.m_aInputData[Slot].m_Direction,
+			DummyLiveInput, pGameClient->m_Controls.m_aInputData[Slot].m_Direction,
 			g_Config.m_KrxDummyFlyHook != 0, g_Config.m_KrxDummyFlyKinta != 0,
 			pGameClient->m_Controls.GetMaxMouseDistance(), pGameClient);
 	}
@@ -611,10 +615,6 @@ namespace OpenKrx
 		{
 			const float Radians = Index * (Span / std::max(1, Points - 1)) + (Center - Span * 0.5f);
 			const vec2 Direction = CMiscFeatures::QuantizedAim(direction(Radians), MouseRadius);
-			CNetObj_PlayerInput Candidate = Input;
-			Candidate.m_TargetX = (int)Direction.x;
-			Candidate.m_TargetY = (int)Direction.y;
-			Candidate.m_Fire = 0;
 			vCandidates.push_back({Direction, 0, 0});
 		}
 		ParallelPrediction(Source, pEngine, (int)vCandidates.size(), [&](const CGameWorld &Private, int Index) {

@@ -19,8 +19,8 @@ namespace OpenKrx::NullClient
 			std::vector<std::string> m_vMembers;
 		};
 		std::vector<CGroup> m_vGroups;
-		void Load(IStorage *pStorage);
-		bool Save(IStorage *pStorage) const;
+		void Load(IStorage *pStorage, const char *pFilename = "null_warlist.cfg");
+		bool Save(IStorage *pStorage, const char *pFilename = "null_warlist.cfg") const;
 		int Find(const std::string &Name) const;
 		bool Contains(int Group, const char *pName) const;
 		bool AddGroup(const std::string &Name);

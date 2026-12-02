@@ -355,12 +355,14 @@ void CNullClient::RenderRescuePaths()
 
 void CNullClient::RenderVisuals()
 {
-	if(!Selected() || Client()->State() != IClient::STATE_ONLINE) return;
+	const bool Nrx = NrxProfileActive();
+	if((!Selected() && !Nrx) || Client()->State() != IClient::STATE_ONLINE) return;
 	const auto Screen = Graphics()->GetScreen();
 	const auto &Camera = GameClient()->m_Camera;
 	Graphics()->MapScreen(Graphics()->MapScreenToWorld(Camera.m_Center.x, Camera.m_Center.y, 100, 100, 100, 0, 0, Graphics()->ScreenAspect(), Camera.m_Zoom));
-	RenderRescuePaths();
-	if(m_Fly.HasMarker())
+	if(!Nrx)
+		RenderRescuePaths();
+	if(m_Fly.HasMarker() && (!Nrx || NrxFlyActive()))
 	{
 		auto Color = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_NullFlymodeColor));
 		const float FlyPulse = std::sin(Client()->LocalTime() * 5.f) * .5f + .5f;
@@ -386,10 +388,12 @@ void CNullClient::RenderVisuals()
 		if(!pCharacter || Id < 0 || Id >= MAX_CLIENTS) continue;
 		const auto &Controller = m_aControllers[Slot];
 		const auto &State = Controller.Output();
-		const bool Enabled = Slot == MainSlot ? g_Config.m_NullGodmode : g_Config.m_NullGodmodeDummy;
+		const bool Enabled = Nrx ?
+			Slot != MainSlot && !NrxManualDummy() && !GameClient()->NrxPairFlyOwnsDummy() && (g_Config.m_NrxDummyAvoid || NullSerialActive(Slot)) :
+			Slot == MainSlot ? g_Config.m_NullGodmode : g_Config.m_NullGodmodeDummy;
 		const vec2 Position = GameClient()->m_aClients[Id].m_RenderPos;
 		const int SerialTarget = m_Serial.Target(Slot);
-		if(g_Config.m_NullSerialDraw && (Slot == MainSlot ? g_Config.m_NullSerialKiller : g_Config.m_NullSerialKillerDummy) &&
+		if(g_Config.m_NullSerialDraw && NullSerialActive(Slot) &&
 			SerialTarget >= 0 && SerialTarget < MAX_CLIENTS && GameClient()->m_Snap.m_aCharacters[SerialTarget].m_Active)
 			Ring(Graphics(), GameClient()->m_aClients[SerialTarget].m_RenderPos, 38, m_Serial.Locked(Slot) ? 3.2f : 1.6f,
 				ColorRGBA(1, m_Serial.Locked(Slot) ? .35f : .55f, .35f, m_Serial.Locked(Slot) ? .45f + (std::sin(Client()->LocalTime() * 8) * .5f + .5f) * .2f : .16f + (std::sin(Client()->LocalTime() * 8) * .5f + .5f) * .08f), 28);
@@ -416,7 +420,7 @@ void CNullClient::RenderVisuals()
 			str_format(aText, sizeof(aText), "%s  life %d  react %d", Controller.Stage(), Controller.BaselineLife(), Controller.Reaction());
 			TextRender()->Text(Position.x + 22, Position.y - 42, 10, aText);
 		}
-		if(g_Config.m_NullPathliner && (Slot == MainSlot || g_Config.m_NullPathlinerDummy))
+		if(!Nrx && g_Config.m_NullPathliner && (Slot == MainSlot || g_Config.m_NullPathlinerDummy))
 		{
 			CSimulation World;
 			if(World.InitializePathliner(GameClient()->KrxPredictedWorld(), Id))
@@ -479,9 +483,11 @@ void CNullClient::RenderVisuals()
 			}
 		}
 	}
-	RenderWeaponLines();
+	RenderAimbot();
+	if(!Nrx)
+		RenderWeaponLines();
 	Graphics()->MapScreen(Screen);
-	if(g_Config.m_NullHud)
+	if(!Nrx && g_Config.m_NullHud)
 	{
 		const float Height = 300, Width = Height * Graphics()->ScreenAspect();
 		// 23eee0: size follows the longest localized label, with a separate
@@ -526,11 +532,11 @@ void CNullClient::RenderVisuals()
 	}
 }
 
-void CNullClient::RenderWeaponLines()
+void CNullClient::RenderAimbot()
 {
 	auto &Source = GameClient()->KrxPredictedWorld();
 	const int Own = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
-	if(g_Config.m_NullAimbot && !GameClient()->m_Snap.m_SpecInfo.m_Active)
+	if(NullAimActive() && !GameClient()->m_Snap.m_SpecInfo.m_Active)
 		if(auto *pSelf = Source.GetCharacterById(Own))
 		{
 			const auto &Tune = *pSelf->GetTuning(pSelf->GetPureTuneZone());
@@ -574,7 +580,7 @@ void CNullClient::RenderWeaponLines()
 					aColors[Kind].WithAlpha((std::sin(Client()->LocalTime() * 6) * .5f + .5f) * .15f + .32f), 24);
 			}
 		}
-	if(g_Config.m_NullGodmodeDebug && g_Config.m_NullAimbot && !GameClient()->m_Snap.m_SpecInfo.m_Active &&
+	if(g_Config.m_NullGodmodeDebug && NullAimActive() && !GameClient()->m_Snap.m_SpecInfo.m_Active &&
 		Own >= 0 && Own < MAX_CLIENTS && GameClient()->m_Snap.m_aCharacters[Own].m_Active)
 	{
 		char aMessage[96];
@@ -587,6 +593,12 @@ void CNullClient::RenderWeaponLines()
 			TextRender()->TextColor(PreviousColor);
 		}
 	}
+}
+
+void CNullClient::RenderWeaponLines()
+{
+	auto &Source = GameClient()->KrxPredictedWorld();
+	const int Own = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
 	const auto ProjectileEnabled = [](int Weapon, bool Aim) {
 		if(Weapon == WEAPON_GUN) return Aim ? g_Config.m_NullAimLineGun : g_Config.m_NullBulletLineGun;
 		if(Weapon == WEAPON_SHOTGUN) return Aim ? g_Config.m_NullAimLineShotgun : g_Config.m_NullBulletLineShotgun;

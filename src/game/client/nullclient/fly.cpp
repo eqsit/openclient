@@ -9,10 +9,11 @@
 #include <algorithm>
 namespace OpenKrx::NullClient
 {
-bool CFly::Active() const { return NullProfileActive() && (g_Config.m_NullFlymode || m_Hold); }
+bool CFly::Active() const { return (NullProfileActive() && (g_Config.m_NullFlymode || m_Hold)) ||
+	(NrxFlySelected() && (g_Config.m_NrxFly || m_Hold)); }
 bool CFly::OnInput(CGameClient *pClient, const IInput::CEvent &Event)
 {
-	if(g_Config.m_NullBindFlyhold && Event.m_Key == g_Config.m_NullBindFlyhold)
+	if((NullProfileActive() || NrxFlySelected()) && g_Config.m_NullBindFlyhold && Event.m_Key == g_Config.m_NullBindFlyhold)
 	{
 		m_Hold = (Event.m_Flags & IInput::FLAG_PRESS) != 0;
 		// 0x140223c05 arms both held flight and mouse steering.
@@ -34,11 +35,13 @@ bool CFly::OnCursorMove(CGameClient *pClient, float X, float Y)
 	m_Marker += vec2(X, Y) * pClient->m_Camera.m_Zoom;
 	return true;
 }
-void CFly::Update(CGameClient *pClient)
+void CFly::Update(CGameClient *pClient, bool MoveMarker)
 {
 	if(!Active())
 	{
 		m_HasPlan = m_ValidMarker = m_Drag = false;
+		if(!NullProfileActive() && !NrxFlySelected())
+			m_Hold = false;
 		std::fill(std::begin(m_aDirections), std::end(m_aDirections), false);
 		return;
 	}
@@ -49,7 +52,7 @@ void CFly::Update(CGameClient *pClient)
 	if(!m_ValidMarker || m_Slot != Slot) { m_Marker = pCharacter->GetPos(); m_ValidMarker = true; m_Route.Reset(); m_LastTick = -1; }
 	m_Slot = Slot;
 	vec2 Movement(static_cast<float>(m_aDirections[3]) - m_aDirections[1], static_cast<float>(m_aDirections[2]) - m_aDirections[0]);
-	if(length(Movement) > 0) m_Marker += normalize(Movement) * g_Config.m_NullFlymodeSpeed * pClient->Client()->RenderFrameTime();
+	if(MoveMarker && length(Movement) > 0) m_Marker += normalize(Movement) * g_Config.m_NullFlymodeSpeed * pClient->Client()->RenderFrameTime();
 	const int Tick = pClient->Client()->GameTick(Slot);
 	if(Tick == m_LastTick) return;
 	m_LastTick = Tick; m_HasPlan = false;
@@ -87,6 +90,11 @@ void CFly::Update(CGameClient *pClient)
 	if(m_Planner.Candidates().empty()) return;
 	CWeights Weights;
 	Weights.m_Anchor = m_Goal; Weights.m_Hold = 1;
+	if(NrxProfileActive())
+	{
+		Weights.m_Coast = g_Config.m_NullFlymodeSafetyTicks;
+		Weights.m_FreezeFatal = Weights.m_Coast > 0;
+	}
 	Weights.m_pReservedFlyPath = m_Route.Valid() ? &m_Route : nullptr;
 	const auto Raw = pClient->m_NullClient.SimulationInput(Slot);
 	const int64_t Start = time_get_impl();
@@ -94,7 +102,7 @@ void CFly::Update(CGameClient *pClient)
 	const auto Selection = m_Planner.Select(World, Raw, Weights, g_Config.m_NullFlymodeHorizon);
 	const int64_t Duration = time_get_impl() - Start;
 	m_Planned = Selection.m_Input;
-	m_HasPlan = true; // The original also emits its best-effort choice.
+	m_HasPlan = Weights.m_Coast == 0 || Selection.m_Found;
 	if(g_Config.m_NullFlymodeProfile)
 	{
 		++m_ProfileCount; m_ProfileFailed += !Selection.m_Found;

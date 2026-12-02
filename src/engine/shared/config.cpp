@@ -13,6 +13,8 @@
 #include <engine/shared/protocol.h>
 #include <engine/storage.h>
 
+#include <algorithm>
+
 CConfig g_Config;
 
 // ----------------------- Config Variables
@@ -278,7 +280,21 @@ void CConfigManager::Init()
 		pVariable->Register();
 	};
 
-	const auto &&AddIntVariable = [this, AddVariable](const char *pScriptName, int Flags, const char *pDesc, int *pVariable, int Default, int Min, int Max) {
+	const auto NrxName = [this](const char *pScriptName, int Flags) -> const char * {
+		if(str_comp(m_pFilename, OPENCLIENT_CONFIG_FILE) != 0 || !(Flags & CFGFLAG_CLIENT) || (Flags & CFGFLAG_GAME) ||
+			str_comp(pScriptName, "openkrx_profile") == 0 || str_comp(pScriptName, "krx_avoid_defaults_version") == 0)
+			return nullptr;
+		if(!str_startswith(pScriptName, "krx_") && !str_startswith(pScriptName, "openkrx_") &&
+			!str_startswith(pScriptName, "null_") && !str_startswith(pScriptName, "cl_avoid_") &&
+			!str_startswith(pScriptName, "cl_fast_input") && !str_startswith(pScriptName, "cl_tee_trail_") &&
+			str_comp(pScriptName, "cl_prediction_margin") != 0)
+			return nullptr;
+		char aName[128];
+		str_format(aName, sizeof(aName), "nlrx_%s", pScriptName);
+		return m_ConfigHeap.StoreString(aName);
+	};
+
+	const auto &&AddIntVariable = [this, AddVariable, NrxName](const char *pScriptName, int Flags, const char *pDesc, int *pVariable, int *pNrxVariable, int Default, int Min, int Max) {
 		dbg_assert(Min == 0 || Max == 0 || Min < Max, "MACRO_CONFIG_INT(%s): minimum (%d) must be less than maximum (%d)", pScriptName, Min, Max);
 		dbg_assert((Min == 0 || Default >= Min) && (Max == 0 || Default <= Max), "MACRO_CONFIG_INT(%s): default (%d) must be in range of minimum (%d) and maximum (%d)", pScriptName, Default, Min, Max);
 
@@ -292,22 +308,40 @@ void CConfigManager::Init()
 			HelpSize = str_format(aHelp, sizeof(aHelp), "%s (default: %d, min: %d, max: %d)", pDesc, Default, Min, Max);
 		dbg_assert(HelpSize < sizeof(aHelp) - UTF8_BYTE_LENGTH - 1, "MACRO_CONFIG_INT(%s): help text possibly truncated. Increase size of aHelp.", pScriptName);
 
-		AddVariable(m_ConfigHeap.Allocate<SIntConfigVariable>(
-			m_pConsole, pScriptName, SConfigVariable::VAR_INT, Flags, m_ConfigHeap.StoreString(aHelp), pVariable, Default, Min, Max));
+		const char *pHelp = m_ConfigHeap.StoreString(aHelp);
+		auto *pBase = m_ConfigHeap.Allocate<SIntConfigVariable>(
+			m_pConsole, pScriptName, SConfigVariable::VAR_INT, Flags, pHelp, pVariable, Default, Min, Max);
+		AddVariable(pBase);
+		if(const char *pName = NrxName(pScriptName, Flags))
+		{
+			auto *pNrx = m_ConfigHeap.Allocate<SIntConfigVariable>(
+				m_pConsole, pName, SConfigVariable::VAR_INT, Flags, pHelp, pNrxVariable, Default, Min, Max);
+			AddVariable(pNrx);
+			m_vNrxVariables.push_back({pBase, pNrx});
+		}
 	};
 
-	const auto &&AddColorVariable = [this, AddVariable](const char *pScriptName, int Flags, const char *pDesc, unsigned *pVariable, unsigned Default) {
+	const auto &&AddColorVariable = [this, AddVariable, NrxName](const char *pScriptName, int Flags, const char *pDesc, unsigned *pVariable, unsigned *pNrxVariable, unsigned Default) {
 		const bool Alpha = (Flags & CFGFLAG_COLALPHA) != 0;
 
 		char aHelp[512];
 		const size_t HelpSize = str_format(aHelp, sizeof(aHelp), "%s (default: $%0*X)", pDesc, Alpha ? 8 : 6, color_cast<ColorRGBA>(ColorHSLA(Default, Alpha)).Pack(Alpha));
 		dbg_assert(HelpSize < sizeof(aHelp) - UTF8_BYTE_LENGTH - 1, "MACRO_CONFIG_COL(%s): help text possibly truncated. Increase size of aHelp.", pScriptName);
 
-		AddVariable(m_ConfigHeap.Allocate<SColorConfigVariable>(
-			m_pConsole, pScriptName, SConfigVariable::VAR_COLOR, Flags, m_ConfigHeap.StoreString(aHelp), pVariable, Default));
+		const char *pHelp = m_ConfigHeap.StoreString(aHelp);
+		auto *pBase = m_ConfigHeap.Allocate<SColorConfigVariable>(
+			m_pConsole, pScriptName, SConfigVariable::VAR_COLOR, Flags, pHelp, pVariable, Default);
+		AddVariable(pBase);
+		if(const char *pName = NrxName(pScriptName, Flags))
+		{
+			auto *pNrx = m_ConfigHeap.Allocate<SColorConfigVariable>(
+				m_pConsole, pName, SConfigVariable::VAR_COLOR, Flags, pHelp, pNrxVariable, Default);
+			AddVariable(pNrx);
+			m_vNrxVariables.push_back({pBase, pNrx});
+		}
 	};
 
-	const auto &&AddStringVariable = [this, AddVariable](const char *pScriptName, int Flags, const char *pDesc, char *pVariable, size_t Len, const char *pDefault) {
+	const auto &&AddStringVariable = [this, AddVariable, NrxName](const char *pScriptName, int Flags, const char *pDesc, char *pVariable, char *pNrxVariable, size_t Len, const char *pDefault) {
 		dbg_assert(Len > 0 && Len <= 16 * 1024, "MACRO_CONFIG_STR(%s): length (%" PRIzu ") is invalid.", pScriptName, Len);
 
 		char aHelp[512];
@@ -316,13 +350,22 @@ void CConfigManager::Init()
 
 		char *pOldValue = static_cast<char *>(m_ConfigHeap.Allocate(Len));
 
-		AddVariable(m_ConfigHeap.Allocate<SStringConfigVariable>(
-			m_pConsole, pScriptName, SConfigVariable::VAR_STRING, Flags, m_ConfigHeap.StoreString(aHelp), pVariable, pDefault, Len, pOldValue));
+		const char *pHelp = m_ConfigHeap.StoreString(aHelp);
+		auto *pBase = m_ConfigHeap.Allocate<SStringConfigVariable>(
+			m_pConsole, pScriptName, SConfigVariable::VAR_STRING, Flags, pHelp, pVariable, pDefault, Len, pOldValue);
+		AddVariable(pBase);
+		if(const char *pName = NrxName(pScriptName, Flags))
+		{
+			auto *pNrx = m_ConfigHeap.Allocate<SStringConfigVariable>(
+				m_pConsole, pName, SConfigVariable::VAR_STRING, Flags, pHelp, pNrxVariable, pDefault, Len, static_cast<char *>(m_ConfigHeap.Allocate(Len)));
+			AddVariable(pNrx);
+			m_vNrxVariables.push_back({pBase, pNrx});
+		}
 	};
 
-#define MACRO_CONFIG_INT(Name, ScriptName, Def, Min, Max, Flags, Desc) AddIntVariable(#ScriptName, Flags, Desc, &g_Config.m_##Name, Def, Min, Max);
-#define MACRO_CONFIG_COL(Name, ScriptName, Def, Flags, Desc) AddColorVariable(#ScriptName, Flags, Desc, &g_Config.m_##Name, Def);
-#define MACRO_CONFIG_STR(Name, ScriptName, Len, Def, Flags, Desc) AddStringVariable(#ScriptName, Flags, Desc, g_Config.m_##Name, Len, Def);
+#define MACRO_CONFIG_INT(Name, ScriptName, Def, Min, Max, Flags, Desc) AddIntVariable(#ScriptName, Flags, Desc, &g_Config.m_##Name, &m_NrxConfig.m_##Name, Def, Min, Max);
+#define MACRO_CONFIG_COL(Name, ScriptName, Def, Flags, Desc) AddColorVariable(#ScriptName, Flags, Desc, &g_Config.m_##Name, &m_NrxConfig.m_##Name, Def);
+#define MACRO_CONFIG_STR(Name, ScriptName, Len, Def, Flags, Desc) AddStringVariable(#ScriptName, Flags, Desc, g_Config.m_##Name, m_NrxConfig.m_##Name, Len, Def);
 
 #include "config_variables.h"
 
@@ -347,6 +390,45 @@ void CConfigManager::Reset(const char *pScriptName)
 	}
 
 	log_error("config", "Invalid command: '%s'.", pScriptName);
+}
+
+void CConfigManager::SetNrxSettingsActive(bool Active)
+{
+	if(m_NrxSettingsActive == Active)
+		return;
+	m_NrxSettingsActive = Active;
+	// Keep the runtime addresses stable for menu controls and bind callbacks.
+	// Console names and serialization remain attached to their own profile.
+	for(const auto &[pBase, pNrx] : m_vNrxVariables)
+	{
+		switch(pBase->m_Type)
+		{
+		case SConfigVariable::VAR_INT:
+		{
+			auto &Base = *static_cast<SIntConfigVariable *>(pBase);
+			auto &Nrx = *static_cast<SIntConfigVariable *>(pNrx);
+			std::swap(*Base.m_pVariable, *Nrx.m_pVariable);
+			std::swap(Base.m_pVariable, Nrx.m_pVariable);
+			break;
+		}
+		case SConfigVariable::VAR_COLOR:
+		{
+			auto &Base = *static_cast<SColorConfigVariable *>(pBase);
+			auto &Nrx = *static_cast<SColorConfigVariable *>(pNrx);
+			std::swap(*Base.m_pVariable, *Nrx.m_pVariable);
+			std::swap(Base.m_pVariable, Nrx.m_pVariable);
+			break;
+		}
+		case SConfigVariable::VAR_STRING:
+		{
+			auto &Base = *static_cast<SStringConfigVariable *>(pBase);
+			auto &Nrx = *static_cast<SStringConfigVariable *>(pNrx);
+			std::swap_ranges(Base.m_pStr, Base.m_pStr + Base.m_MaxSize, Nrx.m_pStr);
+			std::swap(Base.m_pStr, Nrx.m_pStr);
+			break;
+		}
+		}
+	}
 }
 
 void CConfigManager::ResetGameSettings()

@@ -116,10 +116,10 @@ namespace OpenKrx::NullClient
 		Members.erase(It);
 		return true;
 	}
-	void CWarlist::Load(IStorage *pStorage)
+	void CWarlist::Load(IStorage *pStorage, const char *pFilename)
 	{
 		m_vGroups.clear();
-		if(IOHANDLE File = pStorage->OpenFile("null_warlist.cfg", IOFLAG_READ, IStorage::TYPE_SAVE))
+		if(IOHANDLE File = pStorage->OpenFile(pFilename, IOFLAG_READ, IStorage::TYPE_SAVE))
 		{
 			CLineReader Reader;
 			if(Reader.OpenFile(File))
@@ -159,7 +159,7 @@ namespace OpenKrx::NullClient
 		RestoreDefaultGroup(m_vGroups, "war", ColorRGBA(0.9f, 0.22f, 0.22f, 1.0f), 0);
 		RestoreDefaultGroup(m_vGroups, "attack", ColorRGBA(0.95f, 0.55f, 0.15f, 1.0f), 1);
 	}
-	bool CWarlist::Save(IStorage *pStorage) const
+	bool CWarlist::Save(IStorage *pStorage, const char *pFilename) const
 	{
 		// Original 0x1402a32b0 records c/n/m, with exact case-sensitive member names.
 		std::string Text = WARLIST_HEADER;
@@ -170,15 +170,16 @@ namespace OpenKrx::NullClient
 			for(const auto &Name : Group.m_vMembers)
 				Text += "m " + Name + "\n";
 		}
-		IOHANDLE File = pStorage->OpenFile("null_warlist.cfg.tmp", IOFLAG_WRITE, IStorage::TYPE_SAVE);
+		const std::string Temporary = std::string(pFilename) + ".tmp";
+		IOHANDLE File = pStorage->OpenFile(Temporary.c_str(), IOFLAG_WRITE, IStorage::TYPE_SAVE);
 		if(!File)
 			return false;
 		bool Ok = io_write(File, Text.data(), Text.size()) == Text.size();
 		Ok &= io_close(File) == 0;
 		if(Ok)
-			Ok = pStorage->RenameFile("null_warlist.cfg.tmp", "null_warlist.cfg", IStorage::TYPE_SAVE);
+			Ok = pStorage->RenameFile(Temporary.c_str(), pFilename, IStorage::TYPE_SAVE);
 		if(!Ok)
-			pStorage->RemoveFile("null_warlist.cfg.tmp", IStorage::TYPE_SAVE);
+			pStorage->RemoveFile(Temporary.c_str(), IStorage::TYPE_SAVE);
 		return Ok;
 	}
 }
