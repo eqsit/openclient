@@ -4808,3 +4808,6 @@ Avoid rockets
 
 Dummy Fly
 == Полёт с дамми
+
+Client ads
+== Реклама клиента
