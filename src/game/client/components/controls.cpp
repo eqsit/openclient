@@ -347,19 +347,21 @@ int CControls::SnapInput(int *pData)
 	CNetObj_PlayerInput TraceAvoid = {};
 	bool TraceEvaluated = false;
 	int64_t TracePipelineStart = 0;
-	// 23e670 hides the chat state by retaining the previous player flags.
-	// Explicit PLAYING also handles menu -> chat without retaining IN_MENU.
-	// Extend this opt-in input gate to menus so the normal helper pipeline,
-	// including Avoid and Rocket Save, keeps running while the UI owns keys.
-	if((OpenKrx::KrxProfileActive() && g_Config.m_KrxHideBubble) ||
-		(OpenKrx::NullProfileActive() && ((GameClient()->m_Chat.IsActive() && g_Config.m_NullHideChatBubble) || (GameClient()->m_Menus.IsActive() && g_Config.m_NullPlayInMenu))))
-		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_PLAYING;
+	int &PlayerFlags = m_aInputData[g_Config.m_ClDummy].m_PlayerFlags;
+	if(OpenKrx::NullProfileActive() && ((GameClient()->m_Chat.IsActive() && g_Config.m_NullHideChatBubble) ||
+		(GameClient()->m_Menus.IsActive() && g_Config.m_NullPlayInMenu)))
+		PlayerFlags = PLAYERFLAG_PLAYING;
 	else if(GameClient()->m_Chat.IsActive())
-		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_CHATTING;
+	{
+		if(OpenKrx::KrxProfileActive() && g_Config.m_KrxHideBubble)
+			PlayerFlags &= PLAYERFLAG_PLAYING | PLAYERFLAG_IN_MENU | PLAYERFLAG_CHATTING;
+		else
+			PlayerFlags = PLAYERFLAG_CHATTING;
+	}
 	else if(GameClient()->m_Menus.IsActive())
-		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_IN_MENU;
+		PlayerFlags = PLAYERFLAG_IN_MENU;
 	else
-		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_PLAYING;
+		PlayerFlags = PLAYERFLAG_PLAYING;
 
 	if(GameClient()->m_Scoreboard.IsActive())
 		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags |= PLAYERFLAG_SCOREBOARD;
@@ -534,6 +536,7 @@ int CControls::SnapInput(int *pData)
 			const auto ManualInput = KrxInput;
 			const bool Nrx = OpenKrx::NrxProfileActive();
 			const bool Fly = NrxFlyActive;
+			bool RehookStarted = false;
 			// The reference reads the authoritative world here. HookTick from the
 			// prediction can be ahead by several ticks and release the hook early.
 			CCharacter *pKrxCharacter = GameClient()->m_GameWorld.GetCharacterById(KrxClientId);
@@ -551,17 +554,19 @@ int CControls::SnapInput(int *pData)
 				m_aKrxInput[0].ApplyMoonwalk(m_aInputData[KrxSlot], m_aLastData[KrxSlot],
 					m_aInputDirectionLeft[KrxSlot] != 0, m_aInputDirectionRight[KrxSlot] != 0, g_Config.m_KrxMoonwalk);
 				GameClient()->m_KrxMovementPreTas.GhostMove(m_aInputData[KrxSlot]);
-				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.HookRide(GameClient(), m_aInputData[KrxSlot]);
-				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.HookNearest(GameClient(), m_aInputData[KrxSlot]);
-				GameClient()->m_KrxMisc.BeforeAvoid(GameClient());
-				m_aKrxInput[0].ApplyAutoFire(m_aInputData[KrxSlot], g_Config.m_KrxAutoFire);
+				m_aKrxInput[0].ApplyAutoFire(m_aInputData[KrxSlot], g_Config.m_KrxAutoFire && (!Nrx || m_aPhysicalFire[KrxSlot]));
+				const bool RehookPending = m_aKrxInput[0].m_RehookPending;
 				m_aKrxInput[0].ApplyAutoRehook(m_aInputData[KrxSlot],
 					pKrxCore ? pKrxCore->HookedPlayer() : -1, pKrxCore ? pKrxCore->m_HookTick : 0,
 					g_Config.m_KrxAutoRehook, pKrxCharacter != nullptr);
+				RehookStarted = RehookPending && !m_aKrxInput[0].m_RehookPending;
+				GameClient()->m_KrxMisc.BeforeAvoid(GameClient());
+				m_aKrxInput[0].ApplyHookSpam(m_aInputData[KrxSlot], g_Config.m_KrxHookSpam);
+				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.HookRide(GameClient(), m_aInputData[KrxSlot]);
+				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.HookNearest(GameClient(), m_aInputData[KrxSlot]);
+				GameClient()->m_KrxMiscPreTas.RunVoting();
 				if(!Nrx || GameClient()->NrxPairFlyOwnsDummy())
 					GameClient()->m_RescueBots.AdjustDummyFly(GameClient());
-				GameClient()->m_KrxMiscPreTas.VoteBeforeHookSpam();
-				m_aKrxInput[0].ApplyHookSpam(m_aInputData[KrxSlot], g_Config.m_KrxHookSpam);
 				m_aInputData[KrxSlot] = GameClient()->m_RescueBots.AdjustAutoShotgun(GameClient(), m_aInputData[KrxSlot], KrxClientId);
 				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.JetRide(GameClient(), m_aInputData[KrxSlot]);
 				m_aInputData[KrxSlot] = GameClient()->m_RescueBots.AdjustAutoAled(GameClient(), m_aInputData[KrxSlot], KrxClientId);
@@ -595,7 +600,7 @@ int CControls::SnapInput(int *pData)
 					KrxInput = GameClient()->m_MediumBots.FakeAim(GameClient(), KrxInput);
 				}
 				GameClient()->m_KrxMisc.AfterAvoid(GameClient());
-				m_aInputData[KrxSlot] = GameClient()->m_RescueBots.AdjustAutoUnfreeze(GameClient(), m_aInputData[KrxSlot], KrxClientId);
+				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.AutoJumpSave(GameClient(), m_aInputData[KrxSlot]);
 				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.Balance(GameClient(), m_aInputData[KrxSlot]);
 				// Original 26d2d0 applies PixelWalk and QuickStop after Avoid.
 				bool KrxGrounded = false;
@@ -612,7 +617,7 @@ int CControls::SnapInput(int *pData)
 				m_aKrxInput[0].ApplyLate(m_aInputData[KrxSlot], GameClient()->m_PredictedChar.m_Vel.x,
 					KrxCanBrake, KrxGrounded, g_Config.m_KrxPixelWalk, g_Config.m_KrxQuickStop, g_Config.m_KrxQuickStopGrounded);
 
-				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.AutoJumpSave(GameClient(), m_aInputData[KrxSlot]);
+				m_aInputData[KrxSlot] = GameClient()->m_RescueBots.AdjustAutoUnfreeze(GameClient(), m_aInputData[KrxSlot], KrxClientId);
 			}
 			const auto BeforeRocket = KrxInput;
 
@@ -623,8 +628,10 @@ int CControls::SnapInput(int *pData)
 			if(Nrx && !Fly)
 			{
 				const bool PlannerHook = GameClient()->m_Avoid.Diagnostic().m_OwnedHookAfter;
+				// A rehook supplies the button press. NRX can still aim that hook.
+				const int ExpectedHook = RehookStarted ? 1 : ManualInput.m_Hook;
 				const bool Reserved = PlannerHook || ManualInput.m_TargetX != BeforeRocket.m_TargetX ||
-					ManualInput.m_TargetY != BeforeRocket.m_TargetY || ManualInput.m_Hook != BeforeRocket.m_Hook ||
+					ManualInput.m_TargetY != BeforeRocket.m_TargetY || ExpectedHook != BeforeRocket.m_Hook ||
 					ManualInput.m_WantedWeapon != BeforeRocket.m_WantedWeapon || !SharesAim(BeforeRocket, KrxInput) ||
 					GameClient()->m_RocketSave.OwnsPendingFire(KrxInput.m_Fire, KrxClientId, KrxSlot);
 				const auto Aimed = GameClient()->m_NullClient.ApplyNrxAim(KrxInput, KrxSlot, Reserved);

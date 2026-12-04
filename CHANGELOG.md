@@ -1,5 +1,13 @@
 # Changes
 
+## v2026.12.04
+
+- Restore input-helper order and correct Hook target selection, automatic fire timing, and shotgun aiming.
+- Keep NRX rehook aiming and physical fire compatible with its shared input helpers.
+- Use the actual Follow Player goal when deciding whether a teleporter can open in its flow field.
+- Correct TAS freeze detection, rewind state, and recorded finish times.
+- Use TAS-world positions in aim overlays and make Client ads opt-in by default.
+
 ## v2026.12.02.1
 
 - Добавлена вкладка Other с Telegram @openclients и переключателем рекламы.
