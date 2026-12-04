@@ -4809,5 +4809,14 @@ Avoid rockets
 Dummy Fly
 == Полёт с дамми
 
-Client ads
-== Реклама клиента
+Client ads in chat
+== Реклама клиента в чате
+
+Ad interval
+== Интервал
+
+Random (1–5 min)
+== Случайно (1–5 мин)
+
+%d min
+== %d мин

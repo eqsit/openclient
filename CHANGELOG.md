@@ -1,5 +1,9 @@
 # Changes
 
+## v2026.12.04.1
+
+- Rename the chat ad setting and add a configurable interval. The automatic interval still picks 1–5 minutes.
+
 ## v2026.12.04
 
 - Restore input-helper order and correct Hook target selection, automatic fire timing, and shotgun aiming.

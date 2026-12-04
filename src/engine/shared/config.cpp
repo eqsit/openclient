@@ -283,7 +283,7 @@ void CConfigManager::Init()
 	const auto NrxName = [this](const char *pScriptName, int Flags) -> const char * {
 		if(str_comp(m_pFilename, OPENCLIENT_CONFIG_FILE) != 0 || !(Flags & CFGFLAG_CLIENT) || (Flags & CFGFLAG_GAME) ||
 			str_comp(pScriptName, "openkrx_profile") == 0 || str_comp(pScriptName, "krx_avoid_defaults_version") == 0 ||
-			str_comp(pScriptName, "krx_sendads") == 0)
+			str_comp(pScriptName, "krx_sendads") == 0 || str_comp(pScriptName, "krx_ad_interval") == 0)
 			return nullptr;
 		if(!str_startswith(pScriptName, "krx_") && !str_startswith(pScriptName, "openkrx_") &&
 			!str_startswith(pScriptName, "null_") && !str_startswith(pScriptName, "cl_avoid_") &&
