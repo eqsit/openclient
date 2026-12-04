@@ -1,5 +1,9 @@
 # Changes
 
+## v2026.12.04.2
+
+- Enable client ads in chat by default. Keep the saved switch value and the automatic 1–5 minute interval.
+
 ## v2026.12.04.1
 
 - Rename the chat ad setting and add a configurable interval. The automatic interval still picks 1–5 minutes.
