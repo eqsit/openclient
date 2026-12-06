@@ -64,7 +64,7 @@ namespace OpenKrx::NullClient
 		std::vector<std::pair<int, float>> m_vHammerThreats;
 		std::vector<std::pair<int, float>> m_vRocketContactThreats;
 		std::vector<std::pair<int, bool>> m_vRocketThreats;
-		std::vector<std::unique_ptr<CSimulation>> m_vWorkerContexts;
+		int m_PreparedWorkers = 0;
 		float m_RocketNear = 0;
 		// Journal position of this world on its isolated collision copy; every
 		// reset/clone returns to it instead of re-copying the map.
@@ -72,7 +72,7 @@ namespace OpenKrx::NullClient
 		void Prune(CPruneRadii Radii);
 		void PrepareThreats(const CSettings &Settings);
 		void RewindCollision();
-		std::unique_ptr<CSimulation> CloneForWorker(const std::shared_ptr<CCollision> &pCollision) const;
+		void CopyRootToWorker(CSimulation &Worker, const std::shared_ptr<CCollision> &pCollision) const;
 
 	public:
 		~CSimulation() override;

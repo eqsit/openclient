@@ -236,51 +236,36 @@ namespace OpenKrx::NullClient
 			return Ok;
 		}
 	}
-	std::string CReports::Frame(CGameClient *pClient, int Slot, const CController &Controller, const CNetObj_PlayerInput &Raw, CAutopsyFrame *pEvidence) const
+	void CReports::CaptureFrame(CFrame &Frame, CGameClient *pClient, int Slot, const CController &Controller, const CNetObj_PlayerInput &Raw, CAutopsyFrame *pEvidence) const
 	{
-		CJsonStringWriter J;
-		J.BeginObject();
-		Int(J, "tick", pClient->Client()->GameTick(Slot));
-		Int(J, "pred_tick", pClient->Client()->PredGameTick(Slot));
-		Int(J, "slot", Slot);
 		const auto &SlotState = m_aSlots[Slot];
-		const int Age = pClient->Client()->GameTick(Slot) - SlotState.m_TimingTick;
-		const bool Measured = SlotState.m_TimingTick >= 0 && Age >= 0 && Age <= 1;
-		Int(J, "controller_us", Measured ? SlotState.m_Timing.m_TotalUs : 0);
-		if(Measured)
-		{
-			Int(J, "timing_tick", SlotState.m_TimingTick);
-			J.WriteAttribute("steps");
-			J.WriteIntValue(SlotState.m_Timing.m_Steps);
-			J.WriteAttribute("copies");
-			J.WriteIntValue(SlotState.m_Timing.m_Copies);
-			Int(J, "initialize_us", SlotState.m_Timing.m_InitializeUs);
-			Int(J, "decide_us", SlotState.m_Timing.m_DecideUs);
-			Int(J, "projectile_us", SlotState.m_Timing.m_PathUs);
-			Int(J, "manual_jump_us", SlotState.m_Timing.m_JumpUs);
-		}
-		Int(J, "target", SlotState.m_Target);
-		Int(J, "moves", Controller.Planner().Candidates().size());
-		Int(J, "prediction_ms", pClient->Client()->GetPredictionTime());
-		if(const auto *pInfo = pClient->m_Snap.m_apPlayerInfos[pClient->m_aLocalIds[Slot]])
-			Int(J, "ping_ms", pInfo->m_Latency);
-		Int(J, "own", pClient->m_aLocalIds[Slot]);
-		Str(J, "stage", Controller.Stage());
-		Int(J, "life", Controller.BaselineLife());
-		Int(J, "react", Controller.Reaction());
-		Input(J, "input", Raw);
-		Input(J, "plan", Controller.Output().m_Plan);
-		const int ActiveSlot = g_Config.m_ClDummy;
-		if(const int *pData = pClient->Client()->GetInput(pClient->Client()->PredGameTick(ActiveSlot), Slot != ActiveSlot))
-		{
-			CNetObj_PlayerInput Sent;
-			std::memcpy(&Sent, pData, sizeof(Sent));
-			Input(J, "last_sent_input", Sent);
-		}
-		Int(J, "has_plan", Controller.Output().m_HasPlan);
-		Int(J, "weapon_action", Controller.Output().m_WeaponAction);
-		auto &World = pClient->KrxPredictedWorld();
 		const int Own = pClient->m_aLocalIds[Slot];
+		Frame.m_Tick = pClient->Client()->GameTick(Slot);
+		Frame.m_PredTick = pClient->Client()->PredGameTick(Slot);
+		Frame.m_Slot = Slot;
+		Frame.m_Target = SlotState.m_Target;
+		Frame.m_Moves = Controller.Planner().Candidates().size();
+		Frame.m_PredictionMs = pClient->Client()->GetPredictionTime();
+		Frame.m_Own = Own;
+		Frame.m_Ping.reset();
+		if(const auto *pInfo = pClient->m_Snap.m_apPlayerInfos[Own])
+			Frame.m_Ping = pInfo->m_Latency;
+		Frame.m_Life = Controller.BaselineLife();
+		Frame.m_React = Controller.Reaction();
+		Frame.m_pStage = Controller.Stage();
+		Frame.m_Input = Raw;
+		Frame.m_Plan = Controller.Output().m_Plan;
+		Frame.m_HasPlan = Controller.Output().m_HasPlan;
+		Frame.m_WeaponAction = Controller.Output().m_WeaponAction;
+		const int Age = Frame.m_Tick - SlotState.m_TimingTick;
+		Frame.m_TimingTick = SlotState.m_TimingTick >= 0 && Age >= 0 && Age <= 1 ? SlotState.m_TimingTick : -1;
+		Frame.m_Timing = SlotState.m_Timing;
+		Frame.m_Sent.reset();
+		const int Active = g_Config.m_ClDummy;
+		if(const int *pData = pClient->Client()->GetInput(pClient->Client()->PredGameTick(Active), Slot != Active))
+			std::memcpy(&Frame.m_Sent.emplace(), pData, sizeof(CNetObj_PlayerInput));
+
+		auto &World = pClient->KrxPredictedWorld();
 		if(pEvidence)
 		{
 			const auto *pSelf = World.GetCharacterById(Own);
@@ -288,66 +273,126 @@ namespace OpenKrx::NullClient
 			if(pSelf)
 				pEvidence->m_Vel = pSelf->Core()->m_Vel;
 		}
-		J.WriteAttribute("tees");
-		J.BeginArray();
+		Frame.m_vTees.clear();
 		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
 		{
-			auto *p = World.GetCharacterById(Id);
+			auto *pTee = World.GetCharacterById(Id);
 			if(pEvidence && Id != Own && pClient->m_Snap.m_aCharacters[Id].m_Active)
 			{
-				const vec2 Pos = p ? p->GetPos() : pClient->m_aClients[Id].m_RenderPos;
-				pEvidence->ObserveTee({Id, p ? p->m_FreezeTime : 0, p ? p->Core()->HookedPlayer() : -1, distance(Pos, pEvidence->m_Pos)});
+				const vec2 Pos = pTee ? pTee->GetPos() : pClient->m_aClients[Id].m_RenderPos;
+				pEvidence->ObserveTee({Id, pTee ? pTee->m_FreezeTime : 0, pTee ? pTee->Core()->HookedPlayer() : -1, distance(Pos, pEvidence->m_Pos)});
 			}
-			if(p)
-			{
-				J.BeginObject();
-				Int(J, "id", Id);
-				Str(J, "name", pClient->m_aClients[Id].m_aName);
-				Point(J, "pos", p->Core()->m_Pos);
-				Point(J, "vel", p->Core()->m_Vel);
-				Int(J, "freeze", p->m_FreezeTime);
-				Int(J, "deep", p->Core()->m_DeepFrozen);
-				Int(J, "live", p->Core()->m_LiveFrozen);
-				Int(J, "weapon", p->GetActiveWeapon());
-				Int(J, "grounded", p->IsGrounded());
-				Int(J, "reload", p->DiagnosticReloadTimer());
-				Int(J, "jumped", p->Core()->m_Jumped);
-				Int(J, "hook_state", p->Core()->m_HookState);
-				Int(J, "hooked", p->Core()->HookedPlayer());
-				Point(J, "hook_pos", p->Core()->m_HookPos);
-				J.EndObject();
-			}
+			if(!pTee)
+				continue;
+			const auto *pCore = pTee->Core();
+			auto &Tee = Frame.m_vTees.emplace_back(CFrame::CTee{Id, {}, pCore->m_Pos, pCore->m_Vel, pCore->m_HookPos,
+				pTee->m_FreezeTime, pCore->m_DeepFrozen, pCore->m_LiveFrozen, pTee->GetActiveWeapon(), pTee->IsGrounded(),
+				pTee->DiagnosticReloadTimer(), pCore->m_Jumped, pCore->m_HookState, pCore->HookedPlayer()});
+			str_copy(Tee.m_aName, pClient->m_aClients[Id].m_aName);
 		}
-		J.EndArray();
-		J.WriteAttribute("projectiles");
-		J.BeginArray();
-		for(auto *p = pClient->KrxPredictedWorld().FindFirst(CGameWorld::ENTTYPE_PROJECTILE); p; p = p->TypeNext())
+		Frame.m_vShots.clear();
+		for(auto *p = World.FindFirst(CGameWorld::ENTTYPE_PROJECTILE); p; p = p->TypeNext())
 		{
 			auto *pShot = static_cast<CProjectile *>(p);
 			const auto Data = pShot->GetData();
 			const vec2 Current = pShot->GetPos((World.GameTick() - pShot->GetStartTick()) / 50.0f);
 			if(pEvidence)
 				pEvidence->ObserveShell({pShot->GetOwner(), Current});
+			Frame.m_vShots.push_back({pShot->GetId(), pShot->GetOwner(), Data.m_Type, pShot->GetStartTick(), Current, Data.m_StartPos, Data.m_StartVel});
+		}
+	}
+
+	std::string CReports::CFrame::Serialize() const
+	{
+		CJsonStringWriter J;
+		J.BeginObject();
+		Int(J, "tick", m_Tick);
+		Int(J, "pred_tick", m_PredTick);
+		Int(J, "slot", m_Slot);
+		Int(J, "controller_us", m_TimingTick >= 0 ? m_Timing.m_TotalUs : 0);
+		if(m_TimingTick >= 0)
+		{
+			Int(J, "timing_tick", m_TimingTick);
+			Int(J, "steps", m_Timing.m_Steps);
+			Int(J, "copies", m_Timing.m_Copies);
+			Int(J, "initialize_us", m_Timing.m_InitializeUs);
+			Int(J, "decide_us", m_Timing.m_DecideUs);
+			Int(J, "projectile_us", m_Timing.m_PathUs);
+			Int(J, "manual_jump_us", m_Timing.m_JumpUs);
+		}
+		Int(J, "target", m_Target);
+		Int(J, "moves", m_Moves);
+		Int(J, "prediction_ms", m_PredictionMs);
+		if(m_Ping)
+			Int(J, "ping_ms", *m_Ping);
+		Int(J, "own", m_Own);
+		Str(J, "stage", m_pStage);
+		Int(J, "life", m_Life);
+		Int(J, "react", m_React);
+		Input(J, "input", m_Input);
+		Input(J, "plan", m_Plan);
+		if(m_Sent)
+			Input(J, "last_sent_input", *m_Sent);
+		Int(J, "has_plan", m_HasPlan);
+		Int(J, "weapon_action", m_WeaponAction);
+		J.WriteAttribute("tees");
+		J.BeginArray();
+		for(const auto &Tee : m_vTees)
+		{
 			J.BeginObject();
-			Int(J, "id", pShot->GetId());
-			Int(J, "owner", pShot->GetOwner());
-			Int(J, "weapon", Data.m_Type);
-			Point(J, "pos", Current);
-			Point(J, "start", Data.m_StartPos);
-			Point(J, "direction", Data.m_StartVel);
-			Int(J, "start_tick", pShot->GetStartTick());
+			Int(J, "id", Tee.m_Id);
+			Str(J, "name", Tee.m_aName);
+			Point(J, "pos", Tee.m_Pos);
+			Point(J, "vel", Tee.m_Vel);
+			Int(J, "freeze", Tee.m_Freeze);
+			Int(J, "deep", Tee.m_Deep);
+			Int(J, "live", Tee.m_Live);
+			Int(J, "weapon", Tee.m_Weapon);
+			Int(J, "grounded", Tee.m_Grounded);
+			Int(J, "reload", Tee.m_Reload);
+			Int(J, "jumped", Tee.m_Jumped);
+			Int(J, "hook_state", Tee.m_HookState);
+			Int(J, "hooked", Tee.m_Hooked);
+			Point(J, "hook_pos", Tee.m_HookPos);
+			J.EndObject();
+		}
+		J.EndArray();
+		J.WriteAttribute("projectiles");
+		J.BeginArray();
+		for(const auto &Shot : m_vShots)
+		{
+			J.BeginObject();
+			Int(J, "id", Shot.m_Id);
+			Int(J, "owner", Shot.m_Owner);
+			Int(J, "weapon", Shot.m_Weapon);
+			Point(J, "pos", Shot.m_Pos);
+			Point(J, "start", Shot.m_Start);
+			Point(J, "direction", Shot.m_Direction);
+			Int(J, "start_tick", Shot.m_StartTick);
 			J.EndObject();
 		}
 		J.EndArray();
 		J.EndObject();
 		return J.GetOutputString();
 	}
+	CReports::CFrame &CReports::CFrameHistory::Append(size_t Capacity)
+	{
+		if(m_vFrames.size() < Capacity)
+		{
+			if(m_vFrames.empty())
+				m_vFrames.reserve(Capacity);
+			return m_vFrames.emplace_back();
+		}
+		CFrame &Frame = m_vFrames[m_Oldest];
+		m_Oldest = (m_Oldest + 1) % Capacity;
+		return Frame;
+	}
 	bool CReports::Dump(CGameClient *pClient, int Slot, bool Autopsy, const char *pReason)
 	{
 		if(Slot < 0 || Slot > 1)
 			return false;
-		const auto &Frames = Autopsy ? m_aSlots[Slot].m_vAutopsyFrames : m_aSlots[Slot].m_vTraceFrames;
-		if(Frames.empty())
+		const auto &Captured = Autopsy ? m_aSlots[Slot].m_AutopsyFrames : m_aSlots[Slot].m_TraceFrames;
+		if(Captured.Size() == 0)
 			return false;
 		const bool Dummy = Slot != g_Config.m_ClDummy;
 		const char *pPath = Autopsy ? (Dummy ? "null_autopsy_dummy.txt" : "null_autopsy.txt") : (Dummy ? "null_trace_dummy.txt" : "null_trace.txt");
@@ -408,13 +453,13 @@ namespace OpenKrx::NullClient
 		}
 		Header.EndObject();
 		std::string Text = "{\n\"header\":" + Header.GetOutputString() + ",\n\"frames\":[\n";
-		bool First = true;
-		for(const auto &Frame : Frames)
+		std::deque<std::string> Frames;
+		for(size_t Index = 0; Index < Captured.Size(); ++Index)
 		{
-			if(!First)
+			if(!Frames.empty())
 				Text += ",\n";
-			Text += Frame;
-			First = false;
+			Frames.push_back(Captured.At(Index).Serialize());
+			Text += Frames.back();
 		}
 		Text += "\n]}\n";
 		bool Ok = io_write(File, Text.data(), Text.size()) == Text.size();
@@ -464,22 +509,15 @@ namespace OpenKrx::NullClient
 			const bool Alive = pClient->m_Snap.m_aCharacters[Id].m_Active && p;
 			const bool Frozen = p && (p->m_FreezeTime > 0 || p->Core()->m_DeepFrozen);
 			CAutopsyFrame Evidence;
-			auto Contents = Frame(pClient, Slot, Controllers[Slot], Raw[Slot], Autopsy ? &Evidence : nullptr);
-			if(Trace)
-			{
-				S.m_vTraceFrames.push_back(Autopsy ? Contents : std::move(Contents));
-				if(S.m_vTraceFrames.size() > 100)
-					S.m_vTraceFrames.pop_front();
-			}
+			auto &Frame = Trace ? S.m_TraceFrames.Append(100) : S.m_AutopsyFrames.Append(64);
+			CaptureFrame(Frame, pClient, Slot, Controllers[Slot], Raw[Slot], Autopsy ? &Evidence : nullptr);
 			if(Autopsy)
 			{
-				S.m_vAutopsyFrames.push_back(std::move(Contents));
+				if(Trace)
+					S.m_AutopsyFrames.Append(64) = Frame;
 				S.m_vEvidence.push_back(Evidence);
-				if(S.m_vAutopsyFrames.size() > 64)
-				{
-					S.m_vAutopsyFrames.pop_front();
+				if(S.m_vEvidence.size() > 64)
 					S.m_vEvidence.pop_front();
-				}
 			}
 			const bool Death = S.m_Alive && !Alive, Freeze = Alive && Frozen && !S.m_Frozen;
 			if(Trace && (Death || Freeze) && Tick - S.m_LastTrace > 10)
@@ -493,7 +531,7 @@ namespace OpenKrx::NullClient
 				S.m_LastTrace = Tick;
 				Dump(pClient, Slot, false, "slow tick");
 			}
-			if(Autopsy && (Death || Freeze) && Tick - S.m_LastReport > 40 && S.m_vAutopsyFrames.size() >= 8)
+			if(Autopsy && (Death || Freeze) && Tick - S.m_LastReport > 40 && S.m_AutopsyFrames.Size() >= 8)
 			{
 				S.m_LastReport = Tick;
 				Dump(pClient, Slot, true, Death ? "death" : p->Core()->m_DeepFrozen ? "deep-freeze" : "freeze");
@@ -504,7 +542,7 @@ namespace OpenKrx::NullClient
 					const auto *pOther = pClient->KrxPredictedWorld().GetCharacterById(Other);
 					const bool Active = Other != Id && pClient->m_Snap.m_aCharacters[Other].m_Active;
 					const bool OtherFrozen = pOther && (pOther->m_FreezeTime > 0 || pOther->Core()->m_DeepFrozen);
-					if(Active && S.m_aActive[Other] && OtherFrozen && !S.m_aFrozen[Other] && S.m_Target == Other && Tick - S.m_LastReport > 40 && S.m_vAutopsyFrames.size() >= 8)
+					if(Active && S.m_aActive[Other] && OtherFrozen && !S.m_aFrozen[Other] && S.m_Target == Other && Tick - S.m_LastReport > 40 && S.m_AutopsyFrames.Size() >= 8)
 					{
 						S.m_LastReport = Tick;
 						Dump(pClient, Slot, true, "target frozen");
@@ -545,7 +583,7 @@ namespace OpenKrx::NullClient
 		{
 			if(Autopsy)
 			{
-				Slot.m_vAutopsyFrames.clear();
+				Slot.m_AutopsyFrames.Clear();
 				Slot.m_vEvidence.clear();
 				Slot.m_LastReport = -1000;
 				Slot.m_aFrozen = {};
@@ -553,7 +591,7 @@ namespace OpenKrx::NullClient
 			}
 			else
 			{
-				Slot.m_vTraceFrames.clear();
+				Slot.m_TraceFrames.Clear();
 				Slot.m_LastTrace = -1000;
 				Slot.m_LastSlow = -1000;
 			}

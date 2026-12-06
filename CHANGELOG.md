@@ -1,5 +1,12 @@
 # Changes
 
+## v2026.12.06.1
+
+- Default to Vulkan in the Linux and Windows x86-64 packages. Keep OpenGL available.
+- Reduce map and tuning copies in synchronous Avoid, Pilot, AutoEdge, and weapon prediction. Keep candidate order.
+- Validate both TAS tracks concurrently during Remove Useless and avoid waiting for a queued task to start.
+- Reuse Null Avoid workers and entity storage. Format Trace and Autopsy as JSON when saved.
+
 ## v2026.12.04.2
 
 - Enable client ads in chat by default. Keep the saved switch value and the automatic 1–5 minute interval.

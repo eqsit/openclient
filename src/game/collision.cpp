@@ -97,13 +97,21 @@ void CCollision::RewindJournalTo(int TileMark)
 	m_pChangeJournal->m_vTiles.resize(Tiles);
 }
 
-std::unique_ptr<CCollision> CCollision::CreateIsolatedCopy() const
+std::unique_ptr<CCollision> CCollision::CreateSynchronousPredictionCopy() const
 {
 	auto pCopy = std::make_unique<CCollision>();
 	*pCopy = *this;
 	// A copy never inherits journal state; callers enable their own.
 	pCopy->m_pChangeJournal.reset();
-	pCopy->m_pDoor = nullptr;
+	pCopy->m_BorrowedPredictionTiles = m_pTiles != nullptr;
+	pCopy->m_BorrowedPredictionDoors = m_pDoor != nullptr;
+	return pCopy;
+}
+
+std::unique_ptr<CCollision> CCollision::CreateIsolatedCopy() const
+{
+	auto pCopy = CreateSynchronousPredictionCopy();
+	pCopy->m_BorrowedPredictionTiles = false;
 	const size_t Count = (size_t)m_Width * m_Height;
 	if(m_pTiles && Count)
 	{
@@ -111,11 +119,7 @@ std::unique_ptr<CCollision> CCollision::CreateIsolatedCopy() const
 		std::copy_n(m_pTiles, Count, pCopy->m_pIsolatedTiles.get());
 		pCopy->m_pTiles = pCopy->m_pIsolatedTiles.get();
 	}
-	if(m_pDoor && Count)
-	{
-		pCopy->m_pDoor = new CDoorTile[Count];
-		std::copy_n(m_pDoor, Count, pCopy->m_pDoor);
-	}
+	pCopy->DetachPredictionDoors();
 	const auto Clone = [Count](const auto *pSource, auto &pOwner) {
 		using T = std::remove_const_t<std::remove_pointer_t<decltype(pSource)>>;
 		if(!pSource || !Count)
@@ -133,6 +137,19 @@ std::unique_ptr<CCollision> CCollision::CreateIsolatedCopy() const
 	pCopy->m_pSwitch = Clone(m_pSwitch, pCopy->m_pIsolatedSwitch);
 	pCopy->m_pTune = Clone(m_pTune, pCopy->m_pIsolatedTune);
 	return pCopy;
+}
+
+void CCollision::DetachPredictionDoors()
+{
+	if(!m_BorrowedPredictionDoors || !m_pDoor)
+		return;
+
+	const size_t Count = (size_t)m_Width * m_Height;
+	std::shared_ptr<CDoorTile[]> pDoors(new CDoorTile[Count]);
+	std::copy_n(m_pDoor, Count, pDoors.get());
+	m_pDoorOwner = std::move(pDoors);
+	m_pDoor = m_pDoorOwner.get();
+	m_BorrowedPredictionDoors = false;
 }
 
 void CCollision::Init(class CLayers *pLayers)
@@ -165,7 +182,8 @@ void CCollision::Init(class CLayers *pLayers)
 		if(Size >= (size_t)m_Width * m_Height * sizeof(CSwitchTile))
 			m_pSwitch = static_cast<CSwitchTile *>(m_pLayers->Map()->GetData(m_pLayers->SwitchLayer()->m_Switch));
 
-		m_pDoor = new CDoorTile[m_Width * m_Height];
+		m_pDoorOwner.reset(new CDoorTile[(size_t)m_Width * m_Height]);
+		m_pDoor = m_pDoorOwner.get();
 		mem_zero(m_pDoor, (size_t)m_Width * m_Height * sizeof(CDoorTile));
 	}
 
@@ -213,6 +231,7 @@ void CCollision::Init(class CLayers *pLayers)
 
 	if(m_pTele)
 	{
+		auto pTelePositions = std::make_shared<CTelePositions>();
 		for(int i = 0; i < m_Width * m_Height; i++)
 		{
 			const unsigned char Number = m_pTele[i].m_Number;
@@ -222,24 +241,25 @@ void CCollision::Init(class CLayers *pLayers)
 				const vec2 TelePos = vec2(i % m_Width * 32.0f + 16.0f, i / m_Width * 32.0f + 16.0f);
 				if(Type == TILE_TELEIN)
 				{
-					m_TeleIns[Number - 1].push_back(TelePos);
+					pTelePositions->m_TeleIns[Number - 1].push_back(TelePos);
 				}
 				else if(Type == TILE_TELEOUT)
 				{
-					m_TeleOuts[Number - 1].push_back(TelePos);
+					pTelePositions->m_TeleOuts[Number - 1].push_back(TelePos);
 				}
 				else if(Type == TILE_TELECHECKOUT)
 				{
-					m_TeleCheckOuts[Number - 1].push_back(TelePos);
+					pTelePositions->m_TeleCheckOuts[Number - 1].push_back(TelePos);
 				}
 				else
 				{
-					m_TeleOthers[Number - 1].push_back(TelePos);
+					pTelePositions->m_TeleOthers[Number - 1].push_back(TelePos);
 					if(Type == TILE_TELEINHOOK)
 						m_HasHookTeleIns = true;
 				}
 			}
 		}
+		m_pTelePositions = std::move(pTelePositions);
 	}
 }
 
@@ -251,18 +271,17 @@ void CCollision::Unload()
 	m_pLayers = nullptr;
 
 	m_HighestSwitchNumber = 0;
-
-	m_TeleIns.clear();
-	m_TeleOuts.clear();
-	m_TeleCheckOuts.clear();
-	m_TeleOthers.clear();
+	m_pTelePositions.reset();
+	m_HasHookTeleIns = false;
 
 	m_pTele = nullptr;
 	m_pSpeedup = nullptr;
 	m_pFront = nullptr;
 	m_pSwitch = nullptr;
 	m_pTune = nullptr;
-	delete[] m_pDoor;
+	m_pDoorOwner.reset();
+	m_BorrowedPredictionTiles = false;
+	m_BorrowedPredictionDoors = false;
 	m_pDoor = nullptr;
 
 	// The journal holds cells of the arrays that were just detached.
@@ -935,7 +954,7 @@ int CCollision::MoverSpeed(int x, int y, vec2 *pSpeed) const
 
 bool CCollision::HasHookTeleIns() const
 {
-	return m_HasHookTeleIns || (g_Config.m_SvOldTeleportHook && !m_TeleIns.empty());
+	return m_HasHookTeleIns || (g_Config.m_SvOldTeleportHook && m_pTelePositions && !m_pTelePositions->m_TeleIns.empty());
 }
 
 int CCollision::GetPureMapIndex(float x, float y) const
@@ -1185,6 +1204,16 @@ int CCollision::Entity(int x, int y, int Layer) const
 
 void CCollision::SetCollisionAt(float x, float y, int Index)
 {
+	if(m_BorrowedPredictionTiles)
+	{
+		const size_t Count = (size_t)m_Width * m_Height;
+		std::shared_ptr<CTile[]> pTiles(new CTile[Count]);
+		std::copy_n(m_pTiles, Count, pTiles.get());
+		m_pIsolatedTiles = std::move(pTiles);
+		m_pTiles = m_pIsolatedTiles.get();
+		m_BorrowedPredictionTiles = false;
+	}
+
 	int Nx = std::clamp(round_to_int(x) / 32, 0, m_Width - 1);
 	int Ny = std::clamp(round_to_int(y) / 32, 0, m_Height - 1);
 
@@ -1204,6 +1233,7 @@ void CCollision::SetDoorCollisionAt(float x, float y, unsigned char Type, unsign
 	const int TileIndex = Ny * m_Width + Nx;
 	if(m_pDoor[TileIndex].m_Index != Type || m_pDoor[TileIndex].m_Flags != Flags || m_pDoor[TileIndex].m_Number != Number)
 	{
+		DetachPredictionDoors();
 		m_pDoor[TileIndex].m_Index = Type;
 		m_pDoor[TileIndex].m_Flags = Flags;
 		m_pDoor[TileIndex].m_Number = Number;
@@ -1215,6 +1245,9 @@ bool CCollision::CopyDoorsFrom(const CCollision &Other)
 {
 	if(!m_pDoor || !Other.m_pDoor || m_Width != Other.m_Width || m_Height != Other.m_Height)
 		return false;
+	if(this == &Other)
+		return true;
+	DetachPredictionDoors();
 	mem_copy(m_pDoor, Other.m_pDoor, (size_t)m_Width * m_Height * sizeof(CDoorTile));
 	m_DoorVersion = Other.m_DoorVersion;
 	return true;
@@ -1380,47 +1413,31 @@ int CCollision::IsFrontTimeCheckpoint(int Index) const
 	return -1;
 }
 
-vec2 CCollision::TeleAllGet(int Number, size_t Offset)
+const std::vector<vec2> &CCollision::TelePositions(CTeleMap CTelePositions::*pGroup, int Number) const
 {
-	if(m_TeleIns.contains(Number))
+	static const std::vector<vec2> s_vEmpty;
+	if(m_pTelePositions)
 	{
-		if(m_TeleIns[Number].size() > Offset)
-			return m_TeleIns[Number][Offset];
-		else
-			Offset -= m_TeleIns[Number].size();
+		const auto &Group = m_pTelePositions.get()->*pGroup;
+		const auto It = Group.find(Number);
+		if(It != Group.end())
+			return It->second;
 	}
-	if(m_TeleOuts.contains(Number))
+	return s_vEmpty;
+}
+
+vec2 CCollision::TeleAllGet(int Number, size_t Offset) const
+{
+	for(const auto *pPositions : {&TeleIns(Number), &TeleOuts(Number), &TeleCheckOuts(Number), &TeleOthers(Number)})
 	{
-		if(m_TeleOuts[Number].size() > Offset)
-			return m_TeleOuts[Number][Offset];
-		else
-			Offset -= m_TeleOuts[Number].size();
-	}
-	if(m_TeleCheckOuts.contains(Number))
-	{
-		if(m_TeleCheckOuts[Number].size() > Offset)
-			return m_TeleCheckOuts[Number][Offset];
-		else
-			Offset -= m_TeleCheckOuts[Number].size();
-	}
-	if(m_TeleOthers.contains(Number))
-	{
-		if(m_TeleOthers[Number].size() > Offset)
-			return m_TeleOthers[Number][Offset];
+		if(Offset < pPositions->size())
+			return (*pPositions)[Offset];
+		Offset -= pPositions->size();
 	}
 	return vec2(-1, -1);
 }
 
-size_t CCollision::TeleAllSize(int Number)
+size_t CCollision::TeleAllSize(int Number) const
 {
-	size_t Total = 0;
-	if(m_TeleIns.contains(Number))
-		Total += m_TeleIns[Number].size();
-	if(m_TeleOuts.contains(Number))
-		Total += m_TeleOuts[Number].size();
-	if(m_TeleCheckOuts.contains(Number))
-		Total += m_TeleCheckOuts[Number].size();
-	if(m_TeleOthers.contains(Number))
-		Total += m_TeleOthers[Number].size();
-	return Total;
+	return TeleIns(Number).size() + TeleOuts(Number).size() + TeleCheckOuts(Number).size() + TeleOthers(Number).size();
 }

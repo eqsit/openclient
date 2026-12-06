@@ -123,7 +123,9 @@ namespace OpenKrx::NullClient
 		struct CWorkerCollisionCache
 		{
 			const CCollision *m_pSource = nullptr;
+			const CSimulation *m_pActiveRoot = nullptr;
 			std::vector<std::shared_ptr<CCollision>> m_vCopies;
+			std::vector<std::unique_ptr<CSimulation>> m_vWorkers;
 			// Live door layer generation the copies were last synced to; -1
 			// forces a resync after invalidation or a map load.
 			int m_DoorVersion = -1;
@@ -158,7 +160,9 @@ namespace OpenKrx::NullClient
 	{
 		auto &Cache = WorkerCollisionsOnOwnerThread();
 		Cache.m_pSource = nullptr;
+		Cache.m_pActiveRoot = nullptr;
 		Cache.m_DoorVersion = -1;
+		Cache.m_vWorkers.clear();
 		Cache.m_vCopies.clear();
 	}
 
@@ -229,7 +233,8 @@ namespace OpenKrx::NullClient
 
 	bool CSimulation::Initialize(const CGameWorld &Source, int ClientId, const CSettings &Settings, const std::array<bool, MAX_CLIENTS> &aIdle, CPruneRadii Radii)
 	{
-		m_vWorkerContexts.clear();
+		CEntity::CScopedMemoryReuse ReuseEntities;
+		m_PreparedWorkers = 0;
 		m_pCounters = std::make_shared<CCounters>();
 		m_ClientId = ClientId;
 		m_PartnerId = Settings.m_PartnerId;
@@ -266,6 +271,7 @@ namespace OpenKrx::NullClient
 
 	bool CSimulation::InitializePathliner(const CGameWorld &Source, int ClientId)
 	{
+		CEntity::CScopedMemoryReuse ReuseEntities;
 		m_ClientId = ClientId;
 		m_World.CopyWorldIsolated(&Source);
 		m_World.m_WorldConfig.m_NullPrediction = true;
@@ -384,6 +390,7 @@ namespace OpenKrx::NullClient
 
 	std::unique_ptr<IWorld> CSimulation::Clone() const
 	{
+		CEntity::CScopedMemoryReuse ReuseEntities;
 		auto pCopy = std::make_unique<CSimulation>();
 		pCopy->m_pCollisionOwner = m_pCollisionOwner;
 		if(pCopy->m_pCollisionOwner && pCopy->m_pCollisionOwner->HasChangeJournal())
@@ -407,27 +414,26 @@ namespace OpenKrx::NullClient
 		pCopy->Reset();
 		return pCopy;
 	}
-	std::unique_ptr<CSimulation> CSimulation::CloneForWorker(const std::shared_ptr<CCollision> &pCollision) const
+	void CSimulation::CopyRootToWorker(CSimulation &Worker, const std::shared_ptr<CCollision> &pCollision) const
 	{
-		auto pCopy = std::make_unique<CSimulation>();
-		pCopy->m_pCollisionOwner = pCollision;
-		pCopy->m_JournalTileMark = 0;
-		pCopy->m_pTuningOwner = std::make_shared<std::array<CTuningParams, 256>>();
-		std::copy_n(m_World.TuningList(), 256, pCopy->m_pTuningOwner->begin());
-		pCopy->m_Root.CopyWorldIsolated(&m_Root);
-		++pCopy->m_pCounters->m_Copies;
-		pCopy->m_Root.RebindCollision(pCopy->m_pCollisionOwner.get());
-		pCopy->m_Root.RebindTuning(pCopy->m_pTuningOwner->data());
-		pCopy->m_ClientId = m_ClientId;
-		pCopy->m_PartnerId = m_PartnerId;
-		pCopy->m_Adversarial = m_Adversarial;
-		pCopy->m_aIdle = m_aIdle;
-		pCopy->m_vHammerThreats = m_vHammerThreats;
-		pCopy->m_vRocketContactThreats = m_vRocketContactThreats;
-		pCopy->m_vRocketThreats = m_vRocketThreats;
-		pCopy->m_RocketNear = m_RocketNear;
-		pCopy->Reset();
-		return pCopy;
+		Worker.m_pCollisionOwner = pCollision;
+		Worker.m_JournalTileMark = 0;
+		if(!Worker.m_pTuningOwner)
+			Worker.m_pTuningOwner = std::make_shared<std::array<CTuningParams, 256>>();
+		std::copy_n(m_Root.TuningList(), 256, Worker.m_pTuningOwner->begin());
+		Worker.m_Root.CopyWorldIsolated(&m_Root);
+		++Worker.m_pCounters->m_Copies;
+		Worker.m_Root.RebindCollision(Worker.m_pCollisionOwner.get());
+		Worker.m_Root.RebindTuning(Worker.m_pTuningOwner->data());
+		Worker.m_ClientId = m_ClientId;
+		Worker.m_PartnerId = m_PartnerId;
+		Worker.m_Adversarial = m_Adversarial;
+		Worker.m_aIdle = m_aIdle;
+		Worker.m_vHammerThreats = m_vHammerThreats;
+		Worker.m_vRocketContactThreats = m_vRocketContactThreats;
+		Worker.m_vRocketThreats = m_vRocketThreats;
+		Worker.m_RocketNear = m_RocketNear;
+		Worker.Reset();
 	}
 	void CSimulation::ForEachCandidate(int Count, const std::function<void(IWorld &, int)> &Evaluate)
 	{
@@ -470,6 +476,9 @@ namespace OpenKrx::NullClient
 			// The client reuses one CCollision object across maps, so callers
 			// also invalidate this cache explicitly on map load.
 			Cache.m_pSource = pSource;
+			Cache.m_pActiveRoot = nullptr;
+			Cache.m_DoorVersion = -1;
+			Cache.m_vWorkers.clear();
 			Cache.m_vCopies.clear();
 		}
 		while(static_cast<int>(Cache.m_vCopies.size()) < Participants - 1)
@@ -477,13 +486,14 @@ namespace OpenKrx::NullClient
 			std::shared_ptr<CCollision> pCopy(pSource->CreateIsolatedCopy().release());
 			pCopy->EnableChangeJournal();
 			Cache.m_vCopies.push_back(std::move(pCopy));
+			Cache.m_vWorkers.push_back(std::make_unique<CSimulation>());
 		}
 		// Every candidate starts from the map as it is now: undo the cells the
 		// previous search left behind, then pull in doors the live prediction
 		// moved since the copies were created.
 		for(auto &pCopy : Cache.m_vCopies)
 			pCopy->RewindJournalTo(0);
-		if(Cache.m_DoorVersion != pSource->DoorVersion())
+		if(pSource->HasDoorLayer() && Cache.m_DoorVersion != pSource->DoorVersion())
 		{
 			bool Synced = true;
 			for(auto &pCopy : Cache.m_vCopies)
@@ -492,22 +502,26 @@ namespace OpenKrx::NullClient
 			if(Synced)
 				Cache.m_DoorVersion = pSource->DoorVersion();
 		}
-		// Reuse private snapshots between priority groups sharing this root.
-		Reset();
-		while(static_cast<int>(m_vWorkerContexts.size()) < Participants - 1)
+		// Workers keep their worlds across ticks and refill them on their own
+		// threads. Extra priority groups of the same search reuse the root.
+		if(Cache.m_pActiveRoot != this)
 		{
-			auto pWorker = CloneForWorker(Cache.m_vCopies[m_vWorkerContexts.size()]);
-			m_pCounters->m_Copies += pWorker->TotalCopies();
-			m_vWorkerContexts.push_back(std::move(pWorker));
+			Cache.m_pActiveRoot = this;
+			m_PreparedWorkers = 0;
 		}
+		Reset();
 		CCandidateWork Work{{0}, Count, Evaluate};
 		std::array<CCounters, 16> aWork{};
 		Pool.Run(Participants, [&](int Slot) {
-			CSimulation &World = Slot == 0 ? *this : *m_vWorkerContexts[Slot - 1];
+			CEntity::CScopedMemoryReuse ReuseEntities;
+			CSimulation &World = Slot == 0 ? *this : *Cache.m_vWorkers[Slot - 1];
 			const CCounters Before = *World.m_pCounters;
+			if(Slot > m_PreparedWorkers)
+				CopyRootToWorker(World, Cache.m_vCopies[Slot - 1]);
 			Work.Run(World);
 			aWork[Slot] = {World.TotalSteps() - Before.m_Steps, World.TotalCopies() - Before.m_Copies};
 		});
+		m_PreparedWorkers = std::max(m_PreparedWorkers, Participants - 1);
 		for(int Slot = 1; Slot < Participants; ++Slot)
 		{
 			m_pCounters->m_Steps += aWork[Slot].m_Steps;
@@ -516,6 +530,7 @@ namespace OpenKrx::NullClient
 	}
 	void CSimulation::Reset()
 	{
+		CEntity::CScopedMemoryReuse ReuseEntities;
 		RewindCollision();
 		m_World.CopyWorldIsolated(&m_Root);
 		++m_pCounters->m_Copies;
@@ -533,7 +548,8 @@ namespace OpenKrx::NullClient
 	}
 	void CSimulation::CommitRoot()
 	{
-		m_vWorkerContexts.clear();
+		CEntity::CScopedMemoryReuse ReuseEntities;
+		m_PreparedWorkers = 0;
 		m_Root.CopyWorldIsolated(&m_World);
 		++m_pCounters->m_Copies;
 		m_Steps = 0;
@@ -589,6 +605,7 @@ namespace OpenKrx::NullClient
 
 	bool CSimulation::Tick(const CNetObj_PlayerInput &Input)
 	{
+		CEntity::CScopedMemoryReuse ReuseEntities;
 		auto *pLocal = Character();
 		if(!pLocal)
 			return false;

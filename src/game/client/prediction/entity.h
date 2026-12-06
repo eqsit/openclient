@@ -11,8 +11,6 @@
 
 class CEntity
 {
-	MACRO_ALLOC_HEAP()
-
 private:
 	friend CGameWorld; // entity list handling
 	CEntity *m_pPrevTypeEntity;
@@ -25,6 +23,20 @@ protected:
 	int m_ObjType;
 
 public:
+	class CScopedMemoryReuse
+	{
+		bool m_Previous;
+
+	public:
+		CScopedMemoryReuse();
+		~CScopedMemoryReuse();
+		CScopedMemoryReuse(const CScopedMemoryReuse &) = delete;
+		CScopedMemoryReuse &operator=(const CScopedMemoryReuse &) = delete;
+	};
+
+	void *operator new(size_t Size);
+	void operator delete(void *pPtr, size_t Size) noexcept;
+
 	int GetId() const { return m_Id; }
 
 	CEntity(CGameWorld *pGameWorld, int Objtype, vec2 Pos = vec2(0, 0), int ProximityRadius = 0);

@@ -5,7 +5,9 @@
 
 #include <array>
 #include <deque>
+#include <optional>
 #include <string>
+#include <vector>
 class CGameClient;
 class IStorage;
 namespace OpenKrx::NullClient
@@ -17,12 +19,53 @@ namespace OpenKrx::NullClient
 	};
 	class CReports
 	{
+		struct CFrame
+		{
+			struct CTee
+			{
+				int m_Id;
+				char m_aName[MAX_NAME_LENGTH];
+				vec2 m_Pos, m_Vel, m_HookPos;
+				int m_Freeze, m_Deep, m_Live, m_Weapon, m_Grounded, m_Reload, m_Jumped, m_HookState, m_Hooked;
+			};
+			struct CShot
+			{
+				int m_Id, m_Owner, m_Weapon, m_StartTick;
+				vec2 m_Pos, m_Start, m_Direction;
+			};
+
+			int m_Tick, m_PredTick, m_Slot, m_Target, m_Moves, m_PredictionMs, m_Own;
+			int m_Life, m_React, m_HasPlan, m_WeaponAction, m_TimingTick;
+			const char *m_pStage;
+			CReportTiming m_Timing;
+			CNetObj_PlayerInput m_Input, m_Plan;
+			std::optional<int> m_Ping;
+			std::optional<CNetObj_PlayerInput> m_Sent;
+			std::vector<CTee> m_vTees;
+			std::vector<CShot> m_vShots;
+			std::string Serialize() const;
+		};
+		class CFrameHistory
+		{
+			std::vector<CFrame> m_vFrames;
+			size_t m_Oldest = 0;
+
+		public:
+			CFrame &Append(size_t Capacity);
+			const CFrame &At(size_t Index) const { return m_vFrames[(m_Oldest + Index) % m_vFrames.size()]; }
+			size_t Size() const { return m_vFrames.size(); }
+			void Clear()
+			{
+				m_vFrames.clear();
+				m_Oldest = 0;
+			}
+		};
 		struct CSlot
 		{
 			int m_Id = -1, m_LastTick = -1, m_LastReport = -1000, m_LastTrace = -1000, m_LastSlow = -1000;
 			bool m_Alive = false, m_Frozen = false;
-			std::deque<std::string> m_vTraceFrames;
-			std::deque<std::string> m_vAutopsyFrames;
+			CFrameHistory m_TraceFrames;
+			CFrameHistory m_AutopsyFrames;
 			std::deque<CAutopsyFrame> m_vEvidence;
 			CReportTiming m_Timing;
 			int m_TimingTick = -1;
@@ -31,7 +74,7 @@ namespace OpenKrx::NullClient
 			std::array<bool, MAX_CLIENTS> m_aFrozen{};
 		};
 		std::array<CSlot, 2> m_aSlots;
-		std::string Frame(CGameClient *pClient, int Slot, const CController &Controller, const CNetObj_PlayerInput &Raw, CAutopsyFrame *pEvidence) const;
+		void CaptureFrame(CFrame &Frame, CGameClient *pClient, int Slot, const CController &Controller, const CNetObj_PlayerInput &Raw, CAutopsyFrame *pEvidence) const;
 
 	public:
 		void Reset() { m_aSlots = {}; }
