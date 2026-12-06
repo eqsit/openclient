@@ -771,8 +771,9 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	{
 		if(OpenKrx::NrxProfileActive())
 		{
-			if((!m_NrxDummyWasManual && !m_NrxDummyWasPair) || m_NrxDummyWasManual != OpenKrx::NrxManualDummy() ||
-				(m_NrxDummyWasPair && !NrxPairFlyOwnsDummy()))
+			if(!g_Config.m_KrxRecordReplay &&
+				((!m_NrxDummyWasManual && !m_NrxDummyWasPair) || m_NrxDummyWasManual != OpenKrx::NrxManualDummy() ||
+					(m_NrxDummyWasPair && !NrxPairFlyOwnsDummy())))
 				m_DummyInput = ReleasedProfileInput(m_LastDummyPacket);
 		}
 		return m_Controls.SnapInput(pData);
@@ -792,6 +793,13 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &m_LastDummyPacket, sizeof(m_LastDummyPacket));
 		return sizeof(m_LastDummyPacket);
 	}
+	if(OpenKrx::KrxProfileActive() && (g_Config.m_KrxRecordReplay || (!OpenKrx::NrxProfileActive() && g_Config.m_KrxLoadReplay)))
+	{
+		m_LastDummyPacket = m_DummyInput;
+		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
+		return sizeof(m_DummyInput);
+	}
+
 	if(OpenKrx::NrxProfileActive() && ValidDummy)
 		return SnapNrxDummyInput(pData, Slot, Force);
 	const bool NullSelected = m_NullClient.Selected();

@@ -28,6 +28,7 @@
 
 #include <chrono>
 #include <optional>
+#include <string>
 #include <vector>
 
 class CMenus : public CComponent
@@ -581,6 +582,25 @@ protected:
 	};
 	void RenderSettingsNullClient(CUIRect MainView, ENrxSettings Section = ENrxSettings::NONE);
 	void ResetSettingsNullClient();
+	struct CTeeProfile
+	{
+		int m_Body = -1;
+		int m_Feet = -1;
+		int m_Flag = -1;
+		int m_Emote = 0;
+		std::string m_Skin;
+		std::string m_Name;
+		std::string m_Clan;
+	};
+	std::vector<CTeeProfile> m_vTeeProfiles;
+	int m_SelectedTeeProfile = -1;
+	bool m_TeeProfilesLoaded = false;
+	bool m_TeeProfilesWritable = true;
+	bool m_TeeProfileDummy = false;
+	const char *m_pTeeProfileStatus = nullptr;
+	void LoadTeeProfiles();
+	bool SaveTeeProfiles(std::vector<CTeeProfile> vProfiles);
+	void RenderSettingsProfiles(CUIRect MainView);
 	void RenderSettingsKrx(CUIRect MainView);
 
 	// found in menus_settings_controls.cpp
@@ -685,6 +705,7 @@ public:
 	void ToggleNullTasPanel();
 
 	void OnInterfacesInit(CGameClient *pClient) override;
+	void OnConsoleInit() override;
 	void OnInit() override;
 
 	void OnStateChange(int NewState, int OldState) override;
@@ -732,6 +753,7 @@ public:
 		SETTINGS_KRX,
 		SETTINGS_CREDITS,
 		SETTINGS_OTHER,
+		SETTINGS_PROFILES,
 
 		SETTINGS_LENGTH,
 	};
