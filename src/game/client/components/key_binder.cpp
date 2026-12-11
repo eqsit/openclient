@@ -36,15 +36,15 @@ CKeyBinder::CKeyReaderResult CKeyBinder::DoKeyReader(CButtonContainer *pReaderBu
 	CKeyReaderResult Result = {CurrentBind, false};
 
 	CUIRect KeyReaderButton, ClearButton;
-	KeyReaderButton = *pRect;
+	pRect->HMargin(2.0f, &KeyReaderButton);
 	int ClearButtonResult = 0;
-	if(ShowClearButton)
+	if(ShowClearButton && CurrentBind.m_Key != KEY_UNKNOWN)
 	{
-		pRect->VSplitRight(pRect->h, &KeyReaderButton, &ClearButton);
-		ClearButtonResult = Ui()->DoButton_FontIcon(
-			pClearButton, FontIcon::TRASH,
-			Result.m_Bind == CBindSlot(KEY_UNKNOWN, KeyModifier::NONE) ? 1 : 0,
-			&ClearButton, BUTTONFLAG_LEFT, IGraphics::CORNER_R);
+		KeyReaderButton.VSplitRight(KeyReaderButton.h, &KeyReaderButton, &ClearButton);
+		KeyReaderButton.VSplitRight(3.0f, &KeyReaderButton, nullptr);
+		ClearButtonResult = Ui()->DoButton_FontIcon(pClearButton, FontIcon::TRASH, 0,
+			&ClearButton, BUTTONFLAG_LEFT, IGraphics::CORNER_ALL, true,
+			ColorRGBA(1.0f, 1.0f, 1.0f, 0.28f * Ui()->ButtonColorMul(pClearButton)));
 	}
 
 	const int ButtonResult = Ui()->DoButtonLogic(pReaderButton, 0, &KeyReaderButton, BUTTONFLAG_LEFT | BUTTONFLAG_RIGHT);
@@ -75,24 +75,32 @@ CKeyBinder::CKeyReaderResult CKeyBinder::DoKeyReader(CButtonContainer *pReaderBu
 	}
 
 	char aBuf[64];
-	if(m_pKeyReaderId == pReaderButton && m_TakeKey)
+	const bool TakingKey = m_pKeyReaderId == pReaderButton && m_TakeKey;
+	const bool Unbound = Result.m_Bind.m_Key == KEY_UNKNOWN;
+	if(TakingKey)
 	{
 		str_copy(aBuf, Localize("Press a key…"));
 	}
-	else if(Result.m_Bind.m_Key == KEY_UNKNOWN)
+	else if(Unbound)
 	{
-		aBuf[0] = '\0';
+		str_copy(aBuf, Localize("Unbound"));
 	}
 	else
 	{
 		GameClient()->m_Binds.GetKeyBindName(Result.m_Bind.m_Key, Result.m_Bind.m_ModifierMask, aBuf, sizeof(aBuf));
 	}
 
-	const ColorRGBA Color = m_pKeyReaderId == pReaderButton && m_TakeKey ? ColorRGBA(0.0f, 1.0f, 0.0f, 0.4f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.5f * Ui()->ButtonColorMul(pReaderButton));
-	KeyReaderButton.Draw(Color, ShowClearButton ? IGraphics::CORNER_L : IGraphics::CORNER_ALL, 5.0f);
+	const float Opacity = Unbound ? 0.16f : 0.28f;
+	const ColorRGBA Color = TakingKey ? ColorRGBA(0.25f, 0.80f, 0.45f, 0.35f) :
+					    ColorRGBA(1.0f, 1.0f, 1.0f, Opacity * Ui()->ButtonColorMul(pReaderButton));
+	KeyReaderButton.Draw(Color, IGraphics::CORNER_ALL, 5.0f);
 	CUIRect Label;
-	KeyReaderButton.HMargin(1.0f, &Label);
-	Ui()->DoLabel(&Label, aBuf, Label.h * CUi::ms_FontmodHeight, TEXTALIGN_MC);
+	KeyReaderButton.VMargin(5.0f, &Label);
+	SLabelProperties Props;
+	Props.m_MaxWidth = Label.w;
+	if(Unbound && !TakingKey)
+		Props.SetColor(ColorRGBA(1.0f, 1.0f, 1.0f, 0.65f));
+	Ui()->DoLabel(&Label, aBuf, Label.h * CUi::ms_FontmodHeight, TEXTALIGN_MC, Props);
 
 	return Result;
 }

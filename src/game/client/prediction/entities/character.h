@@ -121,6 +121,22 @@ public:
 			m_Input.m_TargetY = m_LatestInput.m_TargetY = -1;
 		}
 	}
+	// TAS sandbox only: reset inherited input counters without advancing physics.
+	void ResetSandboxInput()
+	{
+		CNetObj_PlayerInput Input{};
+		Input.m_TargetY = -1;
+		Input.m_WantedWeapon = GetActiveWeapon() + 1;
+		m_Input = m_PrevInput = m_SavedInput = m_LatestInput = m_LatestPrevInput = Input;
+		m_QueuedWeapon = -1;
+	}
+	void SelectSandboxWeapon(int Weapon)
+	{
+		SetWeapon(Weapon);
+		m_QueuedWeapon = -1;
+		m_Input.m_WantedWeapon = m_LatestInput.m_WantedWeapon = Weapon + 1;
+	}
+	int GetReloadTimer() const { return m_ReloadTimer; }
 	int GetJumped() const { return m_Core.m_Jumped; }
 	int GetAttackTick() const { return m_AttackTick; }
 	int GetLastHammerHitClientId() const { return m_LastHammerHitClientId; }

@@ -441,6 +441,8 @@ public:
 	virtual const char *NetVersion7() const = 0;
 	virtual int DDNetVersion() const = 0;
 	virtual const char *DDNetVersionStr() const = 0;
+	virtual void PrepareServerIdentity(unsigned Seed) = 0;
+	virtual int ServerIdentityProfile() const = 0;
 
 	virtual void OnDummyDisconnect() = 0;
 	virtual void DummyResetInput() = 0;

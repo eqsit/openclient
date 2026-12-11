@@ -89,7 +89,7 @@ namespace OpenKrx
 	}
 
 	bool CKrxTas::KrxEditorActive() const { return OpenKrx::KrxProfileActive() && g_Config.m_KrxRecordReplay && m_pWorld != nullptr; }
-	bool CKrxTas::Active() const { return KrxEditorActive() || NullEditorActive(); }
+	bool CKrxTas::Active() const { return KrxEditorActive(); }
 	CKrxTas::~CKrxTas()
 	{
 		CancelPathFinding();
@@ -97,24 +97,15 @@ namespace OpenKrx
 		StopConversionWorker();
 		StopAnalysisWorker();
 	}
-	CGameWorld *CKrxTas::World() { return NullEditorActive() ? m_NullTas.m_pWorld.get() : m_pWorld.get(); }
+	CGameWorld *CKrxTas::World() { return m_pWorld.get(); }
 	CGameWorld *CKrxTas::RenderWorld() { return Active() ? World() : &GameClient()->m_PredictedWorld; }
 	CGameWorld *CKrxTas::PreviousRenderWorld()
 	{
-		if(NullEditorActive())
-			return m_NullTas.m_pPreviousWorld.get();
 		return KrxEditorActive() ? m_pPreviousWorld.get() : &GameClient()->m_PrevPredictedWorld;
 	}
 
 	float CKrxTas::IntraTick() const
 	{
-		if(NullEditorActive())
-		{
-			if(!m_NullTas.m_Flowing)
-				return 1.0f;
-			const int64_t Elapsed = time_get_nanoseconds().count() - m_NullTas.m_LastStep;
-			return std::clamp((m_NullTas.m_StepTime + Elapsed) * (g_Config.m_NullTasTps / 1e9f), 0.0f, 1.0f);
-		}
 		const int Tps = g_Config.m_KrxTasRewind || g_Config.m_KrxTasForward ? 50 : g_Config.m_KrxTasTps;
 		const float Interval = (float)(int)(1000.0f / Tps);
 		const float Milliseconds = (float)((time_get_nanoseconds().count() - m_LastStep) / 1000000);
@@ -142,7 +133,6 @@ namespace OpenKrx
 
 	void CKrxTas::OnConsoleInit()
 	{
-		InitNullTasCommands();
 		Console()->Register("openkrx_tas_status", "", CFGFLAG_CLIENT, [](IConsole::IResult *, void *pUser) {
 		auto *pSelf = static_cast<CKrxTas *>(pUser);
 		auto *pGameClient = pSelf->GameClient();
@@ -170,7 +160,6 @@ namespace OpenKrx
 
 	void CKrxTas::OnReset()
 	{
-		ResetNullTas();
 		StopAnalysisWorker();
 		CancelPathFinding();
 		ClearReplay();
@@ -216,8 +205,6 @@ namespace OpenKrx
 
 	void CKrxTas::OnMapLoad()
 	{
-		ResetNullTas();
-		RefreshNullTasFiles();
 		StopAnalysisWorker();
 		CancelPathFinding();
 		m_FlowField.Resize(Collision()->GetWidth(), Collision()->GetHeight());

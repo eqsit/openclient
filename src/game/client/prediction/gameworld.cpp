@@ -727,6 +727,20 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom)
 			}
 		}
 	}
+	// Copy constructors preserve the entity state, while InsertEntity binds each
+	// object as it is added. Rebuild the indexed character view once more after the
+	// complete copy so GetCharacterById and the core's character table cannot retain
+	// a pointer from the world that was copied.
+	for(CCharacter *pCharacter = (CCharacter *)FindFirst(ENTTYPE_CHARACTER); pCharacter; pCharacter = (CCharacter *)pCharacter->TypeNext())
+	{
+		const int Id = pCharacter->GetCid();
+		if(Id >= 0 && Id < MAX_CLIENTS)
+		{
+			m_apCharacters[Id] = pCharacter;
+			m_Core.m_apCharacters[Id] = &pCharacter->m_Core;
+		}
+		pCharacter->SetCoreWorld(this);
+	}
 	m_IsValidCopy = true;
 }
 
@@ -800,6 +814,19 @@ void CGameWorld::CopyWorldIsolated(const CGameWorld *pFrom)
 				this->InsertEntity(pCopy);
 			}
 		}
+	}
+	// Keep the isolated copy's indexed character pointers and core bindings aligned
+	// with its own entity list. This is also needed after replacing an existing
+	// working world, where stale pointers would otherwise survive the copy.
+	for(CCharacter *pCharacter = (CCharacter *)FindFirst(ENTTYPE_CHARACTER); pCharacter; pCharacter = (CCharacter *)pCharacter->TypeNext())
+	{
+		const int Id = pCharacter->GetCid();
+		if(Id >= 0 && Id < MAX_CLIENTS)
+		{
+			m_apCharacters[Id] = pCharacter;
+			m_Core.m_apCharacters[Id] = &pCharacter->m_Core;
+		}
+		pCharacter->SetCoreWorld(this);
 	}
 	m_IsValidCopy = true;
 }

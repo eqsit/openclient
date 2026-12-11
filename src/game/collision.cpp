@@ -1441,3 +1441,11 @@ size_t CCollision::TeleAllSize(int Number) const
 {
 	return TeleIns(Number).size() + TeleOuts(Number).size() + TeleCheckOuts(Number).size() + TeleOthers(Number).size();
 }
+
+void CCollision::InitGrid(int Width, int Height, CTile *pTiles)
+{
+	Unload();
+	m_Width = Width;
+	m_Height = Height;
+	m_pTiles = pTiles;
+}

@@ -259,6 +259,41 @@ void SStringConfigVariable::ResetToOld()
 }
 
 // ----------------------- Config Manager
+namespace
+{
+bool MatchesConfigName(const char *pName, const char *pRequested)
+{
+	if(str_comp(pName, pRequested) == 0)
+		return true;
+	const char *pLegacy = str_startswith(pRequested, "nlrx_");
+	const char *pNrx = str_startswith(pName, "nrx_");
+	return pLegacy && pNrx && str_comp(pLegacy, pNrx) == 0;
+}
+
+bool SharedNrxSetting(const char *pName, int Flags)
+{
+	const auto Starts = [pName](const char *pPrefix) { return str_startswith(pName, pPrefix) != nullptr; };
+	const auto Is = [pName](const char *pOther) { return str_comp(pName, pOther) == 0; };
+
+	if(!Starts("null_"))
+	{
+		// NRX uses the KRX settings for its KRX features. Keep the menu tab
+		// and transient commands (such as recording and replay) profile-local.
+		return (Flags & CFGFLAG_SAVE) && !Is("krx_menu_tab") &&
+		       !Is("krx_recordreplay") && !Is("krx_loadreplay") && !Is("krx_loadreplayfromfile");
+	}
+
+	// Only the Null features used by NRX keep the same values as NullClient.
+	return Is("null_aimbot") || Starts("null_aimbot_") || Is("null_ping_lead") || Starts("null_bind_aimbot") ||
+	       Starts("null_flymode") || Starts("null_bind_fly") || Starts("null_hands_off") ||
+	       Is("null_godmode_dummy") || Is("null_bind_godmode_dummy") ||
+	       (Starts("null_godmode_") && !Starts("null_godmode_visual") && !Starts("null_godmode_shot_path")) ||
+	       Is("null_bind_dodging") || Is("null_bind_avoid_rocket") || Is("null_bind_hammer_dodge") || Is("null_bind_hook_counter") ||
+	       Is("null_serial_killer_dummy") || (Starts("null_serial_") && !Is("null_serial_killer")) || Is("null_bind_serial_dummy") ||
+	       Is("null_dummy_laser_unfreeze") || Is("null_bind_dummy_laser_unfreeze");
+}
+}
+
 CConfigManager::CConfigManager(const char *pFilename) :
 	m_pFilename(pFilename ? pFilename : CONFIG_FILE)
 {
@@ -278,6 +313,17 @@ void CConfigManager::Init()
 		if((pVariable->m_Flags & CFGFLAG_GAME) != 0)
 			m_vpGameVariables.push_back(pVariable);
 		pVariable->Register();
+		if(const char *pSuffix = str_startswith(pVariable->m_pScriptName, "nrx_"))
+		{
+			char aLegacyName[128];
+			str_format(aLegacyName, sizeof(aLegacyName), "nlrx_%s", pSuffix);
+			const auto *pInfo = m_pConsole->GetCommandInfo(pVariable->m_pScriptName, pVariable->m_Flags, false);
+			constexpr IConsole::FCommandCallback apCallbacks[] = {
+				SIntConfigVariable::CommandCallback, SColorConfigVariable::CommandCallback, SStringConfigVariable::CommandCallback,
+			};
+			m_pConsole->Register(m_ConfigHeap.StoreString(aLegacyName), pInfo->Params(), pVariable->m_Flags & ~CFGFLAG_SAVE,
+				apCallbacks[pVariable->m_Type], pVariable, "Legacy NRX configuration name");
+		}
 	};
 
 	const auto NrxName = [this](const char *pScriptName, int Flags) -> const char * {
@@ -290,8 +336,19 @@ void CConfigManager::Init()
 			!str_startswith(pScriptName, "cl_fast_input") && !str_startswith(pScriptName, "cl_tee_trail_") &&
 			str_comp(pScriptName, "cl_prediction_margin") != 0)
 			return nullptr;
+		// Retain the public NRX command names while binding them to the 4.2 variables.
+		constexpr const char *aAliases[][2] = {
+			{"null_aimbot", "nrx_aimbot"},
+			{"null_godmode_dummy", "nrx_dummy_avoid"},
+			{"null_dummy_laser_unfreeze", "nrx_dummy_laser"},
+			{"null_serial_killer_dummy", "nrx_dummy_serial"},
+			{"null_flymode", "nrx_fly"},
+		};
+		for(const auto &[pBase, pNrx] : aAliases)
+			if(str_comp(pScriptName, pBase) == 0)
+				return pNrx;
 		char aName[128];
-		str_format(aName, sizeof(aName), "nlrx_%s", pScriptName);
+		str_format(aName, sizeof(aName), "nrx_%s", pScriptName);
 		return m_ConfigHeap.StoreString(aName);
 	};
 
@@ -315,10 +372,14 @@ void CConfigManager::Init()
 		AddVariable(pBase);
 		if(const char *pName = NrxName(pScriptName, Flags))
 		{
+			// Old settings files and binds still use the NRX name. Both names
+			// address the same value for shared features and we save it once.
+			const bool Shared = SharedNrxSetting(pScriptName, Flags);
 			auto *pNrx = m_ConfigHeap.Allocate<SIntConfigVariable>(
-				m_pConsole, pName, SConfigVariable::VAR_INT, Flags, pHelp, pNrxVariable, Default, Min, Max);
+				m_pConsole, pName, SConfigVariable::VAR_INT, Shared ? Flags & ~CFGFLAG_SAVE : Flags, pHelp, Shared ? pVariable : pNrxVariable, Default, Min, Max);
 			AddVariable(pNrx);
-			m_vNrxVariables.push_back({pBase, pNrx});
+			if(!Shared)
+				m_vNrxVariables.push_back({pBase, pNrx});
 		}
 	};
 
@@ -335,10 +396,12 @@ void CConfigManager::Init()
 		AddVariable(pBase);
 		if(const char *pName = NrxName(pScriptName, Flags))
 		{
+			const bool Shared = SharedNrxSetting(pScriptName, Flags);
 			auto *pNrx = m_ConfigHeap.Allocate<SColorConfigVariable>(
-				m_pConsole, pName, SConfigVariable::VAR_COLOR, Flags, pHelp, pNrxVariable, Default);
+				m_pConsole, pName, SConfigVariable::VAR_COLOR, Shared ? Flags & ~CFGFLAG_SAVE : Flags, pHelp, Shared ? pVariable : pNrxVariable, Default);
 			AddVariable(pNrx);
-			m_vNrxVariables.push_back({pBase, pNrx});
+			if(!Shared)
+				m_vNrxVariables.push_back({pBase, pNrx});
 		}
 	};
 
@@ -357,10 +420,12 @@ void CConfigManager::Init()
 		AddVariable(pBase);
 		if(const char *pName = NrxName(pScriptName, Flags))
 		{
+			const bool Shared = SharedNrxSetting(pScriptName, Flags);
 			auto *pNrx = m_ConfigHeap.Allocate<SStringConfigVariable>(
-				m_pConsole, pName, SConfigVariable::VAR_STRING, Flags, pHelp, pNrxVariable, pDefault, Len, static_cast<char *>(m_ConfigHeap.Allocate(Len)));
+				m_pConsole, pName, SConfigVariable::VAR_STRING, Shared ? Flags & ~CFGFLAG_SAVE : Flags, pHelp, Shared ? pVariable : pNrxVariable, pDefault, Len, static_cast<char *>(m_ConfigHeap.Allocate(Len)));
 			AddVariable(pNrx);
-			m_vNrxVariables.push_back({pBase, pNrx});
+			if(!Shared)
+				m_vNrxVariables.push_back({pBase, pNrx});
 		}
 	};
 
@@ -383,7 +448,7 @@ void CConfigManager::Reset(const char *pScriptName)
 {
 	for(SConfigVariable *pVariable : m_vpAllVariables)
 	{
-		if((pVariable->m_Flags & m_pConsole->FlagMask()) != 0 && str_comp(pScriptName, pVariable->m_pScriptName) == 0)
+		if((pVariable->m_Flags & m_pConsole->FlagMask()) != 0 && MatchesConfigName(pVariable->m_pScriptName, pScriptName))
 		{
 			pVariable->ResetToDefault();
 			return;
@@ -444,7 +509,7 @@ void CConfigManager::SetReadOnly(const char *pScriptName, bool ReadOnly)
 {
 	for(SConfigVariable *pVariable : m_vpAllVariables)
 	{
-		if(str_comp(pScriptName, pVariable->m_pScriptName) == 0)
+		if(MatchesConfigName(pVariable->m_pScriptName, pScriptName))
 		{
 			pVariable->m_ReadOnly = ReadOnly;
 			return;
@@ -579,7 +644,7 @@ void CConfigManager::Con_Toggle(IConsole::IResult *pResult, void *pUserData)
 	for(SConfigVariable *pVariable : pConfigManager->m_vpAllVariables)
 	{
 		if((pVariable->m_Flags & pConsole->FlagMask()) == 0 ||
-			str_comp(pScriptName, pVariable->m_pScriptName) != 0)
+			!MatchesConfigName(pVariable->m_pScriptName, pScriptName))
 		{
 			continue;
 		}
@@ -619,7 +684,7 @@ void CConfigManager::Con_ToggleStroke(IConsole::IResult *pResult, void *pUserDat
 	{
 		if((pVariable->m_Flags & pConsole->FlagMask()) == 0 ||
 			pVariable->m_Type != SConfigVariable::VAR_INT ||
-			str_comp(pScriptName, pVariable->m_pScriptName) != 0)
+			!MatchesConfigName(pVariable->m_pScriptName, pScriptName))
 		{
 			continue;
 		}

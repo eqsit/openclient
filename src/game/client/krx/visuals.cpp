@@ -313,13 +313,13 @@ namespace OpenKrx
 			Add(g_Config.m_KrxIdStealer, "Id Stealer");
 			Add(g_Config.m_KrxAutoFire, "Auto Fire");
 			Add(g_Config.m_KrxFakeAim, "Fake Aim");
-			Add(NrxProfileActive() ? g_Config.m_NrxAimbot : g_Config.m_KrxAimbot, "Aimbot");
+			Add(NrxProfileActive() ? g_Config.m_NullAimbot : g_Config.m_KrxAimbot, "Aimbot");
 			if(NrxProfileActive())
 			{
-				Add(g_Config.m_NrxDummyAvoid, "Dummy Avoid Freeze");
-				Add(g_Config.m_NrxDummySerial, "Serial killer on the dummy");
-				Add(g_Config.m_NrxDummyLaser, "Dummy laser auto unfreeze");
-				Add(GameClient()->m_NullClient.NrxFlyActive(), "Fly mode");
+				Add(g_Config.m_NullGodModeDummy, "Dummy Avoid Freeze");
+				Add(g_Config.m_NullSerialKillerDummy, "Serial killer on the dummy");
+				Add(g_Config.m_NullDummyLaserUnfreeze, "Dummy laser auto unfreeze");
+				Add(GameClient()->NrxNullFlyActive(), "Fly mode");
 			}
 			Add(g_Config.m_KrxGhostMove, "Ghost Move");
 			Add(g_Config.m_KrxQuickStop, "Quick Stop");

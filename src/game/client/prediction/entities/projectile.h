@@ -44,6 +44,7 @@ public:
 	const vec2 &GetDirection() const { return m_Direction; }
 	const int &GetOwner() const { return m_Owner; }
 	const int &GetStartTick() const { return m_StartTick; }
+	int GetWeapon() const { return m_Type; }
 	int GetHitClientId() const { return m_HitClientId; }
 	void SetHitClientIdObserver(int *pResult)
 	{

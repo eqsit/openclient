@@ -145,8 +145,6 @@ protected:
 	int m_Popup;
 	bool m_ShowStart;
 	bool m_MenuActive;
-	bool m_NullTasPanel = false;
-	void RenderNullTasPanel();
 
 	bool m_DummyNamePlatePreview = false;
 
@@ -576,12 +574,10 @@ protected:
 
 	// found in menus_settings_avoid.cpp
 	void RenderSettingsAvoid(CUIRect MainView);
-	enum class ENrxSettings
-	{
-		NONE, AIMBOT, DUMMY, FLY, WARLIST
-	};
-	void RenderSettingsNullClient(CUIRect MainView, ENrxSettings Section = ENrxSettings::NONE);
-	void ResetSettingsNullClient();
+	void RenderSettingsNull(CUIRect MainView);
+	void RenderSettingsNullWarlist(CUIRect MainView);
+	void RenderSettingsTas(CUIRect MainView);
+	void ResetSettingsNull();
 	struct CTeeProfile
 	{
 		int m_Body = -1;
@@ -702,7 +698,6 @@ public:
 
 	bool IsActive() const { return m_MenuActive; }
 	void SetActive(bool Active);
-	void ToggleNullTasPanel();
 
 	void OnInterfacesInit(CGameClient *pClient) override;
 	void OnConsoleInit() override;

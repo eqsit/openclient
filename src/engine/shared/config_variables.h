@@ -774,17 +774,9 @@ MACRO_CONFIG_INT(KrxGrenadeSaver, krx_grenadesaver, 1, 0, 1, CFGFLAG_CLIENT | CF
 #include "krx_new_tas_config.h"
 #include "krx_new_misc_visuals_config.h"
 #include "krx_new_classic_config.h"
-#include "nullclient_config.h"
-#include "nullclient_features_config.h"
+#include <game/client/null/null_variables.h>
 MACRO_CONFIG_INT(OpenKrxAvoidProvider, openkrx_profile, 0, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Client profile (0 KRX, 1 NullClient, 2 NRX)")
-MACRO_CONFIG_INT(NrxAimbot, nlrx_aimbot, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable the Null aimbot in NRX")
-MACRO_CONFIG_INT(NrxDummyAvoid, nlrx_dummy_avoid, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable Null Avoid Freeze on the inactive tee in NRX")
-MACRO_CONFIG_INT(NrxDummyLaser, nlrx_dummy_laser, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable Null laser unfreeze on the inactive tee in NRX")
-MACRO_CONFIG_INT(NrxDummySerial, nlrx_dummy_serial, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable Null Serial killer on the inactive tee in NRX")
-MACRO_CONFIG_INT(NrxFlySelected, nlrx_fly_selected, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Select Null Fly mode in the NRX Avoid menu")
-MACRO_CONFIG_INT(NrxFly, nlrx_fly, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable flight when NRX Fly mode is selected")
-MACRO_CONFIG_INT(NullRocketRestoreWeapon, openkrx_null_rocket_restore_weapon, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Return to the previous weapon after a confirmed NullClient grenade rescue or a safe cancellation")
-MACRO_CONFIG_INT(NullPreserveJump, openkrx_null_preserve_jump, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Try a rescue retaining a pending manual jump before accepting NullClient's jump suppression (0 = original Null policy)")
+MACRO_CONFIG_INT(NrxFlySelected, nrx_fly_selected, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Select Null Fly mode in the NRX Avoid menu")
 MACRO_CONFIG_INT(KrxPredictionTeleports, krx_predictionteleports, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Prediction teleport support on/off")
 MACRO_CONFIG_INT(KrxPredictionAdvancedSettings, krx_predictionadvancedsettings, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show advanced prediction settings")
 MACRO_CONFIG_INT(KrxPredictionPlayers, krx_predictionplayers, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Prediction player collision loop on/off")

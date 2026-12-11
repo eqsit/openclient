@@ -1,5 +1,13 @@
 # Changes
 
+## v2026.12.11.5
+
+- Updated the NullClient profile and NRX components to NullClient 4.2.
+- Updated the NRX settings layout and shared settings between compatible profiles.
+- Added nickname filtering to the in-game player list.
+- Rocket Save can switch to the grenade launcher and fire in one input packet when the current state permits it.
+- Fixed crashes in Null Avoid and Fly mode and improved key binding controls.
+
 ## v2026.12.06.1
 
 - Default to Vulkan in the Linux and Windows x86-64 packages. Keep OpenGL available.

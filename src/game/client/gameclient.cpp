@@ -3,6 +3,9 @@
 
 #include "gameclient.h"
 
+#include <game/client/avoid/simulation.h>
+#include <game/client/null/identity.h>
+
 #include "components/background.h"
 #include "components/binds.h"
 #include "components/broadcast.h"
@@ -78,7 +81,6 @@
 #include <generated/protocolglue.h>
 
 #include <game/client/projectile_data.h>
-#include <game/client/nullclient/input_restore.h>
 #include <game/localization.h>
 #include <game/mapitems.h>
 #include <game/teamscore.h>
@@ -92,14 +94,38 @@ using namespace std::chrono_literals;
 const char *CGameClient::Version() const { return GAME_VERSION; }
 const char *CGameClient::NetVersion() const { return GAME_NETVERSION; }
 const char *CGameClient::NetVersion7() const { return GAME_NETVERSION7; }
+void CGameClient::PrepareServerIdentity(unsigned Seed)
+{
+	m_ServerIdentityProfile = OpenKrx::NullProfileActive() && !Client()->IsSixup() ?
+		g_Config.m_NullIdentityProfile : NullIdentity::CURRENT;
+	if(m_ServerIdentityProfile == NullIdentity::ROTATE)
+	{
+		m_LastRotatingIdentity = NullIdentity::Rotate(m_LastRotatingIdentity, Seed);
+		m_ServerIdentityProfile = m_LastRotatingIdentity;
+	}
+}
+
+int CGameClient::ServerIdentityProfile() const
+{
+	if(m_ServerIdentityProfile == NullIdentity::CURRENT)
+		return NullIdentity::CURRENT;
+	const auto State = Client()->State();
+	return State >= IClient::STATE_CONNECTING && State <= IClient::STATE_ONLINE ?
+		m_ServerIdentityProfile : NullIdentity::CURRENT;
+}
+
 int CGameClient::DDNetVersion() const
 {
+	if(const int Profile = ServerIdentityProfile(); Profile != NullIdentity::CURRENT)
+		return NullIdentity::Preset(Profile).m_Version;
 	if(OpenKrx::NullProfileActive())
 		return g_Config.m_NullVersionSpoof ? g_Config.m_NullVersionNum : 18091;
 	return g_Config.m_KrxSpoofVersion ? g_Config.m_KrxSpoofVersionNr : 18091;
 }
 const char *CGameClient::DDNetVersionStr() const
 {
+	if(const int Profile = ServerIdentityProfile(); Profile != NullIdentity::CURRENT)
+		return NullIdentity::Preset(Profile).m_pVersionString;
 	if(OpenKrx::NullProfileActive() && g_Config.m_NullVersionSpoof)
 		return g_Config.m_NullVersionStr[0] ? g_Config.m_NullVersionStr : GAME_NAME " " GAME_RELEASE_VERSION;
 	return m_aDDNetVersionStr;
@@ -186,7 +212,27 @@ void CGameClient::OnConsoleInit()
 					      &m_PreTasVisuals,
 					      &m_Tas,
 					      &m_Fent,
-					      &m_NullClient,
+					      &m_NullProfiles,
+					      &m_NullWarlist,
+					      &m_NrxWarlist,
+					      &m_NullAfk,
+					      &m_NullSerial,
+					      &m_NullSerialDummy,
+					      &m_FlyMode,
+					      &m_GodMode,
+					      &m_GodModeDummy,
+					      &m_NullAimbot,
+					      &m_NullMisc,
+					      &m_NullCombat,
+					      &m_NullTas,
+					      &m_NullFakeAim,
+					      &m_PathLiner,
+					      &m_NullWeaponLines,
+					      &m_NullAutopsy,
+					      &m_NullAutopsyDummy,
+					      &m_NullBinds,
+					      &m_NullStyle,
+					      &m_NullHud,
 					      &m_Spectator,
 					      &m_Emoticon,
 					      &m_InfoMessages,
@@ -203,19 +249,25 @@ void CGameClient::OnConsoleInit()
 					      &m_GameConsole,
 					      &m_MenuBackground});
 
+	m_NrxWarlist.SetFilename("nlrx_warlist.cfg");
+	m_GodModeDummy.m_IsForDummy = true;
+	m_NullSerialDummy.m_IsForDummy = true;
+	m_NullAutopsyDummy.m_IsForDummy = true;
+
 	// build the input stack
 	m_vpInput.insert(m_vpInput.end(), {&m_KeyBinder, // this will take over all input when we want to bind a key
 						  &m_Binds.m_SpecialBinds,
 						  &m_GameConsole,
 						  &m_Chat, // chat has higher prio, due to that you can quit it by pressing esc
-						  &m_Tas,
 						  &m_Scoreboard,
 						  &m_Motd, // for pressing esc to remove it
 						  &m_Spectator,
 						  &m_Emoticon,
 						  &m_ImportantAlert,
 						  &m_Menus,
-						  &m_NullClient,
+						  &m_NullTas,
+						  &m_NullBinds,
+						  &m_FlyMode,
 						  &m_Controls,
 						  &m_TouchControls,
 						  &m_Binds});
@@ -485,10 +537,144 @@ void CGameClient::OnInit()
 	log_trace("gameclient", "initialization finished after %.2fms", (time_get() - OnInitStart) * 1000.0f / (float)time_freq());
 }
 
+CNullWarlist &CGameClient::NullWarlist()
+{
+	return OpenKrx::NrxProfileActive() ? m_NrxWarlist : m_NullWarlist;
+}
+
+const CNullWarlist &CGameClient::NullWarlist() const
+{
+	return OpenKrx::NrxProfileActive() ? m_NrxWarlist : m_NullWarlist;
+}
+
+bool CGameClient::NrxNullFlyActive() const
+{
+	return OpenKrx::NrxFlySelected() && (m_FlyMode.IsActive() || m_FlyMode.HandsOffActive()) &&
+		!m_Tas.Active() && !g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay &&
+		Client()->State() == IClient::STATE_ONLINE && !m_Snap.m_SpecInfo.m_Active;
+}
+
+void CGameClient::ResetNullComponents(bool DummyOnly)
+{
+	m_NullDummyWorld.Clear();
+	m_NullDummyWorldTick = m_NullDummySnapshotTick = m_NullDummyDoorVersion = -1;
+	m_NullAimbot.OnReset();
+	m_GodModeDummy.OnReset();
+	m_NullSerialDummy.OnReset();
+	m_NullAutopsyDummy.OnReset();
+	m_FlyMode.OnReset();
+	if(DummyOnly)
+		return;
+	m_GodMode.OnReset();
+	m_NullSerial.OnReset();
+	m_NullAutopsy.OnReset();
+	m_NullAfk.OnReset();
+	m_NullMisc.OnReset();
+	m_NullCombat.OnReset();
+	m_NullFakeAim.OnReset();
+	m_NullTas.OnReset();
+}
+
+bool CGameClient::ApplyNullInput(CNetObj_PlayerInput &Input, int Slot)
+{
+	const CNetObj_PlayerInput Player = Input;
+	const bool Replay = m_NullTas.Replaying() || m_NullTas.Editing();
+	const bool HandsOff = !Replay && m_FlyMode.HandsOffActive();
+	if(HandsOff)
+		m_FlyMode.ApplyHandsOff(&Input);
+	if(!Replay)
+		m_NullSerial.Apply(&Input, Slot);
+	const int BeforeFire = Input.m_Fire;
+	if(!Replay)
+	{
+		if(!HandsOff && m_FlyMode.IsActive())
+			m_FlyMode.OverrideInput(&Input, Slot);
+		else
+			m_GodMode.OverrideInput(&Input, Slot);
+		if(HandsOff)
+			m_GodMode.FilterAutonomousJump(&Input);
+	}
+
+	const bool Aimed = Input.m_Hook != Player.m_Hook || Input.m_TargetX != Player.m_TargetX ||
+		Input.m_TargetY != Player.m_TargetY;
+	const bool Steered = Aimed || Input.m_Direction != Player.m_Direction || Input.m_Jump != Player.m_Jump;
+	const bool Fired = Input.m_Fire != BeforeFire;
+	if(!Replay && !HandsOff)
+	{
+		m_NullAimbot.OverrideInput(&Input, Slot, Steered);
+		m_NullMisc.OverrideInput(&Input, Slot, Steered, Fired);
+		m_NullCombat.OverrideInput(&Input, Slot, Steered, Fired, Aimed, Player.m_Hook != 0);
+	}
+	const bool Send = !Replay && !HandsOff && m_NullFakeAim.OverrideInput(&Input, Slot, Fired);
+	m_NullTas.OverrideInput(&Input, Slot);
+	m_NullAutopsy.Sent(Input, Slot, Steered, Fired);
+	return Send;
+}
+
+void CGameClient::ApplyNullDummy(CNetObj_PlayerInput &Input, int Slot, bool LaserReady, bool Hammer, bool &LaserApplied)
+{
+	if(!Hammer)
+	{
+		auto Serial = Input;
+		m_NullSerialDummy.Apply(&Serial, Slot);
+		if(!LaserReady)
+			Input = Serial;
+		else if(OpenKrx::NrxProfileActive())
+		{
+			Input.m_Direction = Serial.m_Direction;
+			Input.m_Jump = Serial.m_Jump;
+		}
+	}
+	const auto Before = Input;
+	m_GodModeDummy.OverrideInput(&Input, Slot);
+	const bool Aimed = Input.m_Hook != Before.m_Hook || Input.m_TargetX != Before.m_TargetX ||
+		Input.m_TargetY != Before.m_TargetY;
+	const bool Fired = Input.m_Fire != Before.m_Fire;
+	if(LaserReady && !Aimed && !Fired && Input.m_WantedWeapon == Before.m_WantedWeapon)
+		LaserApplied = m_NullAimbot.ApplyDummyUnfreeze(&Input);
+	if(OpenKrx::NullProfileActive())
+		m_NullAutopsyDummy.Sent(Input, Slot, Aimed || Input.m_Direction != Before.m_Direction ||
+			Input.m_Jump != Before.m_Jump, Fired);
+}
+
+bool CGameClient::NrxAimPreservesSafety(const CNetObj_PlayerInput &Base, const CNetObj_PlayerInput &Aimed, int Slot)
+{
+	auto *pClient = this;
+	const int Id = pClient->m_aLocalIds[Slot];
+	auto &Source = pClient->KrxPredictedWorld();
+	const auto *pCharacter = Source.GetCharacterById(Id);
+	if(!g_Config.m_AvoidFreeze || !OpenKrx::KrxAvoidAgentsActive() || !pCharacter)
+		return true;
+	const bool HookStarts = Aimed.m_Hook && pCharacter->Core()->m_HookState == HOOK_IDLE;
+	const bool Grenade = pCharacter->GetActiveWeapon() == WEAPON_GRENADE &&
+		((Aimed.m_Fire & 1) || CountInput(pClient->m_Controls.m_aLastData[Slot].m_Fire, Aimed.m_Fire).m_Presses > 0);
+	if(!HookStarts && !Grenade)
+		return true;
+	OpenKrx::CGameWorldSimulation World;
+	World.CopyFrom(Source, Id, Grenade);
+	World.PreparePlayers(true, pClient);
+	const int Ticks = g_Config.m_AvoidAgentType == 2 ? g_Config.m_AvoidBlatantCheckTicks : g_Config.m_AvoidLegitCheckTicks;
+	const int Life = OpenKrx::CBlatantPlanner::ConstantLife(World, Aimed, Ticks);
+	return Life == OpenKrx::CBlatantPlan::SAFE || Life >= OpenKrx::CBlatantPlanner::ConstantLife(World, Base, Ticks);
+}
+
 bool CGameClient::FeatureComponentActive(const CComponent *pComponent) const
 {
-	if(pComponent == &m_NullClient)
+	if(pComponent == &m_FlyMode)
+		return OpenKrx::NullProfileActive() || (OpenKrx::NrxFlySelected() &&
+			!m_Tas.Active() && !g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay);
+	if(pComponent == &m_NullAimbot || pComponent == &m_GodModeDummy ||
+		pComponent == &m_NullSerialDummy || pComponent == &m_NullAfk)
 		return OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive();
+	if(pComponent == &m_NullBinds)
+		return OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive();
+	if(pComponent == &m_NullSerial || pComponent == &m_GodMode ||
+		pComponent == &m_NullMisc || pComponent == &m_NullCombat ||
+		pComponent == &m_NullTas ||
+		pComponent == &m_NullFakeAim || pComponent == &m_PathLiner ||
+		pComponent == &m_NullWeaponLines || pComponent == &m_NullAutopsy ||
+		pComponent == &m_NullAutopsyDummy || pComponent == &m_NullHud)
+		return OpenKrx::NullProfileActive();
 	if(pComponent == &m_MediumVisuals || pComponent == &m_KrxMovementPreTas ||
 		pComponent == &m_KrxMiscPreTas || pComponent == &m_PreTasVisuals ||
 		pComponent == &m_Fent || pComponent == &m_KrxAutoEdgeNew)
@@ -543,8 +729,7 @@ void CGameClient::SyncFeatureProfile()
 		m_MediumVisuals.OnReset();
 		m_KrxMovementPreTas.OnReset();
 		m_KrxMiscPreTas.OnReset();
-		m_NullClient.OnReset();
-		m_Tas.LeaveNullTasProfile();
+		ResetNullComponents();
 		m_Controls.m_NrxFlyWasSelected = m_Controls.m_NrxFlyWasActive = false;
 		for(auto &Input : m_Controls.m_aKrxInput)
 			Input = {};
@@ -614,7 +799,7 @@ void CGameClient::OnUpdate()
 	{
 		for(auto &pComponent : m_vpInput)
 		{
-			if(pComponent->OnCursorMove(x, y, CursorType))
+			if(FeatureComponentActive(pComponent) && pComponent->OnCursorMove(x, y, CursorType))
 				break;
 		}
 	}
@@ -660,9 +845,8 @@ void CGameClient::OnInput(const IInput::CEvent &Event)
 {
 	for(auto &pComponent : m_vpInput)
 	{
-		// Events with flag `FLAG_RELEASE` must always be forwarded to all components so keys being
-		// released can be handled in all components also after some components have been disabled.
-		if(pComponent->OnInput(Event) && (Event.m_Flags & ~IInput::FLAG_RELEASE) != 0)
+		// Always dispatch releases to active input components, even when a menu consumes a press.
+		if(FeatureComponentActive(pComponent) && pComponent->OnInput(Event) && (Event.m_Flags & ~IInput::FLAG_RELEASE) != 0)
 			break;
 	}
 }
@@ -693,9 +877,18 @@ void CGameClient::OnDummySwap()
 	const int PrevDummyFire = OpenKrx::NrxProfileActive() ? ReleasedProfileInput(PreviousDummyPacket).m_Fire : m_DummyInput.m_Fire;
 	if(OpenKrx::NrxProfileActive())
 	{
-		m_NullClient.ResetNrxRoles();
+		ResetNullComponents(true);
 		m_NrxDummyWasManual = m_NrxDummyWasPair = false;
 		m_DummyProfileReleasePending = m_aLocalIds[OldSlot] >= 0;
+	}
+	else if(OpenKrx::NullProfileActive())
+	{
+		// Avoid and Serial instances follow the active/inactive role after a swap.
+		ResetNullComponents(true);
+		m_GodMode.OnReset();
+		m_NullSerial.ResetForSlot(PrevDummyFire);
+		m_NullSerialDummy.ResetForSlot(m_LastDummyPacket.m_Fire);
+		m_NullTas.OnReset();
 	}
 	m_DummyInput = m_Controls.m_aInputData[!g_Config.m_ClDummy];
 	if(OpenKrx::NrxProfileActive())
@@ -712,7 +905,7 @@ bool CGameClient::NrxPairFlyOwnsDummy() const
 {
 	const int Slot = g_Config.m_ClDummy;
 	return OpenKrx::NrxProfileActive() && g_Config.m_KrxDummyFly && !OpenKrx::NrxManualDummy() &&
-		!OpenKrx::NullSerialActive(!Slot) && !m_NullClient.NrxFlyActive() &&
+		!OpenKrx::NullSerialActive(!Slot) && !NrxNullFlyActive() &&
 		!g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay && !m_Tas.Active() && !m_Snap.m_SpecInfo.m_Active &&
 		Client()->State() == IClient::STATE_ONLINE && Client()->DummyConnected() &&
 		m_aLocalIds[Slot] >= 0 && m_aLocalIds[!Slot] >= 0 &&
@@ -724,8 +917,9 @@ int CGameClient::SnapNrxDummyInput(int *pData, int Slot, bool Force)
 	const bool Playback = g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay;
 	const bool Manual = !Playback && OpenKrx::NrxManualDummy();
 	const bool Pair = NrxPairFlyOwnsDummy();
-	const bool Assist = !Manual && !Pair && !m_Tas.Active() && !g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay;
-	const bool LaserReady = Assist && m_NullClient.DummyLaserReady(Slot);
+	const bool Assist = !Manual && !Pair && !m_Tas.Active() && !g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay &&
+		Client()->State() == IClient::STATE_ONLINE && !m_Snap.m_SpecInfo.m_Active;
+	const bool LaserReady = Assist && m_NullAimbot.DummyUnfreezeReady();
 	const bool Hammer = Assist && g_Config.m_ClDummyHammer && !OpenKrx::NullSerialActive(Slot) && !LaserReady;
 	m_NrxDummyWasManual = Manual;
 	m_NrxDummyWasPair = Pair;
@@ -750,7 +944,9 @@ int CGameClient::SnapNrxDummyInput(int *pData, int Slot, bool Force)
 	else
 		m_DummyFire = 0;
 
-	Output = m_NullClient.ApplyNrxDummy(Output, Slot, LaserReady, Hammer);
+	bool LaserApplied = false;
+	if(Assist)
+		ApplyNullDummy(Output, Slot, LaserReady, Hammer, LaserApplied);
 	const auto *pReplayInput = m_Tas.PlaybackInput(Slot, Client()->PredGameTick(g_Config.m_ClDummy));
 	if(pReplayInput)
 		Output = *pReplayInput;
@@ -802,9 +998,9 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 
 	if(OpenKrx::NrxProfileActive() && ValidDummy)
 		return SnapNrxDummyInput(pData, Slot, Force);
-	const bool NullSelected = m_NullClient.Selected();
-	const bool AvoidHammer = NullSelected && ValidDummy && g_Config.m_ClDummyHammer && g_Config.m_NullGodmodeDummy;
-	const bool LaserReady = m_NullClient.DummyLaserReady(Slot);
+	const bool NullSelected = OpenKrx::NullProfileActive();
+	const bool AvoidHammer = NullSelected && ValidDummy && g_Config.m_ClDummyHammer && g_Config.m_NullGodModeDummy;
+	const bool LaserReady = NullSelected && m_NullAimbot.DummyUnfreezeReady();
 	if(!g_Config.m_ClDummyHammer || AvoidHammer || LaserReady)
 	{
 		if(m_DummyFire != 0 && !AvoidHammer)
@@ -813,7 +1009,6 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			m_DummyFire = 0;
 		}
 
-		OpenKrx::NullClient::CScopedInputRestore Restore;
 		if(NullSelected)
 		{
 			if(!g_Config.m_ClDummyCopyMoves && !g_Config.m_ClDummyControl)
@@ -828,7 +1023,6 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 				if(g_Config.m_NullSerialKillerDummy)
 					m_DummyInput.m_Direction = m_DummyInput.m_Jump = m_DummyInput.m_Hook = 0;
 			}
-			Restore.Capture(m_DummyInput);
 		}
 		if(AvoidHammer && !LaserReady)
 		{
@@ -843,7 +1037,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		}
 		const auto BeforeNull = m_DummyInput;
 		bool LaserApplied = false;
-		m_DummyInput = m_NullClient.Apply(m_DummyInput, Slot, LaserReady || AvoidHammer, &LaserApplied);
+		if(NullSelected)
+			ApplyNullDummy(m_DummyInput, Slot, LaserReady, AvoidHammer, LaserApplied);
 		if(AvoidHammer || (LaserApplied && g_Config.m_ClDummyHammer))
 			m_HammerInput = m_DummyInput;
 		const auto Moving = [](const CNetObj_PlayerInput &Input) {
@@ -909,6 +1104,9 @@ void CGameClient::OnConnected()
 		pComponent->OnMapLoad();
 		pComponent->OnReset();
 	}
+	m_NullDummyWorld.Clear();
+	m_pNullDummyCollision.reset();
+	m_NullDummyWorldTick = m_NullDummySnapshotTick = m_NullDummyDoorVersion = -1;
 	Ui()->OnReset();
 
 	ConfigManager()->ResetGameSettings();
@@ -1059,6 +1257,12 @@ void CGameClient::OnReset()
 
 void CGameClient::UpdatePositions()
 {
+	if(OpenKrx::NullProfileActive() && m_NullTas.Editing())
+	{
+		m_NullTas.EditorFrame();
+		m_LocalCharacterPos = m_NullTas.RenderPos();
+		return;
+	}
 	// local character position
 	if(!Predict() && m_Snap.m_pLocalCharacter && m_Snap.m_pLocalPrevCharacter)
 	{
@@ -1121,6 +1325,7 @@ void CGameClient::OnRender()
 		}
 	}
 
+	RefreshNullDummyWorld();
 	// update the local character and spectate position
 	UpdatePositions();
 
@@ -1350,7 +1555,8 @@ bool CGameClient::Predict() const
 
 bool CGameClient::PredictDummy() const
 {
-	return g_Config.m_ClPredictDummy &&
+	return (g_Config.m_ClPredictDummy || ((OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive()) &&
+		(g_Config.m_NullGodModeDummy || g_Config.m_NullSerialKillerDummy || g_Config.m_NullDummyLaserUnfreeze))) &&
 	       Client()->DummyConnected() &&
 	       m_Snap.m_LocalClientId >= 0 &&
 	       m_aLocalIds[!g_Config.m_ClDummy] >= 0 &&
@@ -3019,7 +3225,7 @@ void CGameClient::OnPredict()
 	if(PredictDummy())
 		pDummyChar = m_PredictedWorld.GetCharacterById(m_aLocalIds[!g_Config.m_ClDummy]);
 
-	const int FastInputTicks = OpenKrx::KrxProfileActive() && !m_NullClient.NrxFlyActive() ? g_Config.m_ClFastInput : 0;
+	const int FastInputTicks = OpenKrx::KrxProfileActive() && !NrxNullFlyActive() ? g_Config.m_ClFastInput : 0;
 	const int EndTick = Client()->PredGameTick(g_Config.m_ClDummy) + FastInputTicks;
 	const int PredictionTick = FastInputTicks ? Client()->PredGameTick(g_Config.m_ClDummy) + g_Config.m_ClFastInputOthers : Client()->GetPredictionTick();
 	bool SavedFastInputWorld = false;
@@ -3895,7 +4101,15 @@ void CGameClient::UpdatePrediction()
 	m_GameWorld.m_WorldConfig.m_PredictTiles = m_GameInfo.m_PredictDDRace && m_GameInfo.m_PredictDDRaceTiles;
 	m_GameWorld.m_WorldConfig.m_PredictFreeze = g_Config.m_ClPredictFreeze;
 	m_GameWorld.m_WorldConfig.m_PredictWeapons = AntiPingWeapons();
-	m_NullClient.ConfigurePrediction(m_GameWorld);
+	m_GameWorld.m_WorldConfig.m_NullPrediction = OpenKrx::NullProfileActive();
+	if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
+	{
+		const bool Avoid = (OpenKrx::NullProfileActive() && g_Config.m_NullGodMode) || g_Config.m_NullGodModeDummy;
+		const bool Laser = g_Config.m_NullDummyLaserUnfreeze;
+		if((Avoid || Laser) && m_GameWorld.m_WorldConfig.m_PredictFreeze == 0)
+			m_GameWorld.m_WorldConfig.m_PredictFreeze = 1;
+		m_GameWorld.m_WorldConfig.m_PredictWeapons |= (Avoid && g_Config.m_NullGodModeWeapons) || Laser;
+	}
 	m_GameWorld.m_WorldConfig.m_BugDDRaceInput = m_GameInfo.m_BugDDRaceInput;
 	m_GameWorld.m_WorldConfig.m_NoWeakHookAndBounce = m_GameInfo.m_NoWeakHookAndBounce;
 	m_GameWorld.m_WorldConfig.m_PredictEvents = m_GameInfo.m_PredictEvents;
@@ -4016,6 +4230,46 @@ void CGameClient::UpdatePrediction()
 		m_GameWorld.NetObjAdd(EntData.m_Item.m_Id, EntData.m_Item.m_Type, EntData.m_Item.m_pData, EntData.m_pDataEx);
 
 	m_GameWorld.NetObjEnd();
+}
+
+CGameWorld &CGameClient::NullPredictionWorld(int Slot)
+{
+	if(OpenKrx::NrxProfileActive() && Slot != g_Config.m_ClDummy && m_NullDummyWorldTick >= 0)
+		return m_NullDummyWorld;
+	return m_PredictedWorld;
+}
+
+void CGameClient::RefreshNullDummyWorld()
+{
+	if(!OpenKrx::NrxProfileActive())
+		return;
+
+	const int Slot = !g_Config.m_ClDummy;
+	const int Id = m_aLocalIds[Slot];
+	const int Tick = Client()->PredGameTick(g_Config.m_ClDummy);
+	const int SnapTick = Client()->GameTick(Slot);
+	const bool Enabled = g_Config.m_NullGodModeDummy || g_Config.m_NullSerialKillerDummy;
+	const auto *pOwnCharacter = Enabled && Id >= 0 && Id < MAX_CLIENTS &&
+		!m_PredictedWorld.GetCharacterById(Id) && Client()->State() == IClient::STATE_ONLINE &&
+		SnapTick > 0 && std::abs(static_cast<int64_t>(Tick) - SnapTick) < Client()->GameTickSpeed() ?
+		static_cast<const CNetObj_Character *>(Client()->SnapFindItem(IClient::SNAP_CURRENT, NETOBJTYPE_CHARACTER, Id, Slot)) : nullptr;
+	if(!pOwnCharacter)
+	{
+		m_NullDummyWorldTick = -1;
+		return;
+	}
+	if(m_NullDummyWorldTick == Tick && m_NullDummySnapshotTick == SnapTick)
+		return;
+
+	if(!m_pNullDummyCollision)
+		m_pNullDummyCollision = Collision()->CreateIsolatedCopy();
+	if(m_NullDummyDoorVersion != Collision()->DoorVersion())
+		m_pNullDummyCollision->CopyDoorsFrom(*Collision());
+	m_NullDummyWorld.Clear();
+	BuildNrxDummyWorld(m_NullDummyWorld, *m_pNullDummyCollision, m_aNullDummyTuning, *pOwnCharacter, Slot, Tick, g_Config.m_NullGodModeWeapons);
+	m_NullDummyDoorVersion = m_NullDummyWorld.FindFirst(CGameWorld::ENTTYPE_DOOR) ? -1 : Collision()->DoorVersion();
+	m_NullDummyWorldTick = Tick;
+	m_NullDummySnapshotTick = SnapTick;
 }
 
 void CGameClient::BuildNrxDummyWorld(CGameWorld &World, CCollision &DummyCollision, CTuningParams *pTuning, const CNetObj_Character &Local, int Slot, int Tick, bool Weapons)

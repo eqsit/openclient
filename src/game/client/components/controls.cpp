@@ -18,7 +18,6 @@
 #include <game/client/components/menus.h>
 #include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
-#include <game/client/nullclient/input_restore.h>
 #include <game/client/prediction/entities/character.h>
 #include <game/collision.h>
 #include <game/localization.h>
@@ -161,6 +160,38 @@ void CControls::ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData)
 	*pVariable = Counter & INPUT_STATE_MASK;
 }
 
+namespace
+{
+class CScopedInputRestore
+{
+	CNetObj_PlayerInput *m_pInput = nullptr;
+	CNetObj_PlayerInput m_Before{};
+
+public:
+	CScopedInputRestore() = default;
+	CScopedInputRestore(const CScopedInputRestore &) = delete;
+	CScopedInputRestore &operator=(const CScopedInputRestore &) = delete;
+
+	void Capture(CNetObj_PlayerInput &Input)
+	{
+		m_pInput = &Input;
+		m_Before = Input;
+	}
+
+	~CScopedInputRestore()
+	{
+		if(!m_pInput)
+			return;
+		m_pInput->m_Direction = m_Before.m_Direction;
+		m_pInput->m_Jump = m_Before.m_Jump;
+		m_pInput->m_Hook = m_Before.m_Hook;
+		m_pInput->m_TargetX = m_Before.m_TargetX;
+		m_pInput->m_TargetY = m_Before.m_TargetY;
+		m_pInput->m_PlayerFlags = m_Before.m_PlayerFlags;
+	}
+};
+}
+
 struct CInputSet
 {
 	CControls *m_pControls;
@@ -174,7 +205,6 @@ void CControls::ConKeyInputSet(IConsole::IResult *pResult, void *pUserData)
 	if(pResult->GetInteger(0))
 	{
 		pSet->m_pControls->GameClient()->m_RocketSave.CancelWeaponRestore();
-		pSet->m_pControls->GameClient()->m_NullClient.CancelWeaponReturn(g_Config.m_ClDummy);
 		*pSet->m_apVariables[g_Config.m_ClDummy] = pSet->m_Value;
 	}
 }
@@ -185,7 +215,6 @@ void CControls::ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUse
 	if(pResult->GetInteger(0))
 	{
 		pSet->m_pControls->GameClient()->m_RocketSave.CancelWeaponRestore();
-		pSet->m_pControls->GameClient()->m_NullClient.CancelWeaponReturn(g_Config.m_ClDummy);
 	}
 	ConKeyInputCounter(pResult, pSet);
 	pSet->m_pControls->m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = 0;
@@ -308,10 +337,10 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 
 int CControls::SnapInput(int *pData)
 {
-	OpenKrx::NullClient::CScopedInputRestore NullInputRestore;
-	OpenKrx::NullClient::CScopedInputRestore NrxInputRestore;
+	CScopedInputRestore InputRestore;
+	bool NullFakeAimSend = false;
 	const bool NrxFlySelected = OpenKrx::NrxFlySelected();
-	const bool NrxFlyActive = NrxFlySelected && GameClient()->m_NullClient.NrxFlyActive();
+	const bool NrxFlyActive = NrxFlySelected && GameClient()->NrxNullFlyActive();
 	if(m_NrxFlyWasSelected != NrxFlySelected || m_NrxFlyWasActive != NrxFlyActive)
 	{
 		m_NrxFlyWasSelected = NrxFlySelected;
@@ -385,48 +414,43 @@ int CControls::SnapInput(int *pData)
 		break;
 	}
 
-	if(GameClient()->m_Tas.NullTasInputActive())
+
+	// TAS owns the whole packet during replay and sends neutral input while editing.
+	if(OpenKrx::NullProfileActive() && !GameClient()->m_Snap.m_SpecInfo.m_Active &&
+		GameClient()->m_NullTas.Active() && (GameClient()->m_NullTas.Replaying() || GameClient()->m_NullTas.Editing()))
 	{
 		const int Slot = g_Config.m_ClDummy;
 		auto &Input = m_aInputData[Slot];
-		auto Raw = Input;
-		Raw.m_Direction = (m_aInputDirectionRight[Slot] != 0) - (m_aInputDirectionLeft[Slot] != 0);
-		Raw.m_TargetX = (int)m_aMousePos[Slot].x;
-		Raw.m_TargetY = (int)m_aMousePos[Slot].y;
-		if(!Raw.m_TargetX && !Raw.m_TargetY)
-			Raw.m_TargetX = 1;
-		CNetObj_PlayerInput Packet;
-		if(GameClient()->m_Tas.ProcessNullTasInput(Raw, m_aLastData[Slot], Packet))
+		auto Packet = Input;
+		Packet.m_Direction = (m_aInputDirectionRight[Slot] != 0) - (m_aInputDirectionLeft[Slot] != 0);
+		Packet.m_TargetX = (int)m_aMousePos[Slot].x;
+		Packet.m_TargetY = (int)m_aMousePos[Slot].y;
+		GameClient()->m_NullTas.OverrideInput(&Packet, Slot);
+		if(!Packet.m_TargetX && !Packet.m_TargetY)
+			Packet.m_TargetX = 1;
+		Input.m_Fire = Packet.m_Fire;
+		Input.m_NextWeapon = Packet.m_NextWeapon;
+		Input.m_PrevWeapon = Packet.m_PrevWeapon;
+		if(g_Config.m_ClDummyCopyMoves)
 		{
-			Input.m_Fire = Packet.m_Fire;
-			Input.m_NextWeapon = Packet.m_NextWeapon;
-			Input.m_PrevWeapon = Packet.m_PrevWeapon;
-			// 0x140231010 feeds the same playback packet into the dummy copy;
-			// returning here left the inactive tee stuck on its last non-TAS
-			// input when cl_dummy_copy_moves is enabled.
-			if(g_Config.m_ClDummyCopyMoves &&
-				(!GameClient()->m_Snap.m_SpecInfo.m_Active || GameClient()->m_Snap.m_SpecInfo.m_SpectatorId < 0))
-			{
-				auto *pDummy = &GameClient()->m_DummyInput;
-				pDummy->m_Direction = Packet.m_Direction;
-				pDummy->m_Hook = Packet.m_Hook;
-				pDummy->m_Jump = Packet.m_Jump;
-				pDummy->m_PlayerFlags = Packet.m_PlayerFlags;
-				pDummy->m_TargetX = Packet.m_TargetX;
-				pDummy->m_TargetY = Packet.m_TargetY;
-				pDummy->m_WantedWeapon = Packet.m_WantedWeapon;
-				CopyInputCounters(*pDummy, Packet, m_aLastData[Slot], !g_Config.m_ClDummyControl);
-			}
-			m_aLastData[Slot] = Packet;
-			m_LastSendTime = time_get();
-			mem_copy(pData, &Packet, sizeof(Packet));
-			return sizeof(Packet);
+			auto &Dummy = GameClient()->m_DummyInput;
+			Dummy.m_Direction = Packet.m_Direction;
+			Dummy.m_Jump = Packet.m_Jump;
+			Dummy.m_Hook = Packet.m_Hook;
+			Dummy.m_PlayerFlags = Packet.m_PlayerFlags;
+			Dummy.m_TargetX = Packet.m_TargetX;
+			Dummy.m_TargetY = Packet.m_TargetY;
+			Dummy.m_WantedWeapon = Packet.m_WantedWeapon;
+			CopyInputCounters(Dummy, Packet, m_aLastData[Slot], !g_Config.m_ClDummyControl);
 		}
+		m_aLastData[Slot] = Packet;
+		m_LastSendTime = time_get();
+		mem_copy(pData, &Packet, sizeof(Packet));
+		return sizeof(Packet);
 	}
 
-	bool Send = m_aLastData[g_Config.m_ClDummy].m_PlayerFlags != m_aInputData[g_Config.m_ClDummy].m_PlayerFlags;
-
-	m_aLastData[g_Config.m_ClDummy].m_PlayerFlags = m_aInputData[g_Config.m_ClDummy].m_PlayerFlags;
+	bool Send = m_aLastData[g_Config.m_ClDummy].m_PlayerFlags != PlayerFlags;
+	m_aLastData[g_Config.m_ClDummy].m_PlayerFlags = PlayerFlags;
 
 	// we freeze the input if chat or menu is activated
 	if(!(m_aInputData[g_Config.m_ClDummy].m_PlayerFlags & PLAYERFLAG_PLAYING))
@@ -544,9 +568,12 @@ int CControls::SnapInput(int *pData)
 			if(Fly)
 			{
 				GameClient()->m_KrxMisc.BeforeAvoid(GameClient());
-				NrxInputRestore.Capture(KrxInput);
-				KrxInput = GameClient()->m_NullClient.ApplyNrxFly(KrxInput, KrxSlot);
-				GameClient()->m_NullClient.ClearAimTarget();
+				InputRestore.Capture(KrxInput);
+				if(GameClient()->m_FlyMode.HandsOffActive())
+					GameClient()->m_FlyMode.ApplyHandsOff(&KrxInput);
+				else
+					GameClient()->m_FlyMode.OverrideInput(&KrxInput, KrxSlot);
+				GameClient()->m_NullAimbot.ClearTarget();
 			}
 			else
 			{
@@ -624,7 +651,7 @@ int CControls::SnapInput(int *pData)
 			// packet change detection, so a rescue shot cannot be dropped.
 			m_aInputData[g_Config.m_ClDummy] = GameClient()->m_RocketSave.AdjustInput(
 				GameClient(), m_aInputData[g_Config.m_ClDummy], GameClient()->m_aLocalIds[g_Config.m_ClDummy], m_PhysicalJump && !m_ManualJumpConsumed);
-			if(Nrx && !Fly)
+			if(Nrx && !Fly && !GameClient()->m_Tas.Active() && !g_Config.m_KrxRecordReplay)
 			{
 				const bool PlannerHook = GameClient()->m_Avoid.Diagnostic().m_OwnedHookAfter;
 				// A rehook supplies the button press. NRX can still aim that hook.
@@ -633,36 +660,36 @@ int CControls::SnapInput(int *pData)
 					ManualInput.m_TargetY != BeforeRocket.m_TargetY || ExpectedHook != BeforeRocket.m_Hook ||
 					ManualInput.m_WantedWeapon != BeforeRocket.m_WantedWeapon || !SharesAim(BeforeRocket, KrxInput) ||
 					GameClient()->m_RocketSave.OwnsPendingFire(KrxInput.m_Fire, KrxClientId, KrxSlot);
-				const auto Aimed = GameClient()->m_NullClient.ApplyNrxAim(KrxInput, KrxSlot, Reserved);
-				if(!SharesAim(KrxInput, Aimed) && GameClient()->m_NullClient.NrxAimPreservesSafety(KrxInput, Aimed, KrxSlot))
+				auto Aimed = KrxInput;
+				GameClient()->m_NullAimbot.OverrideInput(&Aimed, KrxSlot, Reserved);
+				if(!SharesAim(KrxInput, Aimed) && GameClient()->NrxAimPreservesSafety(KrxInput, Aimed, KrxSlot))
 				{
-					NrxInputRestore.Capture(KrxInput);
+					InputRestore.Capture(KrxInput);
 					KrxInput = Aimed;
 				}
 				else
 				{
 					if(!SharesAim(KrxInput, Aimed))
-						GameClient()->m_NullClient.ClearAimTarget();
+						GameClient()->m_NullAimbot.ClearTarget();
 					if(!Reserved)
 						KrxInput = GameClient()->m_MediumBots.FakeAim(GameClient(), KrxInput);
 				}
 			}
 		}
-		// Keep Null's emitted movement out of the persistent key state. The
-		// original restores after copying both the packet and m_aLastData,
-		// including a no-send frame. Capture after other providers' helpers
-		// so their independent input policies remain intact.
-		if(GameClient()->m_NullClient.Selected() && !GameClient()->m_Tas.Active())
-			NullInputRestore.Capture(m_aInputData[g_Config.m_ClDummy]);
-		m_aInputData[g_Config.m_ClDummy] = GameClient()->m_NullClient.Apply(m_aInputData[g_Config.m_ClDummy], g_Config.m_ClDummy);
+		if(OpenKrx::NullProfileActive() && !GameClient()->m_Snap.m_SpecInfo.m_Active)
+		{
+			auto &Input = m_aInputData[g_Config.m_ClDummy];
+			InputRestore.Capture(Input);
+			NullFakeAimSend = GameClient()->ApplyNullInput(Input, g_Config.m_ClDummy);
+		}
 		// One real key press permits one jump. If Avoid later releases Jump,
 		// holding the key must not create another air jump automatically.
 		if(m_PhysicalJump && m_aInputData[g_Config.m_ClDummy].m_Jump)
 			m_ManualJumpConsumed = true;
 
 		// check if we need to send input
-		Send = Send || (OpenKrx::KrxProfileActive() ? g_Config.m_KrxFakeAimSendAlways : (g_Config.m_NullFakeAimSendAlways && GameClient()->m_NullClient.ForceFakeAimSend(g_Config.m_ClDummy)));
-		if(OpenKrx::NrxProfileActive() && GameClient()->m_NullClient.Aimbot().Target() >= 0)
+		Send = Send || (OpenKrx::KrxProfileActive() ? g_Config.m_KrxFakeAimSendAlways : NullFakeAimSend);
+		if(OpenKrx::NrxProfileActive() && GameClient()->m_NullAimbot.Target() >= 0)
 			Send = Send || m_aInputData[g_Config.m_ClDummy].m_TargetX != m_aLastData[g_Config.m_ClDummy].m_TargetX ||
 				m_aInputData[g_Config.m_ClDummy].m_TargetY != m_aLastData[g_Config.m_ClDummy].m_TargetY;
 		Send = Send || m_aInputData[g_Config.m_ClDummy].m_Direction != m_aLastData[g_Config.m_ClDummy].m_Direction;

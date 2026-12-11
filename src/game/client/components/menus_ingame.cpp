@@ -12,6 +12,7 @@
 #include <base/time.h>
 
 #include <engine/console.h>
+#include <engine/shared/client_profile.h>
 #include <engine/demo.h>
 #include <engine/favorites.h>
 #include <engine/font_icons.h>
@@ -135,6 +136,15 @@ void CMenus::RenderGame(CUIRect MainView)
 			Client()->DemoRecorder_Start(GameClient()->Map()->BaseName(), true, RECORDER_MANUAL);
 		else
 			Client()->DemoRecorder(RECORDER_MANUAL)->Stop(IDemoRecorder::EStopMode::KEEP_FILE);
+	}
+
+	if(OpenKrx::NullProfileActive() && g_Config.m_NullTasEnabled)
+	{
+		ButtonBar.VSplitRight(5.0f, &ButtonBar, nullptr);
+		ButtonBar.VSplitRight(120.0f, &ButtonBar, &Button);
+		static CButtonContainer s_TasEditor;
+		if(DoButton_Menu(&s_TasEditor, Localize("TAS Editor"), 0, &Button))
+			GameClient()->m_NullTas.ToggleEdit();
 	}
 
 	bool Paused = false;
@@ -499,6 +509,14 @@ void CMenus::RenderPlayers(CUIRect MainView)
 	PlayerList.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.25f), IGraphics::CORNER_ALL, 10.0f);
 	PlayerList.Margin(10.0f, &PlayerList);
 
+	static CLineInputBuffered<MAX_NAME_LENGTH> s_PlayerSearch;
+	CUIRect Search;
+	PlayerList.HSplitTop(20.0f, &Search, &PlayerList);
+	Search.VSplitLeft(std::min(Search.w, 250.0f), &Search, nullptr);
+	s_PlayerSearch.SetEmptyText(Localize("Search by nickname"));
+	Ui()->DoClearableEditBox(&s_PlayerSearch, &Search, 13.0f);
+	PlayerList.HSplitTop(5.0f, nullptr, &PlayerList);
+
 	// headline
 	PlayerList.HSplitTop(34.0f, &ButtonBar, &PlayerList);
 	ButtonBar.VSplitRight(231.0f, &Player, &ButtonBar);
@@ -517,18 +535,19 @@ void CMenus::RenderPlayers(CUIRect MainView)
 	ButtonBar.VSplitLeft(Width, &Button, &ButtonBar);
 	RenderTools()->RenderIcon(IMAGE_GUIICONS, SPRITE_GUIICON_FRIEND, &Button);
 
+	std::array<int, MAX_CLIENTS> aPlayerIds;
 	int TotalPlayers = 0;
 	for(const auto &pInfoByName : GameClient()->m_Snap.m_apInfoByName)
 	{
 		if(!pInfoByName)
 			continue;
 
-		int Index = pInfoByName->m_ClientId;
-
-		if(Index == GameClient()->m_Snap.m_LocalClientId)
+		const int Index = pInfoByName->m_ClientId;
+		if(Index == GameClient()->m_Snap.m_LocalClientId ||
+			(!s_PlayerSearch.IsEmpty() && !str_utf8_find_nocase(GameClient()->m_aClients[Index].m_aName, s_PlayerSearch.GetString())))
 			continue;
 
-		TotalPlayers++;
+		aPlayerIds[TotalPlayers++] = Index;
 	}
 
 	static CListBox s_ListBox;
@@ -537,25 +556,17 @@ void CMenus::RenderPlayers(CUIRect MainView)
 	// options
 	static char s_aPlayerIds[MAX_CLIENTS][4] = {{0}};
 
-	for(int i = 0, Count = 0; i < MAX_CLIENTS; ++i)
+	for(int i = 0; i < TotalPlayers; ++i)
 	{
-		if(!GameClient()->m_Snap.m_apInfoByName[i])
-			continue;
-
-		int Index = GameClient()->m_Snap.m_apInfoByName[i]->m_ClientId;
-		if(Index == GameClient()->m_Snap.m_LocalClientId)
-			continue;
-
+		const int Index = aPlayerIds[i];
 		CGameClient::CClientData &CurrentClient = GameClient()->m_aClients[Index];
 		const CListboxItem Item = s_ListBox.DoNextItem(&CurrentClient);
-
-		Count++;
 
 		if(!Item.m_Visible)
 			continue;
 
 		CUIRect Row = Item.m_Rect;
-		if(Count % 2 == 1)
+		if(i % 2 == 0)
 			Row.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.25f), IGraphics::CORNER_ALL, 5.0f);
 		Row.VSplitRight(s_ListBox.ScrollbarWidthMax() - s_ListBox.ScrollbarWidth(), &Row, nullptr);
 		Row.VSplitRight(300.0f, &Player, &Row);

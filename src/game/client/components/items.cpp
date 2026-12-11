@@ -457,6 +457,8 @@ void CItems::RenderLaser(vec2 From, vec2 Pos, ColorRGBA OuterColor, ColorRGBA In
 
 void CItems::OnRender()
 {
+	if(OpenKrx::NullProfileActive() && GameClient()->m_NullTas.Editing())
+		return;
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
@@ -785,4 +787,65 @@ void CItems::ReconstructSmokeTrail(const CProjectileData *pCurrent, int DestroyT
 		else
 			GameClient()->m_Effects.BulletTrail(Pos, Alpha, TimePassed);
 	}
+}
+
+void CItems::RenderStandaloneProjectile(vec2 Pos, vec2 Vel, int Weapon, int ItemId, const CScreenRect &ScreenRect)
+{
+	const int CurWeapon = std::clamp(Weapon, 0, NUM_WEAPONS - 1);
+	if(!ScreenRect.Inside(Pos))
+		return;
+
+	const float Alpha = 1.0f;
+	if(CurWeapon == WEAPON_GRENADE)
+	{
+		GameClient()->m_Effects.SmokeTrail(Pos, Vel * -1, Alpha, 0.0f);
+		static float s_Time = 0.0f;
+		static float s_LastLocalTime = LocalTime();
+		s_Time += (LocalTime() - s_LastLocalTime) * GameClient()->GetAnimationPlaybackSpeed();
+		Graphics()->QuadsSetRotation(s_Time * pi * 2 * 2 + ItemId);
+		s_LastLocalTime = LocalTime();
+	}
+	else
+	{
+		GameClient()->m_Effects.BulletTrail(Pos, Alpha, 0.0f);
+		if(length(Vel) > 0.00001f)
+			Graphics()->QuadsSetRotation(angle(Vel));
+		else
+			Graphics()->QuadsSetRotation(0);
+	}
+
+	if(GameClient()->m_GameSkin.m_aSpriteWeaponProjectiles[CurWeapon].IsValid())
+	{
+		Graphics()->TextureSet(GameClient()->m_GameSkin.m_aSpriteWeaponProjectiles[CurWeapon]);
+		Graphics()->SetColor(1.f, 1.f, 1.f, Alpha);
+		Graphics()->RenderQuadContainerAsSprite(m_ItemsQuadContainerIndex, m_aProjectileOffset[CurWeapon], Pos.x, Pos.y);
+	}
+	Graphics()->QuadsSetRotation(0);
+}
+
+void CItems::RenderStandaloneLaser(const CLaserData &Data, int SimTick)
+{
+	const int Type = std::clamp(Data.m_Type, -1, NUM_LASERTYPES - 1);
+	int ColorIn = g_Config.m_ClLaserRifleInnerColor;
+	int ColorOut = g_Config.m_ClLaserRifleOutlineColor;
+	if(Type == LASERTYPE_SHOTGUN)
+	{
+		ColorIn = g_Config.m_ClLaserShotgunInnerColor;
+		ColorOut = g_Config.m_ClLaserShotgunOutlineColor;
+	}
+	else if(Type == LASERTYPE_FREEZE)
+	{
+		ColorIn = g_Config.m_ClLaserFreezeInnerColor;
+		ColorOut = g_Config.m_ClLaserFreezeOutlineColor;
+	}
+	const ColorRGBA OuterColor = color_cast<ColorRGBA>(ColorHSLA(ColorOut));
+	const ColorRGBA InnerColor = color_cast<ColorRGBA>(ColorHSLA(ColorIn));
+	// The beam's age in sim ticks drives its fade, exactly as the client tick does live.
+	const float Ticks = (float)(SimTick - Data.m_StartTick);
+	RenderLaser(Data.m_From, Data.m_To, OuterColor, InnerColor, Ticks, static_cast<float>(SimTick), Type);
+}
+
+void CItems::RenderStandalonePickup(const CNetObj_Pickup &Data)
+{
+	RenderPickup(&Data, &Data, false, 0);
 }

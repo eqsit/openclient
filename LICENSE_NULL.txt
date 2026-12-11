@@ -1,0 +1,77 @@
+Null Client — Licensing Overview
+Copyright (c) 2026 Jorse (aliumutidiz)
+
+Null Client builds on DDNet / Teeworlds (licensed under the zlib License;
+see license.txt and data/asset notices). Original Null Client code is licensed
+under two clear tiers by module:
+
+------------------------------------------------------------------------------
+1. Avoid / God Mode / Never Die / Hands-Off Survival Engine — GNU GPLv3+
+------------------------------------------------------------------------------
+
+The following survival, avoidance, simulation, and hands-off navigation source
+files are licensed under the GNU General Public License, version 3 or (at your
+option) any later version (SPDX: GPL-3.0-or-later). See LICENSE_GPLv3.txt for
+the full license text.
+
+  src/game/client/null/godmode.h
+  src/game/client/null/godmode.cpp
+  src/game/client/null/sim.h
+  src/game/client/null/sim.cpp
+  src/game/client/null/plan.h
+  src/game/client/null/plan.cpp
+  src/game/client/null/threat.h
+  src/game/client/null/threat.cpp
+  src/game/client/null/avoid_modes.h
+  src/game/client/null/avoid_modes.cpp
+  src/game/client/null/avoid_mode_fields.h
+  src/game/client/null/legit_avoid.h
+  src/game/client/null/legit_avoid.cpp
+  src/game/client/null/flymode.h
+  src/game/client/null/flymode.cpp
+  src/game/client/null/flypath.h
+  src/game/client/null/flypath.cpp
+  src/game/client/null/parallel.h
+  src/game/client/null/parallel.cpp
+  src/game/client/null/hands_off.h
+  src/game/client/null/hands_off_combat.h
+  src/game/client/null/friend_rescue.h
+  src/game/client/null/autopsy.h
+  src/game/client/null/autopsy.cpp
+
+Any redistributed project or binary that incorporates any of the files above
+(including complete compiled Null Client executables containing the survival
+engine) must comply with the GNU GPLv3 terms, including retaining copyright
+notices and providing corresponding source code under GPLv3.
+
+------------------------------------------------------------------------------
+2. All Other Original Null Client Additions — zlib License
+------------------------------------------------------------------------------
+
+All other original Null Client source files not listed above (UI, menus, HUD,
+visuals, warlist, binds, profiles, stage/intro, aimbot, combat, TAS, etc.)
+are licensed under the zlib License (SPDX: Zlib):
+
+This software is provided 'as-is', without any express or implied
+warranty. In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
+
+------------------------------------------------------------------------------
+3. Upstream DDNet / Teeworlds & Third-Party Notices
+------------------------------------------------------------------------------
+
+Upstream DDNet / Teeworlds code remains under its original zlib License in
+license.txt. Game data, fonts, and third-party libraries remain under their
+respective licenses in this repository.

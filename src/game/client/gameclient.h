@@ -23,7 +23,25 @@
 #include <game/client/avoid/classic_agents.h>
 #include <game/client/avoid/pilot_bot.h>
 #include <game/client/avoid/rocket_save.h>
-#include <game/client/nullclient/component.h>
+// Null client components
+#include "null/aimbot.h"
+#include "null/binds.h"
+#include "null/combat.h"
+#include "null/fakeaim.h"
+#include "null/flymode.h"
+#include "null/godmode.h"
+#include "null/misc.h"
+#include "null/tas.h"
+#include "null/weaponlines.h"
+#include "null/pathliner.h"
+#include "null/auth.h"
+#include "null/afk.h"
+#include "null/hud.h"
+#include "null/autopsy.h"
+#include "null/profiles.h"
+#include "null/serial.h"
+#include "null/style.h"
+#include "null/warlist.h"
 #include <game/client/krx/aimbot.h>
 #include <game/client/krx/worker_pool.h>
 #include <game/client/krx/bots.h>
@@ -205,7 +223,45 @@ public:
 	OpenKrx::CPilotBot m_PilotBot;
 	OpenKrx::CClassicAvoid m_ClassicAvoid;
 	OpenKrx::CRocketSave m_RocketSave;
-	OpenKrx::NullClient::CNullClient m_NullClient;
+	CPathLiner m_PathLiner;
+	CGodMode m_GodMode;
+	// The same survival engine, pointed at the tee the player is not steering. Not a
+	// second implementation - the very same class, with m_IsForDummy set, so any change
+	// to god mode's core is a change to the dummy's protection at the same time.
+	CGodMode m_GodModeDummy;
+	CNullSerial m_NullSerial;
+	// The same serial killer, driving the tee you are not steering. As with god mode it
+	// is the very class again with m_IsForDummy set, so it shares every setting and every
+	// future improvement rather than forking into a second bot.
+	CNullSerial m_NullSerialDummy;
+	CNullAuth m_NullAuth;
+	CNullProfiles m_NullProfiles;
+	CNullAutopsy m_NullAutopsy;
+	// The same post-mortem, watching the dummy tee off its own god mode and killer, into
+	// null_autopsy_dummy.txt - so the dummy's deaths get the measured cause and the map,
+	// not just the raw black box.
+	CNullAutopsy m_NullAutopsyDummy;
+	CNullAimbot m_NullAimbot;
+	CNullMisc m_NullMisc;
+	CNullCombat m_NullCombat; // auto hammer and quick stop; edits the input on its way out
+	CNullTas m_NullTas; // tool-assisted speedrun recorder/player; hidden until revealed
+
+	CNullFakeAim m_NullFakeAim;
+	CNullWeaponLines m_NullWeaponLines;
+	CFlyMode m_FlyMode;
+	CNullBinds m_NullBinds;
+	CNullStyle m_NullStyle;
+	CNullWarlist m_NullWarlist; // categories of players you are fighting; recolours their names
+	CNullAfk m_NullAfk; // marks idle players so the heavy per-player thinking can skip them
+	CNullHud m_NullHud; // draws the on-screen panel of which Null features are active
+	CNullWarlist m_NrxWarlist;
+	CNullWarlist &NullWarlist();
+	const CNullWarlist &NullWarlist() const;
+	bool NrxNullFlyActive() const;
+	bool NrxAimPreservesSafety(const CNetObj_PlayerInput &Base, const CNetObj_PlayerInput &Aimed, int Slot);
+	bool ApplyNullInput(CNetObj_PlayerInput &Input, int Slot);
+	void ApplyNullDummy(CNetObj_PlayerInput &Input, int Slot, bool LaserReady, bool Hammer, bool &LaserApplied);
+	void ResetNullComponents(bool DummyOnly = false);
 	OpenKrx::CMiscFeatures m_KrxMisc;
 	OpenKrx::CAimbot m_Aimbot;
 	OpenKrx::CMediumBots m_MediumBots;
@@ -281,6 +337,8 @@ private:
 	int m_aCheckInfo[NUM_DUMMIES];
 
 	char m_aDDNetVersionStr[64];
+	int m_ServerIdentityProfile = 0;
+	int m_LastRotatingIdentity = 0;
 
 	static void ConTeam(IConsole::IResult *pResult, void *pUserData);
 	static void ConKill(IConsole::IResult *pResult, void *pUserData);
@@ -702,6 +760,8 @@ public:
 	const char *NetVersion7() const override;
 	int DDNetVersion() const override;
 	const char *DDNetVersionStr() const override;
+	void PrepareServerIdentity(unsigned Seed) override;
+	int ServerIdentityProfile() const override;
 	int ClientVersion7() const override;
 
 	void DoTeamChangeMessage7(const char *pName, int ClientId, int Team, const char *pPrefix = "");
@@ -763,6 +823,14 @@ public:
 
 	CGameWorld m_GameWorld;
 	CGameWorld m_PredictedWorld;
+	CGameWorld &NullPredictionWorld(int Slot);
+	void RefreshNullDummyWorld();
+	std::unique_ptr<CCollision> m_pNullDummyCollision;
+	CGameWorld m_NullDummyWorld;
+	CTuningParams m_aNullDummyTuning[TuneZone::NUM];
+	int m_NullDummyWorldTick = -1;
+	int m_NullDummySnapshotTick = -1;
+	int m_NullDummyDoorVersion = -1;
 	CGameWorld m_FastInputWorld;
 	CGameWorld m_PrevPredictedWorld;
 

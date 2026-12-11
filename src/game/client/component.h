@@ -164,6 +164,7 @@ private:
 class CComponent : public CComponentInterfaces
 {
 public:
+	bool m_IsForDummy = false;
 	/**
 	 * Gets the size of the non-abstract component.
 	 */

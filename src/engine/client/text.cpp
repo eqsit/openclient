@@ -1351,6 +1351,8 @@ public:
 
 	void Text(float x, float y, float FontSize, const char *pText, float LineWidth = -1.0f) override
 	{
+		if(pText == nullptr)
+			return;
 		CTextCursor Cursor;
 		Cursor.SetPosition(vec2(x, y));
 		Cursor.m_FontSize = FontSize;
@@ -1360,6 +1362,18 @@ public:
 
 	float TextWidth(float FontSize, const char *pText, int StrLength = -1, float LineWidth = -1.0f, int Flags = 0, const STextSizeProperties &TextSizeProps = {}) override
 	{
+		if(pText == nullptr)
+		{
+			if(TextSizeProps.m_pHeight != nullptr)
+				*TextSizeProps.m_pHeight = 0.0f;
+			if(TextSizeProps.m_pAlignedFontSize != nullptr)
+				*TextSizeProps.m_pAlignedFontSize = 0.0f;
+			if(TextSizeProps.m_pMaxCharacterHeightInLine != nullptr)
+				*TextSizeProps.m_pMaxCharacterHeightInLine = 0.0f;
+			if(TextSizeProps.m_pLineCount != nullptr)
+				*TextSizeProps.m_pLineCount = 0;
+			return 0.0f;
+		}
 		CTextCursor Cursor;
 		Cursor.m_FontSize = FontSize;
 		Cursor.m_Flags = Flags;
@@ -1378,6 +1392,8 @@ public:
 
 	STextBoundingBox TextBoundingBox(float FontSize, const char *pText, int StrLength = -1, float LineWidth = -1.0f, float LineSpacing = 0.0f, int Flags = 0) override
 	{
+		if(pText == nullptr)
+			return {};
 		CTextCursor Cursor;
 		Cursor.m_FontSize = FontSize;
 		Cursor.m_Flags = Flags;
@@ -1443,6 +1459,8 @@ public:
 
 	void TextEx(CTextCursor *pCursor, const char *pText, int Length = -1) override
 	{
+		if(pCursor == nullptr || pText == nullptr)
+			return;
 		const unsigned OldRenderFlags = m_RenderFlags;
 		m_RenderFlags |= TEXT_RENDER_FLAG_ONE_TIME_USE;
 		STextContainerIndex TextCont;
@@ -1465,6 +1483,8 @@ public:
 		dbg_assert(!TextContainerIndex.Valid(), "Text container index was not cleared.");
 
 		TextContainerIndex.Reset();
+		if(pCursor == nullptr || pText == nullptr)
+			return false;
 		TextContainerIndex.m_Index = GetFreeTextContainerIndex();
 
 		CScreenRect ScreenRect = Graphics()->GetScreen();
@@ -1513,6 +1533,8 @@ public:
 
 	void AppendTextContainer(STextContainerIndex TextContainerIndex, CTextCursor *pCursor, const char *pText, int Length = -1) override
 	{
+		if(pCursor == nullptr || pText == nullptr)
+			return;
 		STextContainer &TextContainer = GetTextContainer(TextContainerIndex);
 		str_append(TextContainer.m_aDebugText, pText);
 
@@ -2302,7 +2324,7 @@ public:
 
 	int CalculateTextWidth(const char *pText, int TextLength, int FontWidth, int FontHeight) const override
 	{
-		if(m_pGlyphMap->DefaultFace() == nullptr)
+		if(pText == nullptr || TextLength <= 0 || m_pGlyphMap->DefaultFace() == nullptr)
 			return 0;
 
 		const char *pCurrent = pText;

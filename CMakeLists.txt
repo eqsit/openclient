@@ -2665,43 +2665,68 @@ if(CLIENT)
     avoid/simulation.h
     avoid/trace.cpp
     avoid/trace.h
-    nullclient/route.h
-    nullclient/route.cpp
-    nullclient/fly.h
-    nullclient/fly.cpp
-    nullclient/serial.h
-    nullclient/serial.cpp
-    nullclient/serial_threats.h
-    nullclient/serial_threats.cpp
-    nullclient/warlist.h
-    nullclient/warlist.cpp
-    nullclient/report_analysis.h
-    nullclient/reports.h
-    nullclient/reports.cpp
-    nullclient/visuals.cpp
-    nullclient/projectile_paths.h
-    nullclient/projectile_paths.cpp
-    nullclient/profiles.cpp
-    nullclient/policy.cpp
-    nullclient/policy.h
-    nullclient/output.cpp
-    nullclient/output.h
-    nullclient/native_return.h
-    nullclient/input_restore.h
-    nullclient/controller.cpp
-    nullclient/controller.h
-    nullclient/aimbot.cpp
-    nullclient/aimbot.h
-    nullclient/automation.h
-    nullclient/component.cpp
-    nullclient/helpers.cpp
-    nullclient/helpers.h
-    nullclient/component.h
-    nullclient/settings.cpp
-    nullclient/settings.h
-    nullclient/simulation.cpp
-    nullclient/simulation.h
-    nullclient/weapon_restore.h
+    null/afk.cpp
+    null/afk.h
+    null/aim_geometry.h
+    null/aimbot.cpp
+    null/aimbot.h
+    null/auth.h
+    null/auth_inline.h
+    null/authorized_input.h
+    null/autopsy.cpp
+    null/autopsy.h
+    null/avoid_mode_fields.h
+    null/avoid_modes.cpp
+    null/avoid_modes.h
+    null/binds.cpp
+    null/binds.h
+    null/combat.cpp
+    null/combat.h
+    null/console_visibility.h
+    null/fakeaim.cpp
+    null/fakeaim.h
+    null/flymode.cpp
+    null/flymode.h
+    null/flypath.cpp
+    null/flypath.h
+    null/friend_rescue.h
+    null/godmode.cpp
+    null/godmode.h
+    null/hands_off.h
+    null/hands_off_combat.h
+    null/hud.cpp
+    null/hud.h
+    null/identity.h
+    null/legit_avoid.cpp
+    null/legit_avoid.h
+    null/menus_settings_null.cpp
+    null/misc.cpp
+    null/misc.h
+    null/modlist.h
+    null/null_variables.h
+    null/parallel.cpp
+    null/parallel.h
+    null/pathliner.cpp
+    null/pathliner.h
+    null/plan.cpp
+    null/plan.h
+    null/profiles.cpp
+    null/profiles.h
+    null/serial.cpp
+    null/serial.h
+    null/sim.cpp
+    null/sim.h
+    null/style.cpp
+    null/style.h
+    null/tas.cpp
+    null/tas.h
+    null/threat.cpp
+    null/threat.h
+    null/tier.h
+    null/warlist.cpp
+    null/warlist.h
+    null/weaponlines.cpp
+    null/weaponlines.h
     component.cpp
     component.h
     components/background.cpp
@@ -2759,7 +2784,6 @@ if(CLIENT)
     components/krx_name_data.h
     components/krx_tas.cpp
     components/krx_tas.h
-    components/krx_tas_null.cpp
     components/krx_tas_path.cpp
     components/krx_tas_vault.cpp
     components/krx_tas_visuals.cpp
@@ -2793,7 +2817,6 @@ if(CLIENT)
     components/menus_settings_general.cpp
     components/menus_settings_graphics.cpp
     components/menus_settings_krx.cpp
-    components/menus_settings_nullclient.cpp
     components/menus_settings_language.cpp
     components/menus_settings_player.cpp
     components/menus_settings_sound.cpp
@@ -3121,6 +3144,7 @@ if(CLIENT)
       # tidy-alphabetical-end
     )
   endif()
+  target_compile_definitions(game-client PRIVATE NULL_OPEN_SOURCE=1 NULL_TIER=2 NULL_BUILD_V4_HOOK_ACTIONS=1 NULL_RELEASE_FREE=0)
   add_dependencies(game-client generate_content_types)
   if(VULKAN)
     add_dependencies(game-client build_vulkan_shaders)
@@ -3850,6 +3874,8 @@ set(CPACK_PACKAGE_FILE_NAME ${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}-${CPA
 set(CPACK_ARCHIVE_PORTABLE_FILE_NAME ${CPACK_PACKAGE_FILE_NAME})
 set(CPACK_SOURCE_PACKAGE_FILE_NAME ${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}-src)
 set(CPACK_SOURCE_FILES
+  LICENSE_GPLv3.txt
+  LICENSE_NULL.txt
   # tidy-alphabetical-start
   CMakeLists.txt
   README.md
@@ -3920,6 +3946,8 @@ else()
 endif()
 list(APPEND CPACK_DIRS ${COPY_DIRS})
 set(CPACK_FILES
+  LICENSE_GPLv3.txt
+  LICENSE_NULL.txt
   license.txt
   ${COPY_FILES}
 )

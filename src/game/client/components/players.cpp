@@ -147,7 +147,7 @@ float CPlayers::GetPlayerTargetAngle(
 	if(ClientId == GameClient()->m_aLocalIds[g_Config.m_ClDummy] && !GameClient()->m_Snap.m_SpecInfo.m_Active)
 	{
 		vec2 NullAim;
-		if(GameClient()->m_NullClient.VisibleAim(g_Config.m_ClDummy, NullAim))
+		if(OpenKrx::NullProfileActive() && GameClient()->m_NullFakeAim.Shown(&NullAim))
 			return angle(NullAim);
 	}
 	if((OpenKrx::KrxProfileActive() && g_Config.m_KrxFakeAim) && g_Config.m_KrxFakeAimVisible && ClientId == GameClient()->m_aLocalIds[g_Config.m_ClDummy] && !GameClient()->m_Snap.m_SpecInfo.m_Active)
@@ -620,6 +620,20 @@ void CPlayers::RenderHook(
 	RenderHand(&RenderInfo, Position, normalize(HookPos - Pos), -pi / 2, vec2(20, 0), Alpha);
 }
 
+void CPlayers::RenderStandalone(
+	const CScreenRect &ScreenRect,
+	const CNetObj_Character *pPrevChar,
+	const CNetObj_Character *pCurChar,
+	const CTeeRenderInfo *pRenderInfo,
+	float Intra)
+{
+	// ClientId -1: not a snapshot client, so both renderers read the states passed and
+	// interpolate with Intra. Alpha 1: the sandbox tee is solid, not a faint "other". Hook
+	// first, so it sits behind the tee.
+	RenderHook(ScreenRect, pPrevChar, pCurChar, pRenderInfo, -1, Intra);
+	RenderPlayer(ScreenRect, pPrevChar, pCurChar, pRenderInfo, -1, Intra);
+}
+
 void CPlayers::RenderPlayer(
 	const CScreenRect &ScreenRect,
 	const CNetObj_Character *pPrevChar,
@@ -1041,6 +1055,11 @@ inline bool CPlayers::IsPlayerInfoAvailable(int ClientId) const
 
 void CPlayers::OnRender()
 {
+	if(OpenKrx::NullProfileActive() && GameClient()->m_NullTas.Editing())
+	{
+		GameClient()->m_NullTas.RenderWorldTee();
+		return;
+	}
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 

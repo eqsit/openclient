@@ -119,6 +119,8 @@ public:
 	CEntity *FindMatch(int ObjId, int ObjType, const void *pObjData);
 	void Clear();
 
+	void SetTuningList(CTuningParams *pTunings) { m_pTuningList = pTunings; }
+	const std::vector<SSwitchers> &ReadSwitchers() const { return m_Core.m_vSwitchers; }
 	const CTuningParams *TuningList() const { return m_pTuningList; }
 	CTuningParams *TuningList() { return m_pTuningList; }
 	const CTuningParams *GlobalTuning() const { return &TuningList()[0]; }

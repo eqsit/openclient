@@ -1678,6 +1678,9 @@ Locked
 Press a key…
 == Нажмите любую кнопку…
 
+Unbound
+== Не назначено
+
 Are you sure that you want to restart?
 == Вы уверены, что хотите начать заново?
 
@@ -4820,3 +4823,428 @@ Random (1–5 min)
 
 %d min
 == %d мин
+
+Search by nickname
+== Поиск по нику
+
+##### NullClient 4.2 #####
+
+Start TAS editor
+== Запуск редактора TAS
+
+Save before closing?
+== Сохранить перед закрытием?
+
+Could not open or save this TAS. Check its name and map.
+== Не удалось открыть или сохранить TAS. Проверьте имя и карту.
+
+New TAS from current position
+== Новый TAS с текущей позиции
+
+Continue current TAS
+== Продолжить текущий TAS с места остановки
+
+Continue last autosave
+== Продолжить последнее автосохранение
+
+Continue a saved TAS
+== Выбрать и продолжить сохранённый TAS
+
+Yes, save
+== Да, сохранить
+
+Close without saving
+== Закрыть без сохранения
+
+Save and close
+== Сохранить и закрыть
+
+Automatic recovery
+== Автоматические записи восстановления
+
+Saved runs
+== Сохранённые TAS
+
+After a hook, twitch left and right in the air to throw off enemy prediction.
+== После хука двигает вас в воздухе влево и вправо, сбивая прогноз противника.
+
+Can't juke while hooked - the Hook counter steers your movement then and has priority. It runs only once you are freed. Never over Avoid Freeze, and only in the air.
+== Juke не работает, пока вас держат хуком: движением управляет Hook counter и имеет приоритет. Работает только после освобождения и только в воздухе. Не отменяет решения Avoid Freeze.
+
+It answers only a real hammer hit - an enemy in reach who just swung - and swings back the same tick. Always on while switched on, and only ever at whoever hit you. Never fires over Avoid Freeze.
+== Отвечает в тот же тик только на настоящий удар молотом от противника в радиусе досягаемости. Пока включено, всегда активно и бьёт только того, кто ударил вас. Не отменяет решения Avoid Freeze.
+
+It only answers a real hammer hit - a hard knock from an enemy in reach who just swung - so a fall or a tee standing by never sets it off. The shell is aimed dead on them for the hardest possible throw, thrown the set number of ticks after the hit, and never fires over Avoid Freeze.
+== Отвечает только на сильный толчок от настоящего удара молотом противника в пределах досягаемости. Падение или стоящий рядом игрок не запускают функцию. Граната направляется прямо в противника через заданное число тиков после удара. Не стреляет вопреки решениям Avoid Freeze.
+
+Only ever lets go when it can grab the same person straight back - in reach, a clear line, nothing between - so the hook is never lost. Does nothing on a wall hook, and never over Avoid Freeze. Works with any hook.
+== Отпускает хук только тогда, когда может сразу снова зацепить того же игрока: он должен быть в пределах досягаемости, а путь — свободным. Не работает при зацепе за стену и не отменяет решения Avoid Freeze. Работает с любым хуком.
+
+The offensive twin of Hook counter: while your rope is in someone it steers you onto the enabled side nearest where you hooked from and holds you there. Never over Avoid Freeze.
+== Атакующий аналог Hook counter: пока вы держите игрока хуком, перемещает вас на ближайшую разрешённую сторону относительно места зацепа и удерживает там. Не отменяет решения Avoid Freeze.
+
+Twitches you left and right at random in the air so a bot leading a hook or grenade misjudges where you go. Never over Avoid Freeze, and only in the air.
+== Случайно двигает вас в воздухе влево и вправо, чтобы бот неверно рассчитывал упреждение хука или гранаты. Работает только в воздухе и не отменяет решения Avoid Freeze.
+
+When someone hooks you, hook the wall opposite them so they can't reel you in.
+== Когда вас цепляют хуком, цепляется за стену с противоположной стороны, мешая притянуть вас.
+
+When they hook you, throws your hook at the nearest wall opposite them and holds it for the chosen ticks, then releases - one anchor per grab. If they let go, so do you. Turn on re-throwing for the old endless brace/release cycle. Does nothing with no wall behind you, and never over Avoid Freeze.
+== Когда вас цепляют, бросает хук в ближайшую стену с противоположной стороны, держит заданное число тиков и отпускает. Один якорь на зацеп; если противник отпускает, вы тоже отпускаете. Повторный бросок включает бесконечный цикл зацепа и отпускания. Не работает без стены позади и не отменяет решения Avoid Freeze.
+
+While hooking a person, drop and re-grab in tiny flicks to scramble an enemy bot.
+== Удерживая игрока хуком, ненадолго отпускает и снова цепляет его, сбивая противника-бота.
+
+With a hammer in hand, swing straight back at whoever hammers you.
+== С молотом в руках сразу отвечает тому, кто ударил вас молотом.
+
+Stays out of the range of people holding a rocket.
+== Держится вне радиуса атаки игроков с ракетницей.
+
+When you hook someone, glue yourself to a chosen side of them.
+== Зацепив игрока хуком, удерживает вас с выбранной стороны от него.
+
+How far ahead the hook release looks; 0 uses the full survival horizon. Lower it (e.g. 20) to let the hook carry you closer to freeze before it is cut - less early cutting and oscillation, at the risk of cutting too late if set too low
+== Горизонт отпускания крюка; 0 использует полный горизонт защиты. Меньшее значение допускает приближение к заморозке, но слишком малое может отпустить крюк поздно.
+
+Also refuse a step into a spot beside freeze that no move (stand/turn/jump/hook) can escape - only ever where standing still is safe; 0 off
+== Также избегает мест возле заморозки, откуда нельзя выбраться остановкой, поворотом, прыжком или крюком; только если стоять безопасно. 0 — выкл.
+
+Treat contact range around anyone holding a rocket as ground to avoid
+== Избегает зоны контакта возле игроков с гранатомётом.
+
+Who counts as a threat: 0 only whoever is hooking you, 1 anyone holding a rocket
+== Угрозы: 0 — только зацепивший вас игрок с гранатомётом, 1 — все игроки с гранатомётом.
+
+How far ahead your input is checked for walking into that range, in ticks
+== На сколько тиков вперёд проверять вход в эту зону.
+
+Penalty for a tick spent inside a rocket holder's reach
+== Штраф за каждый тик в зоне досягаемости игрока с гранатомётом.
+
+Draw a thin ring at the avoided rocket reach
+== Показывает тонкое кольцо опасной зоны гранатомёта.
+
+How much to swing around the puller like a pendulum on the way in, instead of cutting straight (0 = straight, as before)
+== Сила движения по дуге вокруг тянущего игрока вместо прямого сближения; 0 — прежнее прямое движение.
+
+When an enemy hooks you, throw your own hook at the nearest wall opposite them and hold, so they cannot reel you in (Survival)
+== Когда враг цепляет вас, бросает крюк в ближайшую стену с противоположной стороны и удерживает его против тяги.
+
+Use the dummy's laser to unfreeze the controlled tee, including wall bounces
+== Лазер дамми размораживает управляемого персонажа, учитывая отскоки от стен.
+
+How many ticks to hold your anchor hook after being hooked before releasing it
+== Сколько тиков удерживать якорный крюк перед отпусканием.
+
+Instead of one anchor per grab, keep re-throwing the anchor in an endless brace/release cycle while they hold you
+== Пока враг держит вас, повторяет бросок и отпускание якоря вместо одного броска на захват.
+
+Hold the shell when its own blast would knock you into freeze or death - never trade your own life for the shot
+== Не стреляет, если собственный взрыв отбросит вас в заморозку или убьёт.
+
+With a hammer in hand, instantly swing back at whoever hammers you
+== С молотком в руках мгновенно отвечает ударившему вас игроку.
+
+While hooking a person, briefly drop and instantly re-grab the hook at short random intervals to scramble an enemy bot's calculations (only when a re-grab is possible)
+== При захвате игрока кратко отпускает и сразу повторно цепляет крюк в случайные интервалы, только если повторный захват возможен.
+
+Gap between flicks: 0 slow, 1 medium, 2 fast; each flick's gap is randomised within the mode
+== Интервал отпускания: 0 — медленный, 1 — средний, 2 — быстрый; случайный в пределах режима.
+
+After a hook, twitch left and right in the air like a moonwalk to scramble an enemy bot's hook/rocket prediction
+== После крюка двигается влево и вправо в воздухе, сбивая прогноз крюка и гранаты вражеского бота.
+
+When to juke: 0 after a hook lets go, 1 while being hooked, 2 both (while hooked yields to Hook counter)
+== Когда уклоняться: 0 — после отпускания, 1 — при захвате, 2 — оба случая. При захвате приоритет у Hook counter.
+
+How long the after-hook juke lasts, in ticks
+== Длительность уклонения после крюка в тиках.
+
+While you hook a person, glue yourself to a chosen side of them - the offensive twin of Hook counter
+== При захвате игрока располагается с выбранной стороны и удерживает позицию; атакующий аналог Hook counter.
+
+Allow clinging to the top of whoever you hook
+== Разрешает расположиться над зацепленным игроком.
+
+Allow clinging to the bottom of whoever you hook
+== Разрешает расположиться под зацепленным игроком.
+
+Allow clinging to the left of whoever you hook
+== Разрешает расположиться слева от зацепленного игрока.
+
+Allow clinging to the right of whoever you hook
+== Разрешает расположиться справа от зацепленного игрока.
+
+How much it prefers to stand ABOVE the target in a fight (a mild nudge; the freeze-direction terms still outrank it, so it only decides on neutral ground); 0 off
+== Предпочтение позиции над целью в бою. Безопасность относительно заморозки важнее; влияет только при равных условиях. 0 — выкл.
+
+Compare short safe movement rollouts while crossing obstacles; 0 disables the extra terrain simulation
+== Сравнивает короткие безопасные симуляции движения при преодолении препятствий; 0 выключает дополнительную симуляцию.
+
+Show the TAS-Beta tab and enable the recorder
+== Показывает вкладку TAS-Beta и включает запись.
+
+Editor key: open/close the control menu (default LCTRL)
+== Редактор: клавиша открытия меню управления; по умолчанию левый Ctrl.
+
+Editor key: hold to keep time flowing (default TAB)
+== Редактор: удерживайте для хода времени; по умолчанию Tab.
+
+Editor key: seek one tick back (default LEFT)
+== Редактор: на один тик назад; по умолчанию стрелка влево.
+
+Editor key: seek one tick forward (default RIGHT)
+== Редактор: на один тик вперёд; по умолчанию стрелка вправо.
+
+Editor key: editor speed up (default UP)
+== Редактор: увеличить скорость; по умолчанию стрелка вверх.
+
+Editor key: editor speed down (default DOWN)
+== Редактор: уменьшить скорость; по умолчанию стрелка вниз.
+
+Editor key: hold for the boost aim assist (default B)
+== Редактор: удерживайте для помощи прицеливания boost; по умолчанию B.
+
+Editor key: hold to show the weapon laser (default S)
+== Редактор: удерживайте для отображения лазера оружия; по умолчанию S.
+
+Key that plays or stops the loaded TAS (0 = unbound)
+== Клавиша запуска или остановки загруженного TAS; 0 — не назначена.
+
+Key that toggles Counter hammer (0 = unbound)
+== Клавиша включения и выключения Counter hammer; 0 — не назначена.
+
+Key that toggles Hook flicker (0 = unbound)
+== Клавиша включения и выключения Hook flicker; 0 — не назначена.
+
+Key that toggles Juke (0 = unbound)
+== Клавиша включения и выключения Juke; 0 — не назначена.
+
+Key that toggles Hook cling (0 = unbound)
+== Клавиша включения и выключения Hook cling; 0 — не назначена.
+
+Key that toggles Anchor hook (0 = unbound)
+== Клавиша включения и выключения Anchor hook; 0 — не назначена.
+
+Key that toggles Quick stop (0 = unbound)
+== Клавиша включения и выключения Quick stop; 0 — не назначена.
+
+Key that toggles Auto hammer (0 = unbound)
+== Клавиша включения и выключения Auto hammer; 0 — не назначена.
+
+Key that toggles Auto grenade (0 = unbound)
+== Клавиша включения и выключения Auto grenade; 0 — не назначена.
+
+Key that toggles Avoid rockets (0 = unbound)
+== Клавиша включения и выключения Avoid rockets; 0 — не назначена.
+
+Key that toggles Dummy laser auto unfreeze (0 = unbound)
+== Клавиша включения и выключения Dummy laser auto unfreeze; 0 — не назначена.
+
+Key that toggles Hook counter (0 = unbound)
+== Клавиша включения и выключения Hook counter; 0 — не назначена.
+
+Requires a laser dummy. Waits for you to leave freeze unless you are grounded.
+== Нужен дамми с лазером. Ждёт выхода из заморозки, кроме случая, когда вы стоите на земле.
+
+Your dummy fires its laser to unfreeze you, including wall bounces.
+== Дамми размораживает вас лазером, учитывая отскоки от стен.
+
+Detect listed player names. Names can be impersonated; this does not verify moderator status.
+== Обнаруживает имена из списка. Имена можно подделать; права модератора не проверяются.
+
+Show MOD DETECTED
+== Показать MOD DETECTED
+
+Temporarily disable Avoid
+== Временно отключать Avoid
+
+Detect players whose exact names match the supplied moderator list
+== Обнаруживает игроков, чьи имена точно совпадают со списком модераторов
+
+Show MOD DETECTED in the upper left while a listed player is present
+== Показывает MOD DETECTED слева вверху, пока игрок из списка на сервере
+
+Temporarily suspend main and dummy Avoid while a listed player is present; keep saved settings
+== Временно приостанавливает основной и dummy Avoid при наличии игрока из списка; настройки сохраняются
+
+Show only the selected rescue path
+== Показывать только выбранную траекторию спасения
+
+Recent calculation snapshots
+== Недавние снимки расчётов
+
+Animation: 0 instant, 1 reveal, 2 loop
+== Анимация: 0 мгновенно, 1 постепенно, 2 повтор
+
+Mark predicted freeze and death endpoints
+== Отмечать прогнозируемые заморозки и смерти
+
+Tasks
+== Задачи
+
+Choose how Avoid protects you.
+== Выберите, как Avoid будет вас защищать.
+
+Even I am not sure whether it protects you.
+== Даже я не уверен, защищает ли он вас.
+
+Very relaxed, but sometimes it roleplays being blind.
+== Очень свободный, но иногда притворяется слепым.
+
+The least interference for the protection it provides.
+== Минимальное вмешательство при такой силе защиты.
+
+It may intervene in some situations, but provides the strongest protection.
+== Иногда вмешивается в управление, но обеспечивает самую сильную защиту.
+
+Protect me from my own hooks too
+== Защищать и от моих собственных хуков
+
+Show the selected Avoid style's advanced settings
+== Показывает расширенные настройки выбранного режима Avoid.
+
+Legit Mode: release your hook only when delaying the release is no longer safe
+== Legit Mode: отпускает хук, когда дальше откладывать отпускание уже небезопасно.
+
+Avoid style: 0 Legit, 1 Boost, 2 Overdrive, 3 God
+== Режим Avoid: 0 Legit, 1 Boost, 2 Overdrive, 3 God.
+
+Occasional idle glances
+== Редкие взгляды по сторонам в покое
+
+Show planned movement
+== Показывать запланированное движение
+
+Remove defeated enemies
+== Убирать побеждённых врагов
+
+Show risk map
+== Показывать карту риска
+
+Rescue selected friends with laser
+== Спасать отмеченных друзей лазером
+
+Leave risky positions after contact
+== Уходить из опасного места после контакта
+
+Adapt to unstable latency
+== Адаптация к нестабильной задержке
+
+Adapt Hands-off safety to latency spikes and stale server updates
+== Адаптировать безопасность Hands-off к скачкам задержки и устаревшим данным сервера
+
+Travel to rescue friends
+== Идти спасать друзей
+
+Enemies first
+== Сначала враги
+
+Friends first
+== Сначала друзья
+
+Take over with WASD
+== Перехват управления через WASD
+
+Travel to selected frozen friends and extract them with hook, hammer or laser
+== Подойти к выбранным замороженным друзьям и спасти их крюком, молотком или лазером.
+
+Hands-off priority: 0 enemies first, 1 rescue friends first
+== Приоритет Hands-off: 0 — сначала враги, 1 — сначала спасать друзей.
+
+Temporarily leave a risky destination after player contact
+== Временно отходить от опасной выбранной точки после контакта с игроком.
+
+Advanced physics combat
+== Улучшенный физический бой
+
+Fast precision parkour
+== Быстрый и точный паркур
+
+Swept freeze safety check
+== Проверка касания фриза по траектории
+
+Hands-off advanced combat: ballistic grenade knockback, physics hook lead, DDRace shotgun pulls, and joint-physics kill rollouts
+== Улучшенный бой Hands-off: баллистика гранат, физическое упреждение крюка, притяжение дробовиком DDRace и совместная симуляция.
+
+Hands-off upgraded parkour: checkpoint beam search, corner/swing hooks, speed preservation, and pre-aim
+== Улучшенный паркур Hands-off: инкрементальный поиск, угловые/маятниковые крюки, сохранение скорости и плавное преднаведение.
+
+Fast exact swept-freeze contact checks in autonomous safety rollouts
+== Быстрая точная проверка касания фриза вдоль траектории в автономных симуляциях безопасности.
+
+
+Server identity
+== Сетевая идентификация
+
+Changes the client information sent at the next 0.6 connection.
+== Данные о клиенте, которые уйдут при следующем подключении по протоколу 0.6.
+
+Rotate on reconnect
+== Менять при переподключении
+
+##### NRX #####
+
+Target switch margin
+== Порог смены цели (%)
+
+Maximum knockback
+== Максимальное отбрасывание
+
+Range ring
+== Кольцо дальности
+
+Safety ticks
+== Тики проверки безопасности
+
+Route planning
+== Планирование маршрута
+
+Penalty
+== Штраф
+
+Return strength (%)
+== Сила возврата (%)
+
+Return time (ticks)
+== Время возврата (тики)
+
+Freeze clearance
+== Отступ от фриза
+
+Hook counter offset
+== Смещение контрхука
+
+Hook counter strength (%)
+== Сила контрхука (%)
+
+Search limit (tiles)
+== Лимит поиска (тайлы)
+
+Grenade safety (ticks)
+== Проверка гранаты (тики)
+
+Wait until the last safe tick
+== Ждать последнего безопасного тика
+
+Plan change cost
+== Цена смены плана
+
+End speed cost
+== Цена скорости в конце
+
+Travel cost
+== Цена смещения
+
+Extra search depth
+== Дополнительная глубина поиска
+
+Hook release cost
+== Цена отпускания хука
+
+Air jump cost
+== Цена воздушного прыжка
+
+Avoid freeze on route
+== Объезжать фриз на маршруте

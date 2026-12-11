@@ -5,7 +5,6 @@
 #include <base/str.h>
 
 #include <engine/font_icons.h>
-#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 
 #include <game/client/components/key_binder.h>
@@ -104,15 +103,17 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	{
 		static const char *const apLabels[] = {"Auto Drag", "Track Point"};
 		static const char *const apKrxCommands[] = {"+toggle krx_avoid_tile_auto_drag 1 0", "toggle krx_avoid_tile_track_points 1 0"};
-		static const char *const apNrxCommands[] = {"+toggle nlrx_krx_avoid_tile_auto_drag 1 0", "toggle nlrx_krx_avoid_tile_track_points 1 0"};
-		const auto &apCommands = OpenKrx::NrxProfileActive() ? apNrxCommands : apKrxCommands;
+		static const char *const apNrxCommands[] = {"+toggle nrx_krx_avoid_tile_auto_drag 1 0", "toggle nrx_krx_avoid_tile_track_points 1 0"};
+		static const char *const apLegacyNrxCommands[] = {"+toggle nlrx_krx_avoid_tile_auto_drag 1 0", "toggle nlrx_krx_avoid_tile_track_points 1 0"};
 		static CButtonContainer s_aKeyButtons[2], s_aClearButtons[2];
 		for(int Index = 0; Index < 2; ++Index)
 		{
 			CBindSlot Current = EMPTY_BIND_SLOT;
 			for(int Modifier = 0; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
 				for(int Key = 0; Key < KEY_LAST; ++Key)
-					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), apCommands[Index]) == 0)
+					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), apKrxCommands[Index]) == 0 ||
+					str_comp(GameClient()->m_Binds.Get(Key, Modifier), apNrxCommands[Index]) == 0 ||
+					str_comp(GameClient()->m_Binds.Get(Key, Modifier), apLegacyNrxCommands[Index]) == 0)
 						Current = CBindSlot(Key, Modifier);
 			Body.HSplitTop(20.0f, &Row, &Body);
 			CUIRect Label;
@@ -126,7 +127,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 				if(Current != EMPTY_BIND_SLOT)
 					GameClient()->m_Binds.Bind(Current.m_Key, "", false, Current.m_ModifierMask);
 				if(Result.m_Bind != EMPTY_BIND_SLOT)
-					GameClient()->m_Binds.Bind(Result.m_Bind.m_Key, apCommands[Index], false, Result.m_Bind.m_ModifierMask);
+					GameClient()->m_Binds.Bind(Result.m_Bind.m_Key, apKrxCommands[Index], false, Result.m_Bind.m_ModifierMask);
 			}
 			Body.HSplitTop(2.0f, nullptr, &Body);
 		}

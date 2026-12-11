@@ -24,6 +24,9 @@ class CItems : public CComponent
 	int m_ItemsQuadContainerIndex;
 
 public:
+	void RenderStandaloneProjectile(vec2 Pos, vec2 Vel, int Weapon, int ItemId, const CScreenRect &ScreenRect);
+	void RenderStandaloneLaser(const CLaserData &Data, int SimTick);
+	void RenderStandalonePickup(const CNetObj_Pickup &Data);
 	int Sizeof() const override { return sizeof(*this); }
 	void OnRender() override;
 	void OnInit() override;

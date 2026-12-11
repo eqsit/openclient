@@ -1486,7 +1486,7 @@ void CChat::SendChat(int Team, const char *pLine)
 {
 	if(OpenKrx::KrxProfileActive() && HandleKrxLocalCommand(pLine))
 		return;
-	if(GameClient()->m_NullClient.HandleWarlistCommand(pLine))
+	if((OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive()) && GameClient()->NullWarlist().OnChatCommand(pLine))
 		return;
 	// don't send empty messages
 	if(*str_utf8_skip_whitespaces(pLine) == '\0')

@@ -407,6 +407,9 @@ void CCamera::OnRender()
 	if(m_CameraSmoothing)
 		m_Center = m_CameraSmoothingCenter;
 
+	if(OpenKrx::NullProfileActive() || OpenKrx::NrxFlySelected())
+		GameClient()->m_FlyMode.UpdateSelectionCamera(&m_Center);
+
 	m_PrevCenter = m_Center;
 	m_PrevSpecId = SpecId;
 

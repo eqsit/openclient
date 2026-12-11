@@ -856,6 +856,8 @@ void CNamePlates::ResetNamePlates()
 
 void CNamePlates::OnRender()
 {
+	if(OpenKrx::NullProfileActive() && GameClient()->m_NullTas.Editing())
+		return;
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 

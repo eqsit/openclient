@@ -28,7 +28,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 {
 	if(OpenKrx::g_NullStandalone)
 	{
-		RenderSettingsNullClient(MainView);
+		RenderSettingsNull(MainView);
 		return;
 	}
 	// Whole-client profiles: the selector is outside every provider's pages.
@@ -45,10 +45,29 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 	MainView.HSplitTop(8.0f, nullptr, &MainView);
 	if(OpenKrx::NullProfileActive())
 	{
-		RenderSettingsNullClient(MainView);
+		if(g_Config.m_NullTasEnabled)
+		{
+			static bool s_TasTab = false;
+			static CButtonContainer s_aTabs[2];
+			CUIRect Tabs, Features, Tas;
+			MainView.HSplitTop(24.0f, &Tabs, &MainView);
+			MainView.HSplitTop(6.0f, nullptr, &MainView);
+			Tabs.VSplitMid(&Features, &Tas, 3.0f);
+			if(DoButton_MenuTab(&s_aTabs[0], "NullClient 4.2", !s_TasTab, &Features, IGraphics::CORNER_ALL))
+				s_TasTab = false;
+			if(DoButton_MenuTab(&s_aTabs[1], "TAS", s_TasTab, &Tas, IGraphics::CORNER_ALL))
+				s_TasTab = true;
+			if(s_TasTab)
+			{
+				RenderSettingsTas(MainView);
+				return;
+			}
+		}
+		RenderSettingsNull(MainView);
 		return;
 	}
 	const bool Nrx = OpenKrx::NrxProfileActive();
+	int &MenuTab = g_Config.m_KrxMenuTab;
 	constexpr int DummyTab = 6;
 	const char *const apTabs[] = {"Aimbot", "Misc", "Visuals & HUD", "Avoid", "TAS", "Settings", "Dummy"};
 	constexpr int aTabOrder[] = {0, 1, DummyTab, 2, 3, 4, 5};
@@ -56,7 +75,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 	CUIRect Tabs, Button;
 	MainView.HSplitTop(20.0f, &Tabs, &MainView);
 	const float TabWidth = Tabs.w / (Nrx ? std::size(apTabs) : DummyTab);
-	g_Config.m_KrxMenuTab = std::clamp(g_Config.m_KrxMenuTab, 0, Nrx ? DummyTab : DummyTab - 1);
+	MenuTab = std::clamp(MenuTab, 0, Nrx ? DummyTab : DummyTab - 1);
 	for(const int Index : aTabOrder)
 	{
 		if(Index == DummyTab && !Nrx)
@@ -64,17 +83,12 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		Tabs.VSplitLeft(TabWidth, &Button, &Tabs);
 		// Match the KRX strip, with rounded corners at the two ends.
 		const int Corners = Index == 0 ? IGraphics::CORNER_L : Index == 5 ? IGraphics::CORNER_R : IGraphics::CORNER_NONE;
-		if(DoButton_MenuTab(&s_aTabs[Index], Localize(apTabs[Index]), g_Config.m_KrxMenuTab == Index, &Button,
+		if(DoButton_MenuTab(&s_aTabs[Index], Localize(apTabs[Index]), MenuTab == Index, &Button,
 			   Corners, nullptr, nullptr, nullptr, nullptr, 4.0f))
-			g_Config.m_KrxMenuTab = Index;
-	}
-	if(Nrx && g_Config.m_KrxMenuTab == 0)
-	{
-		RenderSettingsNullClient(MainView, ENrxSettings::AIMBOT);
-		return;
+			MenuTab = Index;
 	}
 	static bool s_NrxWarlist = false;
-	if(Nrx && g_Config.m_KrxMenuTab == DummyTab)
+	if(Nrx && MenuTab == DummyTab)
 	{
 		CUIRect Navigation;
 		MainView.HSplitTop(6.0f, nullptr, &MainView);
@@ -83,11 +97,15 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		static CButtonContainer s_Warlist;
 		if(DoButton_Menu(&s_Warlist, Localize(s_NrxWarlist ? "Back" : "Warlist"), 0, &Navigation))
 			s_NrxWarlist = !s_NrxWarlist;
-		RenderSettingsNullClient(MainView, s_NrxWarlist ? ENrxSettings::WARLIST : ENrxSettings::DUMMY);
-		return;
+		if(s_NrxWarlist)
+		{
+			RenderSettingsNullWarlist(MainView);
+			return;
+		}
 	}
 	s_NrxWarlist = false;
-	if(g_Config.m_KrxMenuTab == 3)
+	bool FlyPage = false;
+	if(MenuTab == 3)
 	{
 		// Original Avoid page has a 20-unit agent dropdown after two 2-unit gaps.
 		MainView.HSplitTop(4.0f, nullptr, &MainView);
@@ -101,12 +119,8 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		const int Agent = Ui()->DoDropDown(&Button, Previous, apAgents, Nrx ? 6 : 5, s_AgentDropDown);
 		if(Agent != Previous && Nrx)
 			g_Config.m_NrxFlySelected = Agent == FlyAgent;
-		if(Agent == FlyAgent)
-		{
-			RenderSettingsNullClient(MainView, ENrxSettings::FLY);
-			return;
-		}
-		if(Agent != g_Config.m_AvoidAgentType)
+		FlyPage = Agent == FlyAgent;
+		if(!FlyPage && Agent != Previous && Agent != g_Config.m_AvoidAgentType)
 		{
 			g_Config.m_AvoidAgentType = Agent;
 			g_Config.m_AvoidFreeze = 0;
@@ -118,14 +132,14 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		}
 	}
 
-	static CScrollRegion s_aScrollRegions[6];
-	CScrollRegion &Scroll = s_aScrollRegions[g_Config.m_KrxMenuTab];
+	static CScrollRegion s_aScrollRegions[std::size(apTabs)], s_FlyScroll;
+	CScrollRegion &Scroll = FlyPage ? s_FlyScroll : s_aScrollRegions[MenuTab];
 	CScrollRegionParams Params;
 	Params.m_ScrollUnit = 120.0f;
 	Scroll.Begin(&MainView, &Params);
 	CUIRect Left, Right, Body, Row;
 	MainView.VSplitMid(&Left, &Right);
-	if(g_Config.m_KrxMenuTab == 4)
+	if(MenuTab == 4)
 		Left.VMargin(10.0f, &Left);
 	else
 		Right.VMargin(10.0f, &Right);
@@ -144,11 +158,11 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			CUIRect Help;
 			Header.VSplitRight(40.0f, &Header, &Help);
 			static CButtonContainer s_aHelp[6];
-			if(Ui()->DoButton_FontIcon(&s_aHelp[g_Config.m_KrxMenuTab], FontIcon::BOOK, 0, &Help, BUTTONFLAG_LEFT))
+			if(Ui()->DoButton_FontIcon(&s_aHelp[MenuTab], FontIcon::BOOK, 0, &Help, BUTTONFLAG_LEFT))
 				Client()->ViewLink(pHelpUrl);
 		}
 		Ui()->DoLabel(&Header, Localize(pTitle), 20.0f,
-			g_Config.m_KrxMenuTab == 3 || g_Config.m_KrxMenuTab == 4 ? TEXTALIGN_TL : TEXTALIGN_ML);
+			MenuTab == 3 || MenuTab == 4 ? TEXTALIGN_TL : TEXTALIGN_ML);
 		return true;
 	};
 	const auto Check = [&](int &Value, const char *pText, bool Indent = false, const char *pTip = nullptr) {
@@ -213,12 +227,12 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 	};
 	static CButtonContainer s_aColorReset[32];
 	const auto Color = [&](unsigned &Value, const char *pText, int Index, unsigned Default) {
-		DoLine_ColorPicker(&s_aColorReset[Index], 25.0f, 14.0f, g_Config.m_KrxMenuTab == 4 ? 2.0f : 0.0f, &Body, Localize(pText), &Value,
+		DoLine_ColorPicker(&s_aColorReset[Index], 25.0f, 14.0f, MenuTab == 4 ? 2.0f : 0.0f, &Body, Localize(pText), &Value,
 			color_cast<ColorRGBA>(ColorHSLA(Default)), false);
 	};
 	const auto Choice = [&](int &Value, const char *pText, const char **ppNames, int Count, int Index, bool Indent = false) {
-		static CUi::SDropDownState s_aDropDowns[20];
-		static CScrollRegion s_aDropDownScrolls[20];
+		static CUi::SDropDownState s_aDropDowns[34];
+		static CScrollRegion s_aDropDownScrolls[34];
 		Body.HSplitTop(20.0f, &Row, &Body);
 		if(Indent)
 			Row.VSplitLeft(20.0f, nullptr, &Row);
@@ -232,25 +246,32 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		Value = Ui()->DoDropDown(&Row, Value, ppNames, Count, s_aDropDowns[Index]);
 	};
 	const auto Key = [&](int Index, const char *pLabel, const char *pCommand, const char *pLegacyCommand = nullptr) {
-		char aNrxCommand[160];
-		if(Nrx && (str_startswith(pCommand, "toggle krx_") || str_startswith(pCommand, "+toggle krx_")))
+		char aNrxCommand[160] = "", aLegacyNrxCommand[160] = "";
+		const bool Shared = MenuTab != 4;
+		if((Nrx || Shared) && (str_startswith(pCommand, "toggle krx_") || str_startswith(pCommand, "+toggle krx_")))
 		{
 			const char *pSpace = str_find(pCommand, " ");
-			str_format(aNrxCommand, sizeof(aNrxCommand), "%.*s nlrx_%s", static_cast<int>(pSpace - pCommand), pCommand, pSpace + 1);
-			pCommand = aNrxCommand;
-			pLegacyCommand = nullptr;
+			str_format(aNrxCommand, sizeof(aNrxCommand), "%.*s nrx_%s", static_cast<int>(pSpace - pCommand), pCommand, pSpace + 1);
+			str_format(aLegacyNrxCommand, sizeof(aLegacyNrxCommand), "%.*s nlrx_%s", static_cast<int>(pSpace - pCommand), pCommand, pSpace + 1);
+			if(!Shared)
+			{
+				pCommand = aNrxCommand;
+				pLegacyCommand = nullptr;
+			}
 		}
 		static CButtonContainer s_aKeys[24], s_aClear[24];
 		CBindSlot Current = EMPTY_BIND_SLOT;
 		for(int Modifier = 0; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
 			for(int KeyIndex = 0; KeyIndex < KEY_LAST; ++KeyIndex)
 				if(str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), pCommand) == 0 ||
+					(Shared && aNrxCommand[0] && str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), aNrxCommand) == 0) ||
+					(aLegacyNrxCommand[0] && str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), aLegacyNrxCommand) == 0) ||
 					(pLegacyCommand && str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), pLegacyCommand) == 0))
 					Current = CBindSlot(KeyIndex, Modifier);
 		Body.HSplitTop(20.0f, &Row, &Body);
 		CUIRect Label;
 		Row.VSplitLeft(135.0f, &Label, &Row);
-		Ui()->DoLabel(&Label, Localize(pLabel), 13.0f, g_Config.m_KrxMenuTab == 4 ? TEXTALIGN_TL : TEXTALIGN_ML);
+		Ui()->DoLabel(&Label, Localize(pLabel), 13.0f, MenuTab == 4 ? TEXTALIGN_TL : TEXTALIGN_ML);
 		const auto Result = GameClient()->m_KeyBinder.DoKeyReader(&s_aKeys[Index], &s_aClear[Index], &Row, Current, false, false);
 		if(!Result.m_Aborted && Result.m_Bind != Current)
 		{
@@ -262,7 +283,298 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		Body.HSplitTop(2.0f, nullptr, &Body);
 	};
 
-	if(g_Config.m_KrxMenuTab == 0)
+	if(Nrx && (MenuTab == 0 || MenuTab == DummyTab || FlyPage))
+	{
+		const auto Panel = [&](CUIRect &Column, const char *pTitle, int Rows, float Extra = 0.0f) {
+			return Card(Column, 45.0f + 20.0f * Rows + Extra, pTitle);
+		};
+		const auto Bind = [&](int &Value, const char *pLabel, int Index) {
+			static CButtonContainer s_aReaders[11], s_aClears[11];
+			CUIRect Label;
+			Body.HSplitTop(20.0f, &Row, &Body);
+			Row.VSplitMid(&Label, &Row, 5.0f);
+			Ui()->DoLabel(&Label, Localize(pLabel), 13.0f, TEXTALIGN_ML);
+			const CBindSlot Current(Value, KeyModifier::NONE);
+			const auto Result = GameClient()->m_KeyBinder.DoKeyReader(&s_aReaders[Index], &s_aClears[Index], &Row, Current, false, false);
+			if(!Result.m_Aborted && Result.m_Bind != Current)
+				Value = Result.m_Bind.m_Key;
+		};
+		if(MenuTab == 0)
+		{
+			if(Panel(Left, "Main", 5 + !!g_Config.m_NullAimbotSticky + !!g_Config.m_NullAimbotLead))
+			{
+				Check(g_Config.m_NullAimbot, "Enable");
+				Check(g_Config.m_NullAimbotIgnoreFriends, "Never target a friend");
+				Check(g_Config.m_NullAimbotSticky, "Stay on the current target");
+				if(g_Config.m_NullAimbotSticky)
+					Slider(g_Config.m_NullAimbotStickyMargin, "Target switch margin", 0, 90, true);
+				Check(g_Config.m_NullAimbotLineOfSight, "Ignore targets behind a wall");
+				Check(g_Config.m_NullAimbotLead, "Lead moving targets");
+				if(g_Config.m_NullAimbotLead)
+					Slider(g_Config.m_NullPingLead, "Ping compensation (ticks)", 0, 10, true);
+			}
+			if(Panel(Left, "Hotkeys", 2))
+			{
+				Bind(g_Config.m_NullBindAimbot, "Aimbot", 0);
+				Bind(g_Config.m_NullBindAimbotHook, "Aimbot hook", 1);
+			}
+			if(Panel(Left, "Maximum knockback", 5))
+			{
+				Check(g_Config.m_NullAimbotKnockGun, "Pistol");
+				Check(g_Config.m_NullAimbotKnockShotgun, "Shotgun");
+				Check(g_Config.m_NullAimbotKnockGrenade, "Grenade");
+				Check(g_Config.m_NullAimbotKnockLaser, "Laser");
+				Slider(g_Config.m_NullAimbotKnockRange, "Max knockback range", 40, 800);
+			}
+
+			struct SWeapon
+			{
+				const char *m_pName;
+				int &m_Enabled;
+				int &m_Fov;
+				int &m_Priority;
+				int &m_Draw;
+				int &m_Opacity;
+			};
+#define NRX_WEAPON(Name, Label) {Label, g_Config.m_NullAimbot##Name, g_Config.m_NullAimbotFov##Name, g_Config.m_NullAimbotPriority##Name, g_Config.m_NullAimbotDraw##Name, g_Config.m_NullAimbotAlpha##Name}
+			const SWeapon aWeapons[] = {
+				NRX_WEAPON(Hook, "Hook"), NRX_WEAPON(Hammer, "Hammer"), NRX_WEAPON(Gun, "Pistol"),
+				NRX_WEAPON(Shotgun, "Shotgun"), NRX_WEAPON(Grenade, "Grenade"), NRX_WEAPON(Laser, "Laser"),
+			};
+#undef NRX_WEAPON
+			const char *apRing[] = {Localize("Don't show"), Localize("Always show"), Localize("Show only when held")};
+			for(int Index = 0; Index < static_cast<int>(std::size(aWeapons)); ++Index)
+			{
+				const auto &Weapon = aWeapons[Index];
+				const bool Grenade = Index == 4;
+				const bool Laser = Index == 5;
+				const int Rows = 1 + (Weapon.m_Enabled ? 3 + !!Weapon.m_Draw + Grenade + Laser + (Laser && g_Config.m_NullAimbotWallbounce) : 0);
+				if(!Panel(Right, Weapon.m_pName, Rows))
+					continue;
+				Check(Weapon.m_Enabled, "Enable");
+				if(!Weapon.m_Enabled)
+					continue;
+				Slider(Weapon.m_Fov, "Field of view", 5, 360);
+				Check(Weapon.m_Priority, Weapon.m_Priority ? "Target Priority: Closest to Player" : "Target Priority: Closest to Crosshair");
+				Choice(Weapon.m_Draw, "Range ring", apRing, 3, 20 + Index);
+				if(Weapon.m_Draw)
+					Slider(Weapon.m_Opacity, "Ring opacity", 5, 100, true);
+				if(Grenade)
+					Check(g_Config.m_NullAimbotArc, "Lob grenades over walls");
+				if(Laser)
+				{
+					Check(g_Config.m_NullAimbotWallbounce, "Bounce lasers off walls");
+					if(g_Config.m_NullAimbotWallbounce)
+						Slider(g_Config.m_NullAimbotWallbounceRays, "Wall bounce search angles", 24, 360, true);
+				}
+			}
+		}
+		else if(FlyPage)
+		{
+			if(Panel(Left, "Fly mode", 4, 25.0f))
+			{
+				Check(g_Config.m_NullFlyMode, "Enable");
+				Slider(g_Config.m_NullFlyModeSpeed, "Marker speed", 50, 4000);
+				Color(g_Config.m_NullFlyModeColor, "Marker color", 28, DefaultConfig::NullFlyModeColor);
+				Bind(g_Config.m_NullBindFlyMode, "Fly Mode", 2);
+				Bind(g_Config.m_NullBindFlyHold, "Fly Mode (hold)", 3);
+			}
+			if(Panel(Right, "Pathfinding", g_Config.m_NullFlyModePathfinder ? 5 : 1))
+			{
+				Check(g_Config.m_NullFlyModePathfinder, "Enable");
+				if(g_Config.m_NullFlyModePathfinder)
+				{
+					Check(g_Config.m_NullFlyModePathDraw, "Show the route");
+					Check(g_Config.m_NullFlyModePathAvoidFreeze, "Avoid freeze on route");
+					Slider(g_Config.m_NullFlyModePathInterval, "Recalculate every", 1, 200);
+					LogSlider(g_Config.m_NullFlyModePathNodes, "Search limit (tiles)", 500, 2000000);
+				}
+			}
+			if(Panel(Right, "Simulation", 5))
+			{
+				Slider(g_Config.m_NullFlyModeHorizon, "Lookahead", 4, 80);
+				Slider(g_Config.m_NullFlyModeSafetyTicks, "Safety ticks", 0, 60);
+				Slider(g_Config.m_NullFlyModeHookAngles, "Surface scan resolution", 8, 128);
+				Slider(g_Config.m_NullFlyModeSimRadius, "Simulated surroundings", 0, 4000);
+				Check(g_Config.m_NullFlyModeProfile, "Report planning time to the console");
+			}
+		}
+		else
+		{
+			static int s_AvoidAdvanced = 0;
+			static int s_SerialAdvanced = 0;
+			if(Panel(Left, "Avoid Freeze", 4 + (s_AvoidAdvanced ? 37 : 0)))
+			{
+				Check(g_Config.m_NullGodModeDummy, "Enable");
+				Bind(g_Config.m_NullBindGodModeDummy, "Avoid Freeze", 4);
+				Check(g_Config.m_NullGodModeIndicator, "Show the ring while it acts");
+				Check(s_AvoidAdvanced, "Advanced settings");
+				if(s_AvoidAdvanced)
+				{
+					Slider(g_Config.m_NullGodModeReact, "Activate when danger is within", 1, 200);
+					Slider(g_Config.m_NullGodModeHysteresis, "Return control once safer by", 0, 200);
+					Slider(g_Config.m_NullGodModeHorizon, "Watch your input for", 5, 200);
+					Check(g_Config.m_NullGodModeLastMoment, "Wait until the last safe tick");
+					Slider(g_Config.m_NullGodModeGrace, "Minimum safety margin", 1, 40);
+					LogSlider(g_Config.m_NullGodModeFreezeCost, "Penalty per frozen tick", 0, 100000);
+					Check(g_Config.m_NullGodModeLetGo, "Hook release");
+					Slider(g_Config.m_NullGodModeCutHold, "Hold the release for", 0, 40, true);
+					Slider(g_Config.m_NullGodModeCutWindow, "Evaluate a release over", 0, 200, true);
+					Slider(g_Config.m_NullGodModeHold, "Hold position", 0, 200);
+					Slider(g_Config.m_NullGodModeHoldSlack, "Allowed drift radius", 0, 400);
+					Slider(g_Config.m_NullGodModeAnchorSpeed, "Your keys move it at", 0, 4000);
+					Slider(g_Config.m_NullGodModeAnchorLeash, "Maximum lead distance", 16, 1000);
+					Slider(g_Config.m_NullGodModeReactSpeed, "React earlier at high speed", 0, 400);
+					Slider(g_Config.m_NullGodModeReactShock, "React earlier when hit", 0, 400);
+					Slider(g_Config.m_NullGodModeReactHooked, "React earlier while hooked", 0, 100);
+					Slider(g_Config.m_NullGodModeAntiKnockback, "Resist being dragged", 100, 2000);
+					Slider(g_Config.m_NullGodModeVetoTicks, "Refuse a step off the edge within", 0, 20);
+					Slider(g_Config.m_NullGodModeVetoFire, "Grenade safety (ticks)", 0, 60);
+					Slider(g_Config.m_NullGodModePlanHorizon, "Plan a rescue over", 2, 60);
+					Slider(g_Config.m_NullGodModeFollow, "Follow a rescue before re-planning for", 0, 40);
+					Slider(g_Config.m_NullGodModeDeviation, "Respect for your input", 0, 5000);
+					Slider(g_Config.m_NullGodModeContinuity, "Plan change cost", 0, 2000);
+					Slider(g_Config.m_NullGodModeSettle, "End speed cost", 0, 2000);
+					Slider(g_Config.m_NullGodModeTravel, "Travel cost", 0, 5000);
+					Slider(g_Config.m_NullGodModeCoast, "Coast on after a rescue for", 0, 60);
+					Check(g_Config.m_NullGodModeHandBack, "Reward returning control to you");
+					Check(g_Config.m_NullGodModeDeep, "Fight harder in crowds");
+					Slider(g_Config.m_NullGodModeDeepHorizon, "Simulate a rescue over", 10, 60, true);
+					Slider(g_Config.m_NullGodModeDeepChain, "Extra search depth", 0, 12, true);
+					LogSlider(g_Config.m_NullGodModeCommitment, "Prefer the smallest action", 0, 20000);
+					LogSlider(g_Config.m_NullGodModeHookCost, "Prefer moving over hooking", 0, 20000);
+					LogSlider(g_Config.m_NullGodModeTeeHookCost, "Avoid hooking players", 0, 20000);
+					Slider(g_Config.m_NullGodModeHookAge, "Hook release cost", 0, 2000);
+					LogSlider(g_Config.m_NullGodModeAirJump, "Air jump cost", 0, 20000);
+					Slider(g_Config.m_NullGodModeWallCost, "Avoid ending up against a wall", 0, 2000);
+					Slider(g_Config.m_NullGodModeChain, "Search deeper when stuck, from", 0, 12);
+				}
+			}
+			if(Panel(Left, "Serial killer", 2 + (g_Config.m_NullSerialKillerDummy ? 8 + (s_SerialAdvanced ? 14 : 0) : 0)))
+			{
+				Check(g_Config.m_NullSerialKillerDummy, "Enable");
+				Bind(g_Config.m_NullBindSerialDummy, "Serial killer", 5);
+				if(g_Config.m_NullSerialKillerDummy)
+				{
+					const char *apPicks[] = {Localize("Nearest"), Localize("War list"), Localize("Attack list"), Localize("Same as main")};
+					Choice(g_Config.m_NullSerialPickDummy, "Targets", apPicks, 4, 26);
+					Slider(g_Config.m_NullSerialRange, "Chase targets within", 100, 4000);
+					Check(g_Config.m_NullSerialHook, "Hold them with the hook");
+					Check(g_Config.m_NullSerialHammer, "Hammer at point-blank range");
+					Check(g_Config.m_NullSerialGrenade, "Use the grenade in between");
+					Check(g_Config.m_NullSerialIgnoreFriends, "Never target a friend");
+					Check(g_Config.m_NullSerialDraw, "Highlight the target");
+					Check(s_SerialAdvanced, "Advanced settings");
+					if(s_SerialAdvanced)
+					{
+						Check(g_Config.m_NullSerialOwn, "Let the dummy hunt your own tee");
+						Check(g_Config.m_NullSerialAdvance, "Move on to the next target");
+						Slider(g_Config.m_NullSerialLead, "Lead the target by", 0, 40);
+						Slider(g_Config.m_NullSerialGiveUp, "Give up after being stuck for", 0, 500);
+						Check(g_Config.m_NullSerialWakeGuard, "Never hammer a frozen player");
+						Check(g_Config.m_NullSerialShove, "Push them toward the freeze");
+						Slider(g_Config.m_NullSerialHaul, "Prefer dragging over hitting by", 0, 1000);
+						Slider(g_Config.m_NullSerialCarry, "Carry a frozen player up to", 0, 3000);
+						Slider(g_Config.m_NullSerialSafety, "Value its own footing by", 0, 1000);
+						Slider(g_Config.m_NullSerialPress, "Value being right on top of them by", 0, 1000);
+						Slider(g_Config.m_NullSerialForesight, "Value their possible retaliation by", 0, 2000);
+						Slider(g_Config.m_NullSerialForesightRange, "Count targets within", 0, 2000);
+						Check(g_Config.m_NullSerialNavigation, "Route planning");
+						Slider(g_Config.m_NullSerialPathInterval, "Recalculate every", 1, 200);
+					}
+				}
+			}
+			if(Panel(Left, "Laser auto unfreeze", 2))
+			{
+				Check(g_Config.m_NullDummyLaserUnfreeze, "Enable");
+				Bind(g_Config.m_NullBindDummyLaserUnfreeze, "Laser auto unfreeze", 6);
+			}
+			if(Panel(Left, "Dummy Fly", g_Config.m_KrxDummyFly ? 3 : 1))
+			{
+				Check(g_Config.m_KrxDummyFly, "Enable", false, "The dummy becomes your hammer-fly partner");
+				if(g_Config.m_KrxDummyFly)
+				{
+					Check(g_Config.m_KrxDummyFlyHook, "Hook");
+					Check(g_Config.m_KrxDummyFlyKinta, "Kinta");
+				}
+			}
+
+			if(Panel(Right, "Resist dragging", g_Config.m_NullGodModeKnockback ? 5 : 1))
+			{
+				Check(g_Config.m_NullGodModeKnockback, "Enable");
+				if(g_Config.m_NullGodModeKnockback)
+				{
+					const char *apHold[] = {Localize("Only when idle"), Localize("Also during a fight")};
+					Choice(g_Config.m_NullGodModeKnockbackMode, "Mode", apHold, 2, 27);
+					Slider(g_Config.m_NullGodModeKnockbackGrip, "Return strength (%)", 0, 2000);
+					Slider(g_Config.m_NullGodModeKnockbackHold, "Return time (ticks)", 1, 300);
+					Slider(g_Config.m_NullGodModeKnockbackClearance, "Freeze clearance", 0, 300);
+				}
+			}
+			if(Panel(Right, "Hook counter", g_Config.m_NullGodModeHookCounter ? 5 : 2))
+			{
+				Check(g_Config.m_NullGodModeHookCounter, "Enable");
+				Bind(g_Config.m_NullBindHookCounter, "Hook counter", 7);
+				if(g_Config.m_NullGodModeHookCounter)
+				{
+					Slider(g_Config.m_NullGodModeHookCounterGap, "Hook counter offset", 16, 400);
+					Slider(g_Config.m_NullGodModeHookCounterPull, "Hook counter strength (%)", 0, 300);
+					Slider(g_Config.m_NullGodModeHookCounterArc, "Swing around them (pendulum)", 0, 100);
+				}
+			}
+			struct SWeaponDefense
+			{
+				const char *m_pTitle;
+				const char *m_pAnyone;
+				int &m_Enabled;
+				int &m_Key;
+				int &m_Mode;
+				int &m_Ticks;
+				int &m_Cost;
+				int &m_Ring;
+			};
+			const SWeaponDefense aDefenses[] = {
+				{"Avoid hammers", "Anyone holding a hammer", g_Config.m_NullGodModeHammerDodge, g_Config.m_NullBindHammerDodge,
+					g_Config.m_NullGodModeHammerDodgeMode, g_Config.m_NullGodModeHammerLookahead, g_Config.m_NullGodModeHammerCost, g_Config.m_NullGodModeHammerRing},
+				{"Avoid rockets", "Anyone holding a rocket", g_Config.m_NullGodModeAvoidRocket, g_Config.m_NullBindAvoidRocket,
+					g_Config.m_NullGodModeAvoidRocketMode, g_Config.m_NullGodModeAvoidRocketLookahead, g_Config.m_NullGodModeAvoidRocketCost, g_Config.m_NullGodModeAvoidRocketRing},
+			};
+			for(int Index = 0; Index < static_cast<int>(std::size(aDefenses)); ++Index)
+			{
+				const auto &Defense = aDefenses[Index];
+				if(!Panel(Right, Defense.m_pTitle, Defense.m_Enabled ? 6 : 2))
+					continue;
+				Check(Defense.m_Enabled, "Enable");
+				Bind(Defense.m_Key, Defense.m_pTitle, 8 + Index);
+				if(Defense.m_Enabled)
+				{
+					const char *apTargets[] = {Localize("Only whoever is hooking you"), Localize(Defense.m_pAnyone)};
+					Choice(Defense.m_Mode, "Targets", apTargets, 2, 28 + Index);
+					Slider(Defense.m_Ticks, "Detect it from", 0, 60);
+					LogSlider(Defense.m_Cost, "Penalty", 0, 20000);
+					Check(Defense.m_Ring, "Show the range");
+				}
+			}
+			if(Panel(Right, "Dodging shots", 2 + (g_Config.m_NullGodModeWeapons ? 4 + !!g_Config.m_NullGodModeAutoWeapon : 0)))
+			{
+				Check(g_Config.m_NullGodModeWeapons, "Enable");
+				Bind(g_Config.m_NullBindDodging, "Dodging shots", 10);
+				if(g_Config.m_NullGodModeWeapons)
+				{
+					Slider(g_Config.m_NullGodModeWeaponRadius, "Watch for shots within", 0, 6000);
+					Check(g_Config.m_NullGodModeGrenade, "Fire your grenade to save yourself");
+					Check(g_Config.m_NullGodModeHammer, "Hammer back at point-blank range");
+					Check(g_Config.m_NullGodModeAutoWeapon, "Switch to a better weapon to survive");
+					if(g_Config.m_NullGodModeAutoWeapon)
+						Check(g_Config.m_NullGodModeRestoreWeapon, "Switch back to your weapon afterwards", true);
+				}
+			}
+		}
+		Scroll.End();
+		return;
+	}
+
+	if(MenuTab == 0)
 	{
 		const float MainHeight = (g_Config.m_KrxAimbotTargetGlow ? 240.0f : 185.0f) + (g_Config.m_KrxAimbotAdvancedSettings ? 80.0f : 0.0f);
 		if(Card(Left, MainHeight, "Main", "https://krxclient.gitbook.io/docs/features/aimbot"))
@@ -326,7 +638,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			}
 		}
 	}
-	else if(g_Config.m_KrxMenuTab == 1)
+	else if(MenuTab == 1)
 	{
 		if(Card(Left, 205.0f + 20.0f * (g_Config.m_KrxQuickStop + g_Config.m_KrxAutoJumpSave), "Bots", "https://krxclient.gitbook.io/docs/features/misc"))
 		{
@@ -562,7 +874,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			Text(g_Config.m_KrxAutoVoteKickReason, sizeof(g_Config.m_KrxAutoVoteKickReason), "", 1, "Enter reason here...");
 		}
 	}
-	else if(g_Config.m_KrxMenuTab == 2)
+	else if(MenuTab == 2)
 	{
 		if(Card(Left, g_Config.m_KrxFeaturesHud ? 260.0f : 105.0f, "HUD", "https://krxclient.gitbook.io/docs/features/visuals-hud"))
 		{
@@ -795,7 +1107,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			Check(g_Config.m_KrxSuperDyncam, "Super dyncam", false, "Enables super zoom when using dyncam");
 		}
 	}
-	else if(g_Config.m_KrxMenuTab == 3)
+	else if(MenuTab == 3)
 	{
 		const auto Action = [&](const char *pText, int Index, bool Active = false) {
 			static CButtonContainer s_aActions[8];
@@ -921,7 +1233,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				g_Config.m_KrxTileEditorClear = 1;
 		}
 	}
-	else if(g_Config.m_KrxMenuTab == 4)
+	else if(MenuTab == 4)
 	{
 		GameClient()->m_Tas.CheckAutoSyncVault();
 		const auto Action = [&](const char *pText, int Index, ColorRGBA ButtonColor = ColorRGBA(1, 1, 1, .5f)) {
@@ -1241,7 +1553,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			}
 		}
 	}
-	else if(g_Config.m_KrxMenuTab == 5)
+	else if(MenuTab == 5)
 	{
 		if(Card(Left, 290.0f, "Hotkeys"))
 		{

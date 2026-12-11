@@ -857,6 +857,12 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 				{
 					NameColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClAuthedPlayerColor));
 				}
+				if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
+				{
+					ColorRGBA WarColor;
+					if(GameClient()->NullWarlist().ColorForName(ClientData.m_aName, &WarColor))
+						NameColor = WarColor.WithAlpha(NameColor.a);
+				}
 				float PrefixWidth = 0;
 				if((OpenKrx::KrxProfileActive() && g_Config.m_KrxModDetector))
 				{

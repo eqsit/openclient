@@ -11,6 +11,7 @@
 #include <base/time.h>
 
 #include <engine/font_icons.h>
+#include <engine/shared/client_profile.h>
 #include <engine/graphics.h>
 #include <engine/shared/config.h>
 #include <engine/textrender.h>
@@ -623,6 +624,11 @@ void CHud::RenderCursor()
 		// Render local cursor
 		CurWeapon = std::max(0, GameClient()->m_aClients[GameClient()->m_Snap.m_LocalClientId].m_Predicted.m_ActiveWeapon);
 		TargetPos = GameClient()->m_Controls.m_aTargetPos[g_Config.m_ClDummy];
+		if((OpenKrx::NullProfileActive() || OpenKrx::NrxFlySelected()) && GameClient()->m_FlyMode.HandsOffActive())
+		{
+			const float Zoom = GameClient()->m_Camera.m_Zoom;
+			TargetPos = Center + (GameClient()->m_LocalCharacterPos - Center) / Zoom + GameClient()->m_FlyMode.VisualAim() * 120.0f;
+		}
 	}
 	else if(g_Config.m_ClCursorInSpec && Client()->State() != IClient::STATE_DEMOPLAYBACK &&
 		!GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_SpecInfo.m_SpectatorId == SPEC_FREEVIEW)
@@ -1674,6 +1680,8 @@ void CHud::OnNewSnapshot()
 
 void CHud::OnRender()
 {
+	if(OpenKrx::NullProfileActive() && GameClient()->m_NullTas.Editing())
+		return;
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 

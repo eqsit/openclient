@@ -66,6 +66,7 @@
 #include <generated/protocol7.h>
 #include <generated/protocolglue.h>
 
+#include <game/client/null/identity.h>
 #include <game/localization.h>
 #include <game/version.h>
 
@@ -240,6 +241,20 @@ int CClient::SendMsgActive(CMsgPacker *pMsg, int Flags)
 
 void CClient::SendInfo(int Conn)
 {
+	const int Profile = GameClient()->ServerIdentityProfile();
+	if(Profile == NullIdentity::BESTCLIENT)
+	{
+		CMsgPacker BestClient(NETMSG_IAMBESTCLIENT, true);
+		BestClient.AddString(NullIdentity::Preset(Profile).m_pAnnouncement);
+		SendMsg(Conn, &BestClient, MSGFLAG_VITAL);
+	}
+	if(Profile == NullIdentity::TCLIENT || Profile == NullIdentity::BESTCLIENT)
+	{
+		CMsgPacker TClient(NETMSG_IAMTATER, true);
+		TClient.AddString(NullIdentity::Preset(Profile).m_pAnnouncement);
+		SendMsg(Conn, &TClient, MSGFLAG_VITAL);
+	}
+
 	CMsgPacker MsgVer(NETMSG_CLIENTVER, true);
 	MsgVer.AddRaw(&m_ConnectionId, sizeof(m_ConnectionId));
 	MsgVer.AddInt(GameClient()->DDNetVersion());
@@ -732,6 +747,7 @@ void CClient::Connect(const char *pAddress, const char *pPassword)
 	m_CanReceiveServerCapabilities = true;
 
 	m_Sixup = OnlySixup;
+	GameClient()->PrepareServerIdentity(m_ConnectionId.m_aData[0]);
 	if(m_Sixup)
 	{
 		m_aNetClient[CONN_MAIN].Connect7(aConnectAddrs, NumConnectAddrs);
@@ -1673,6 +1689,22 @@ void CClient::ProcessServerPacket(CNetChunk *pPacket, int Conn, bool Dummy)
 	}
 	else if(Result == UNPACKMESSAGE_ANSWER)
 	{
+		if(Packer.m_MsgId == NETMSG_ITIS)
+		{
+			CUnpacker Answer;
+			Answer.Reset(Packer.Data(), Packer.Size());
+			CUuid QueriedUuid;
+			const int QueriedId = g_UuidManager.UnpackUuid(&Answer, &QueriedUuid);
+			const int Profile = GameClient()->ServerIdentityProfile();
+			if((QueriedId == NETMSG_IAMBESTCLIENT && Profile != NullIdentity::BESTCLIENT) ||
+				(QueriedId == NETMSG_IAMTATER && Profile != NullIdentity::TCLIENT && Profile != NullIdentity::BESTCLIENT))
+			{
+				CMsgPacker Unknown(NETMSG_IDONTKNOW, true);
+				Unknown.AddRaw(&QueriedUuid, sizeof(QueriedUuid));
+				SendMsg(Conn, &Unknown, MSGFLAG_VITAL);
+				return;
+			}
+		}
 		SendMsg(Conn, &Packer, MSGFLAG_VITAL);
 	}
 

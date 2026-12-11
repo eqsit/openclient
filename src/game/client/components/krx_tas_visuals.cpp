@@ -74,7 +74,6 @@ namespace OpenKrx
 		const float Intra = IntraTick();
 		auto *pWorld = World();
 		auto *pPreviousWorld = PreviousRenderWorld();
-		const bool NullEditor = NullEditorActive();
 		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
 		{
 			auto *pCurrent = pWorld->GetCharacterById(Id);
@@ -92,7 +91,7 @@ namespace OpenKrx
 			Data.m_RenderPrev.m_Weapon = pPrevious ? pPrevious->GetActiveWeapon() : pCurrent->GetActiveWeapon();
 			Data.m_RenderPrev.m_AttackTick = pPrevious ? pPrevious->GetAttackTick() : pCurrent->GetAttackTick();
 			Data.m_IsPredicted = true;
-			Data.m_IsPredictedLocal = NullEditor ? Id == m_NullTas.m_ClientId : Id == m_aIds[0] || Id == m_aIds[1];
+			Data.m_IsPredictedLocal = Id == m_aIds[0] || Id == m_aIds[1];
 			Data.m_RenderPos = mix(Data.m_PrevPredicted.m_Pos, Data.m_Predicted.m_Pos, Intra);
 			if(Id == GameClient()->m_aLocalIds[g_Config.m_ClDummy])
 			{
@@ -301,11 +300,6 @@ namespace OpenKrx
 
 	void CKrxTas::OnRender()
 	{
-		if(NullProfileActive())
-		{
-			RenderNullTas();
-			return;
-		}
 		UpdateVault();
 		UpdateLegacyConversion();
 		UpdateAnalysis();

@@ -4352,3 +4352,608 @@ No calculation yet: enable Avoid and perform a rescue.
 
 Replay calculation in demo
 == Hesaplamayı demoda tekrar oynat
+
+##### NullClient 4.2 #####
+
+Start TAS editor
+== TAS editörünü başlat
+
+Save before closing?
+== Kapatmadan önce kaydetmek ister misin?
+
+Could not open or save this TAS. Check its name and map.
+== TAS açılamadı veya kaydedilemedi. Adını ve haritasını kontrol et.
+
+New TAS from current position
+== Bulunduğum konumdan yeni TAS oluştur
+
+Continue current TAS
+== Açık TAS'a kaldığım yerden devam et
+
+Continue last autosave
+== Son otomatik kayıttan devam et
+
+Continue a saved TAS
+== Kayıtlı bir TAS seçip devam et
+
+Yes, save
+== Evet, kaydet
+
+Close without saving
+== Kaydetmeden kapat
+
+Save and close
+== Kaydet ve kapat
+
+Automatic recovery
+== Otomatik kurtarma kayıtları
+
+Saved runs
+== Kaydedilen TAS'lar
+
+After a hook, twitch left and right in the air to throw off enemy prediction.
+== Hook sonrasında havada sağa sola hareket ederek rakibin tahminini şaşırtır.
+
+Can't juke while hooked - the Hook counter steers your movement then and has priority. It runs only once you are freed. Never over Avoid Freeze, and only in the air.
+== Hook altındayken Juke çalışmaz; hareketi yöneten Hook counter önceliklidir. Yalnız hook bırakıldıktan sonra havada çalışır. Avoid Freeze kararlarının üzerine yazmaz.
+
+It answers only a real hammer hit - an enemy in reach who just swung - and swings back the same tick. Always on while switched on, and only ever at whoever hit you. Never fires over Avoid Freeze.
+== Yalnız menzil içindeki rakibin gerçek çekiç vuruşuna aynı tick içinde karşılık verir. Açıkken sürekli aktiftir ve sadece size vuran kişiyi hedefler. Avoid Freeze kararlarının üzerine ateş etmez.
+
+It only answers a real hammer hit - a hard knock from an enemy in reach who just swung - so a fall or a tee standing by never sets it off. The shell is aimed dead on them for the hardest possible throw, thrown the set number of ticks after the hit, and never fires over Avoid Freeze.
+== Yalnız menzildeki rakibin gerçek çekiç vuruşundan gelen güçlü darbeye karşılık verir; düşmek veya yanınızda duran biri tetiklemez. Grenade, vuruştan ayarlanan tick kadar sonra rakibe doğrudan nişanlanır. Avoid Freeze kararlarının üzerine ateş etmez.
+
+Only ever lets go when it can grab the same person straight back - in reach, a clear line, nothing between - so the hook is never lost. Does nothing on a wall hook, and never over Avoid Freeze. Works with any hook.
+== Hook'u yalnız aynı kişiyi hemen yeniden yakalayabilecekse bırakır; hedef menzilde ve aradaki hat açık olmalıdır. Duvara tutunurken çalışmaz. Avoid Freeze kararlarının üzerine yazmaz. Her hook ile çalışır.
+
+The offensive twin of Hook counter: while your rope is in someone it steers you onto the enabled side nearest where you hooked from and holds you there. Never over Avoid Freeze.
+== Hook counter'ın saldırı odaklı karşılığıdır: birine tutunduğunuzda sizi hook attığınız konuma en yakın etkin tarafa götürüp orada tutar. Avoid Freeze kararlarının üzerine yazmaz.
+
+Twitches you left and right at random in the air so a bot leading a hook or grenade misjudges where you go. Never over Avoid Freeze, and only in the air.
+== Havada rastgele sağa sola hareket ederek hook veya grenade için önünüzü hesaplayan botların tahminini şaşırtır. Yalnız havada çalışır ve Avoid Freeze kararlarının üzerine yazmaz.
+
+When someone hooks you, hook the wall opposite them so they can't reel you in.
+== Biri size hook attığında sizi çekememesi için karşı taraftaki duvara tutunur.
+
+When they hook you, throws your hook at the nearest wall opposite them and holds it for the chosen ticks, then releases - one anchor per grab. If they let go, so do you. Turn on re-throwing for the old endless brace/release cycle. Does nothing with no wall behind you, and never over Avoid Freeze.
+== Biri size tutunduğunda karşısındaki en yakın duvara hook atıp ayarlanan tick kadar tutar, sonra bırakır. Her tutuşta bir anchor atılır; rakip bırakırsa siz de bırakırsınız. Tekrar atmayı açmak sürekli tutunma/bırakma döngüsünü etkinleştirir. Arkanızda duvar yoksa çalışmaz; Avoid Freeze kararlarının üzerine yazmaz.
+
+While hooking a person, drop and re-grab in tiny flicks to scramble an enemy bot.
+== Birine hook ile tutunurken kısa bırakıp yeniden yakalama hareketleriyle rakip botu şaşırtır.
+
+With a hammer in hand, swing straight back at whoever hammers you.
+== Elinizde çekiç varsa size çekiç vuran kişiye hemen karşılık verir.
+
+Stays out of the range of people holding a rocket.
+== Elinde rocket tutan kişilerin menzilinden uzak durur.
+
+When you hook someone, glue yourself to a chosen side of them.
+== Birine hook attığınızda sizi onun seçilen tarafında tutar.
+
+Account
+== Hesap
+
+aimbot: picked #%d but no angle reaches them
+== aimbot: #%d seçildi ama hiçbir açı ona ulaşmıyor
+
+Never die
+== Asla ölme
+
+The tee you are not controlling keeps itself alive using everything above - the same detection, dodging and reflexes. Turn it off for the serial killer, which needs freedom to move.
+== Kontrol etmediğin tee, yukarıdaki her şeyle - aynı algılama, kaçınma ve reflekslerle - kendini hayatta tutar. Serbest hareket etmesi gereken seri katil için kapat.
+
+Hammer avoidance
+== Çekiç menzilinden kaçınma
+
+The tee you are not controlling picks its own target and works it using the weapons and footing above. Enable Never die for the dummy too, or it will die doing this.
+== Kontrol etmediğin tee kendi hedefini seçer ve yukarıdaki silah ve konumlanma ayarlarıyla işler. Dummy için de Asla Ölme'yi aç, yoksa bunu yaparken ölür.
+
+Never die (dummy)
+== Asla ölme (dummy)
+
+Ignore targets behind a wall
+== Duvar ardındaki hedefleri yok say
+
+Ads
+== Reklamlar
+
+Occasionally whispers nullclient.fun to a random player. Upgrade to make this optional.
+== Ara sıra rastgele bir oyuncuya nullclient.fun fısıldar. İsteğe bağlı yapmak için yükselt.
+
+REQUIRED
+== ZORUNLU
+
+Whisper Null to strangers on the server
+== Sunucudaki yabancılara Null'ı fısılda
+
+Off by default. Turn on to occasionally whisper nullclient.fun to a random player and help spread the client.
+== Varsayılan olarak kapalı. Ara sıra rastgele bir oyuncuya nullclient.fun fısıldayıp istemcinin yayılmasına yardımcı olmak için aç.
+
+Categories
+== Kategoriler
+
+New category
+== Yeni kategori
+
+Category color
+== Kategori rengi
+
+war is permanent
+== savaş kalıcıdır
+
+Delete category
+== Kategoriyi sil
+
+Members of '%s'
+== '%s' üyeleri
+
+No one here yet
+== Henüz kimse yok
+
+Join a server to see players
+== Oyuncuları görmek için bir sunucuya katıl
+
+Who counts as a threat: 0 only whoever is hooking you, 1 anyone with a hammer or grenade
+== Kimin tehdit sayılacağı: 0 sadece seni hook'layan, 1 çekiç veya bombası olan herkes
+
+Colour of the fly mode marker
+== Uçuş modu işaretinin rengi
+
+Path colour close to the tee
+== Tee'ye yakın yol rengi
+
+Path colour at the far end
+== Uzak uçtaki yol rengi
+
+Path colour while the tee is frozen
+== Tee donmuşken yol rengi
+
+Colour of the kill marker
+== Öldürme işaretinin rengi
+
+Last resort: bounce a laser off a wall to unfreeze
+== Son çare: buzu çözmek için duvara lazer sektir
+
+With no key bound it swings whenever a hammer is in hand. The key keeps its own job - hold mouse1 and it both fires and hammers.
+== Tuş atanmazsa elinde çekiç oldukça vurur. Tuş kendi görevini korur - mouse1'i basılı tut, hem ateş eder hem çekiçler.
+
+%s settings
+== %s ayarları
+
+Writes a very detailed report of your deaths and saves it. For developers.
+== Ölümlerin çok detaylı raporunu çıkarır ve kaydeder. Geliştiriciler için.
+
+Clear
+== Temizle
+
+Record
+== Kaydet
+
+Files
+== Dosyalar
+
+Keys
+== Tuşlar
+
+Record & play
+== Kaydet ve oynat
+
+Playback
+== Oynatma
+
+Lines · what to draw
+== Çizgiler · ne çizilsin
+
+Timing · how it moves
+== Zamanlama · nasıl hareket eder
+
+Editor keys
+== Editör tuşları
+
+More keys
+== Diğer tuşlar
+
+Fake aim while a TAS plays
+== TAS oynarken sahte nişan
+
+Loop when it finishes
+== Bitince başa sar
+
+Restart if the tee freezes
+== Donarsa baştan başlat
+
+Send /kill after a run
+== Bitince /kill gönder
+
+Route on the map
+== Haritada rota
+
+Look-ahead (drift + fire)
+== İleri görüş (savrulma + ateş)
+
+Weapon laser (always on)
+== Silah lazeri (hep açık)
+
+Predict fire in the look-ahead
+== İleri görüşte ateşi öngör
+
+Orange ring at the run's end
+== Rotanın sonundaki turuncu halka
+
+Auto-rewind on freeze
+== Donunca otomatik geri sar
+
+Give the sandbox all weapons
+== Sandbox'a tüm silahları ver
+
+Saved runs (%d)
+== Kayıtlı run'lar (%d)
+
+Control menu
+== Kontrol menüsü
+
+Keep flowing (hold)
+== Zamanı akıt (basılı tut)
+
+Seek back
+== Geri sar
+
+Seek forward
+== İleri sar
+
+Weapon laser (hold)
+== Silah lazeri (basılı tut)
+
+Speed up
+== Hızlan
+
+Speed down
+== Yavaşla
+
+Boost aim assist
+== Boost nişan yardımı
+
+Play / stop (on server)
+== Oynat / durdur (sunucuda)
+
+tool-assisted speedrun recorder
+== araç-destekli hızlı geçiş (TAS) kaydedici
+
+recording · %d frames
+== kaydediliyor · %d kare
+
+armed · walk to the green start
+== hazır · yeşil başlangıca yürü
+
+editing · tick %d / %d
+== düzenleniyor · tick %d / %d
+
+playing · %d / %d
+== oynatılıyor · %d / %d
+
+paused · %d / %d
+== duraklatıldı · %d / %d
+
+ready · %d frames
+== hazır · %d kare
+
+empty
+== boş
+
+Draw the recorded route and its start on the map
+== Kaydedilen rotayı ve başlangıcını haritada çizer
+
+Editor: draw the orange ring where the run ends (off by default)
+== Editör: run'ın bittiği yere turuncu halka çizer (varsayılan kapalı)
+
+Loop a playback back to the start when it finishes
+== Oynatma bitince baştan başa sarar
+
+Restart the run if the tee freezes during playback
+== Oynatma sırasında karakter donarsa run'ı baştan başlatır
+
+Send /kill after a playback finishes
+== Oynatma bitince /kill gönderir
+
+How many ticks a second the editor advances while a step key is held
+== Bir adım tuşu basılıyken editörün saniyede kaç tick ilerleyeceği
+
+How many ticks the editor keeps time flowing after you stop steering, before it freezes
+== Yönlendirmeyi bıraktıktan sonra editörün donmadan önce kaç tick zaman akıtacağı
+
+Editor: when the tee slides into freeze, jump back so you can retry the move
+== Editör: karakter donmaya kayınca hamleyi yeniden denemen için geri atlar
+
+Editor: how many ticks to jump back when the auto-rewind on freeze fires
+== Editör: donunca otomatik geri sarma tetiklenince kaç tick geri atlanacağı
+
+Editor: draw the look-ahead line (where the current input carries the tee, plus each shot's flight)
+== Editör: ileri görüş çizgisini çizer (mevcut girdinin karakteri götürdüğü yer, ayrıca her atışın uçuşu)
+
+Editor: give the sandbox tee every weapon with endless ammo (for building weapon runs)
+== Editör: sandbox karakterine sonsuz mermili tüm silahları verir (silah run'ları kurmak için)
+
+Editor: the look-ahead assumes you keep firing the held weapon, so its knockback shows in the path
+== Editör: ileri görüş silahı sürekli ateşlediğini varsayar, böylece geri tepmesi yolda görünür
+
+Editor: show where a hook thrown along your aim would grab, and the swing it pulls you into
+== Editör: nişanına göre atılan hook'un nereye tutunacağını ve seni hangi salınıma çekeceğini gösterir
+
+Editor: always draw the held weapon's aim line (otherwise it shows only while you hold S)
+== Editör: elindeki silahın nişan çizgisini hep çizer (aksi halde yalnızca S basılıyken görünür)
+
+Editor: how far ahead (in ticks) the drift/hook/fire look-ahead paths are drawn
+== Editör: savrulma/hook/ateş ileri görüş yollarının kaç tick ileriye çizileceği
+
+finish %.2fs
+== bitiş %.2fs
+
+Your dummy fires its laser to unfreeze you, including wall bounces.
+== Dummy, donduğunda seni lazerle çözer; duvarlardan sektirmeyi de hesaplar.
+
+Requires a laser dummy. Waits for you to leave freeze unless you are grounded.
+== Lazerli dummy gerekir. Zemindeysen ateş eder; havadaysan freeze dışına çıkmanı bekler.
+
+How far ahead the hook release looks; 0 uses the full survival horizon. Lower it (e.g. 20) to let the hook carry you closer to freeze before it is cut - less early cutting and oscillation, at the risk of cutting too late if set too low
+== Hook kesiminin bakış süresi; 0 tam koruma süresini kullanır. Düşürmek hook ile freeze’e yaklaşmana izin verir; erken kesimi azaltır, çok düşük değer geç kesim riski taşır.
+
+Also refuse a step into a spot beside freeze that no move (stand/turn/jump/hook) can escape - only ever where standing still is safe; 0 off
+== Hiçbir durma, dönme, zıplama veya hook hareketiyle çıkılamayan freeze yanındaki konumlara girişi de önler; yalnız durmak güvenliyken uygulanır. 0 kapalı.
+
+Treat contact range around anyone holding a rocket as ground to avoid
+== Roket tutan kişilerin yakınındaki temas alanından uzak durur.
+
+Who counts as a threat: 0 only whoever is hooking you, 1 anyone holding a rocket
+== Tehdit seçimi: 0 yalnız seni hooklayan roketli kişi, 1 roket tutan herkes.
+
+How far ahead your input is checked for walking into that range, in ticks
+== Bu alana giriş için hareketinin kaç tick ileriye kontrol edileceği.
+
+Penalty for a tick spent inside a rocket holder's reach
+== Roket tutan kişinin menzilinde geçirilen her tick’in maliyeti.
+
+Draw a thin ring at the avoided rocket reach
+== Kaçınılan roket menzilini ince bir halka ile gösterir.
+
+How much to swing around the puller like a pendulum on the way in, instead of cutting straight (0 = straight, as before)
+== Hooklayan kişiye düz gitmek yerine çevresinde sarkaç gibi dönme miktarı; 0 eski düz hareket.
+
+When an enemy hooks you, throw your own hook at the nearest wall opposite them and hold, so they cannot reel you in (Survival)
+== Bir düşman seni hookladığında ters yöndeki en yakın duvara hook atıp tutarak çekilmeni engeller.
+
+Use the dummy's laser to unfreeze the controlled tee, including wall bounces
+== Dummy’nin lazeriyle kontrol edilen karakteri çözer; duvar sekmelerini de hesaplar.
+
+How many ticks to hold your anchor hook after being hooked before releasing it
+== Anchor hook’un bırakılmadan önce kaç tick tutulacağı.
+
+Instead of one anchor per grab, keep re-throwing the anchor in an endless brace/release cycle while they hold you
+== Her tutuşta tek anchor yerine, düşman tutarken bırakıp yeniden atma döngüsünü sürdürür.
+
+Hold the shell when its own blast would knock you into freeze or death - never trade your own life for the shot
+== Kendi patlaması seni freeze’e veya ölüme itiyorsa roket atışını bekletir.
+
+With a hammer in hand, instantly swing back at whoever hammers you
+== Elinde çekiç varken sana çekiç vuran kişiye anında karşılık verir.
+
+While hooking a person, briefly drop and instantly re-grab the hook at short random intervals to scramble an enemy bot's calculations (only when a re-grab is possible)
+== Bir kişiyi hooklarken, tekrar tutmak mümkünse kısa rastgele aralıklarla bırakıp yeniden tutar; rakip botun hesabını şaşırtır.
+
+Gap between flicks: 0 slow, 1 medium, 2 fast; each flick's gap is randomised within the mode
+== Bırakma aralığı: 0 yavaş, 1 orta, 2 hızlı. Her aralık seçilen mod içinde rastgeledir.
+
+After a hook, twitch left and right in the air like a moonwalk to scramble an enemy bot's hook/rocket prediction
+== Hook sonrasında havada sağa sola hareket ederek rakip botun hook ve roket tahminini şaşırtır.
+
+When to juke: 0 after a hook lets go, 1 while being hooked, 2 both (while hooked yields to Hook counter)
+== Juke zamanı: 0 hook bırakılınca, 1 hooklanırken, 2 ikisi. Hooklanırken Hook counter önceliklidir.
+
+How long the after-hook juke lasts, in ticks
+== Hook sonrası juke hareketinin tick cinsinden süresi.
+
+While you hook a person, glue yourself to a chosen side of them - the offensive twin of Hook counter
+== Bir kişiyi hooklarken seçilen tarafına yanaşıp konumunu korur; Hook counter’ın saldırı karşılığıdır.
+
+Allow clinging to the top of whoever you hook
+== Hooklanan kişinin üstüne yerleşmeye izin verir.
+
+Allow clinging to the bottom of whoever you hook
+== Hooklanan kişinin altına yerleşmeye izin verir.
+
+Allow clinging to the left of whoever you hook
+== Hooklanan kişinin soluna yerleşmeye izin verir.
+
+Allow clinging to the right of whoever you hook
+== Hooklanan kişinin sağına yerleşmeye izin verir.
+
+How much it prefers to stand ABOVE the target in a fight (a mild nudge; the freeze-direction terms still outrank it, so it only decides on neutral ground); 0 off
+== Dövüşte hedefin üstünde durma tercihi. Freeze yönü önceliklidir; bu tercih yalnız eşit durumlarda etkiler. 0 kapalı.
+
+Compare short safe movement rollouts while crossing obstacles; 0 disables the extra terrain simulation
+== Engelleri aşarken kısa güvenli hareket simülasyonlarını karşılaştırır; 0 ek arazi simülasyonunu kapatır.
+
+Show the TAS-Beta tab and enable the recorder
+== TAS-Beta sekmesini gösterir ve kaydediciyi açar.
+
+Editor key: open/close the control menu (default LCTRL)
+== Editör: kontrol menüsünü açıp kapatan tuş; varsayılan sol Ctrl.
+
+Editor key: hold to keep time flowing (default TAB)
+== Editör: zamanı ilerletmek için basılı tutulan tuş; varsayılan Tab.
+
+Editor key: seek one tick back (default LEFT)
+== Editör: bir tick geri gitme tuşu; varsayılan sol ok.
+
+Editor key: seek one tick forward (default RIGHT)
+== Editör: bir tick ileri gitme tuşu; varsayılan sağ ok.
+
+Editor key: editor speed up (default UP)
+== Editör: hızı artırma tuşu; varsayılan yukarı ok.
+
+Editor key: editor speed down (default DOWN)
+== Editör: hızı azaltma tuşu; varsayılan aşağı ok.
+
+Editor key: hold for the boost aim assist (default B)
+== Editör: boost nişan yardımı için basılı tutulan tuş; varsayılan B.
+
+Editor key: hold to show the weapon laser (default S)
+== Editör: silah lazerini göstermek için basılı tutulan tuş; varsayılan S.
+
+Key that plays or stops the loaded TAS (0 = unbound)
+== Yüklenen TAS’ı oynatan veya durduran tuş; 0 atanmamış.
+
+Key that toggles Counter hammer (0 = unbound)
+== Counter hammer açma/kapatma tuşu; 0 atanmamış.
+
+Key that toggles Hook flicker (0 = unbound)
+== Hook flicker açma/kapatma tuşu; 0 atanmamış.
+
+Key that toggles Juke (0 = unbound)
+== Juke açma/kapatma tuşu; 0 atanmamış.
+
+Key that toggles Hook cling (0 = unbound)
+== Hook cling açma/kapatma tuşu; 0 atanmamış.
+
+Key that toggles Anchor hook (0 = unbound)
+== Anchor hook açma/kapatma tuşu; 0 atanmamış.
+
+Key that toggles Quick stop (0 = unbound)
+== Quick stop açma/kapatma tuşu; 0 atanmamış.
+
+Key that toggles Auto hammer (0 = unbound)
+== Auto hammer açma/kapatma tuşu; 0 atanmamış.
+
+Key that toggles Auto grenade (0 = unbound)
+== Auto grenade açma/kapatma tuşu; 0 atanmamış.
+
+Key that toggles Avoid rockets (0 = unbound)
+== Avoid rockets açma/kapatma tuşu; 0 atanmamış.
+
+Key that toggles Dummy laser auto unfreeze (0 = unbound)
+== Dummy laser auto unfreeze açma/kapatma tuşu; 0 atanmamış.
+
+Key that toggles Hook counter (0 = unbound)
+== Hook counter açma/kapatma tuşu; 0 atanmamış.
+
+Detect listed player names. Names can be impersonated; this does not verify moderator status.
+== Listedeki oyuncu adlarını algılar. İsimler taklit edilebilir; moderatör yetkisini doğrulamaz.
+
+Show MOD DETECTED
+== MOD DETECTED uyarısını göster
+
+Temporarily disable Avoid
+== Avoid’i geçici kapat
+
+Detect players whose exact names match the supplied moderator list
+== Verilen moderatör listesiyle adı tam eşleşen oyuncuları algılar
+
+Show MOD DETECTED in the upper left while a listed player is present
+== Listedeki biri sunucudayken sol üstte MOD DETECTED gösterir
+
+Temporarily suspend main and dummy Avoid while a listed player is present; keep saved settings
+== Listedeki biri sunucudayken ana ve dummy Avoid geçici durur; kayıtlı ayarlar korunur
+
+Show only the selected rescue path
+== Yalnız seçilen kurtarma yolunu göster
+
+Recent calculation snapshots
+== Son hesaplama görüntüleri
+
+Animation: 0 instant, 1 reveal, 2 loop
+== Animasyon: 0 anlık, 1 ilerleyen, 2 döngü
+
+Mark predicted freeze and death endpoints
+== Tahmini freeze ve ölüm sonlarını işaretle
+
+Tasks
+== Görevler
+
+Choose how Avoid protects you.
+== Avoidin sizi nasıl koruyacağını seçin.
+
+Even I am not sure whether it protects you.
+== Koruyup korumadığından ben bile emin değilim.
+
+Very relaxed, but sometimes it roleplays being blind.
+== Çok rahat ancak bazen kör rolplayi yapabiliyor.
+
+The least interference for the protection it provides.
+== Gücüne kıyasla size en az müdahale eden mod.
+
+It may intervene in some situations, but provides the strongest protection.
+== Bazı konumlarda size müdahale etse de, en etkili korumayı sağlar.
+
+Protect me from my own hooks too
+== Beni hooklarımdan da koru
+
+Show the selected Avoid style's advanced settings
+== Seçili Avoid modunun gelişmiş ayarlarını gösterir.
+
+Legit Mode: release your hook only when delaying the release is no longer safe
+== Legit Mode: hooku bırakmayı geciktirmek artık güvenli değilse hooku keser.
+
+Avoid style: 0 Legit, 1 Boost, 2 Overdrive, 3 God
+== Avoid modu: 0 Legit, 1 Boost, 2 Overdrive, 3 God.
+
+Occasional idle glances
+== Boştayken ara sıra etrafa bak
+
+Show planned movement
+== Planlanan hareketi göster
+
+Remove defeated enemies
+== Yenilen düşmanları listeden çıkar
+
+Show risk map
+== Risk haritasını göster
+
+Rescue selected friends with laser
+== Seçilen dostları lazerle kurtar
+
+Leave risky positions after contact
+== Temas sonrası riskli konumdan uzaklaş
+
+Adapt to unstable latency
+== Kararsız gecikmeye uyum sağla
+
+Adapt Hands-off safety to latency spikes and stale server updates
+== Hands-off güvenliğini ani gecikmelere ve eski sunucu verilerine göre uyarla
+
+Travel to rescue friends
+== Dostları kurtarmaya git
+
+Enemies first
+== Önce düşmanlar
+
+Friends first
+== Önce dostlar
+
+Take over with WASD
+== WASD ile kontrolü devral
+
+Travel to selected frozen friends and extract them with hook, hammer or laser
+== Seçilen donmuş dostlara git; hook, hammer veya lazer ile kurtar.
+
+Hands-off priority: 0 enemies first, 1 rescue friends first
+== Hands-off önceliği: 0 önce düşmanlar, 1 önce dostları kurtar.
+
+Temporarily leave a risky destination after player contact
+== Oyuncu teması sonrası seçilen riskli hedeften geçici olarak uzaklaş.
+
+Advanced physics combat
+== Gelişmiş fizik tabanlı savaş
+
+Fast precision parkour
+== Hızlı ve hassas parkur
+
+Swept freeze safety check
+== Hareket boyunca freeze güvenlik kontrolü
+
+Hands-off advanced combat: ballistic grenade knockback, physics hook lead, DDRace shotgun pulls, and joint-physics kill rollouts
+== Gelişmiş Hands-off savaşı: parabolik roket itişi, fizik hook nişanı, DDRace shotgun çekişi ve ortak fizik değerlendirmesi.
+
+Hands-off upgraded parkour: checkpoint beam search, corner/swing hooks, speed preservation, and pre-aim
+== Gelişmiş Hands-off parkuru: artırımlı beam arama, köşe/salınım hook'ları, hız koruması ve ön nişan.
+
+Fast exact swept-freeze contact checks in autonomous safety rollouts
+== Otonom güvenlik simülasyonlarında hareket boyunca hızlı ve kesin freeze temas kontrolü.

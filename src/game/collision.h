@@ -34,6 +34,7 @@ struct CAntibotMapData;
 
 class CCollision
 {
+	friend class CFlyPathJob;
 public:
 	// Fent's background physics must never borrow the live writable tile grid.
 	std::unique_ptr<CCollision> CreateIsolatedCopy() const;
@@ -58,6 +59,7 @@ public:
 	~CCollision();
 
 	void Init(CLayers *pLayers);
+	void InitGrid(int Width, int Height, CTile *pTiles);
 	void Unload();
 	void FillAntibot(CAntibotMapData *pMapData) const;
 

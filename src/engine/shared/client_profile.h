@@ -19,12 +19,12 @@ inline bool KrxProfileActive() { return !NullProfileActive(); }
 inline bool NrxFlySelected() { return NrxProfileActive() && g_Config.m_NrxFlySelected; }
 inline bool KrxAvoidAgentsActive() { return KrxProfileActive() && !NrxFlySelected(); }
 
-inline bool NullAimActive() { return NrxProfileActive() ? g_Config.m_NrxAimbot : NullProfileActive() && g_Config.m_NullAimbot; }
+inline bool NullAimActive() { return (NullProfileActive() || NrxProfileActive()) && g_Config.m_NullAimbot; }
 inline bool NrxManualDummy() { return g_Config.m_ClDummyCopyMoves || g_Config.m_ClDummyControl; }
 inline bool NullSerialActive(int Slot)
 {
 	if(NrxProfileActive())
-		return Slot != g_Config.m_ClDummy && g_Config.m_NrxDummySerial && !NrxManualDummy();
+		return Slot != g_Config.m_ClDummy && g_Config.m_NullSerialKillerDummy && !NrxManualDummy();
 	return NullProfileActive() && (Slot == g_Config.m_ClDummy ? g_Config.m_NullSerialKiller : g_Config.m_NullSerialKillerDummy);
 }
 

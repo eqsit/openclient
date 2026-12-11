@@ -16,6 +16,7 @@
 #include <engine/font_icons.h>
 #include <engine/graphics.h>
 #include <engine/keys.h>
+#include <engine/shared/client_profile.h>
 #include <engine/shared/localization.h>
 #include <engine/storage.h>
 #include <engine/textrender.h>
@@ -564,7 +565,7 @@ void CMenus::RenderDemoPlayer(CUIRect MainView)
 		PositionToSeek = 0.0f;
 	}
 	Ui()->DoToolTip(&s_ResetButton, &Button, Localize("Stop the current demo"));
-	if(GameClient()->m_NullClient.Selected())
+	if(OpenKrx::NullProfileActive())
 	{
 		ButtonBar.VSplitLeft(Margins, nullptr, &ButtonBar);
 		ButtonBar.VSplitLeft(ButtonbarHeight, &Button, &ButtonBar);

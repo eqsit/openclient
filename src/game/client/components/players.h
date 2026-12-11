@@ -46,6 +46,8 @@ class CPlayers : public CComponent
 	std::shared_ptr<CManagedTeeRenderInfo> m_pSpectatorTeeRenderInfo;
 
 public:
+	void RenderStandalone(const CScreenRect &ScreenRect, const CNetObj_Character *pPrevChar,
+		const CNetObj_Character *pCurChar, const CTeeRenderInfo *pRenderInfo, float Intra);
 	float GetPlayerTargetAngle(
 		const CNetObj_Character *pPrevChar,
 		const CNetObj_Character *pPlayerChar,
