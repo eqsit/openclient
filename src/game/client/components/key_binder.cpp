@@ -32,7 +32,11 @@ CKeyBinder::CKeyReaderResult CKeyBinder::DoKeyReader(CButtonContainer *pReaderBu
 	CKeyReaderResult Result = {CurrentBind, false};
 
 	CUIRect KeyReaderButton, ClearButton;
-	pRect->HMargin(2.0f, &KeyReaderButton);
+	// Standalone hotkey rows use the full KRX button. Keep the inset
+	// reader and separate clear icon for the existing controls editor.
+	KeyReaderButton = *pRect;
+	if(ShowClearButton)
+		pRect->HMargin(2.0f, &KeyReaderButton);
 	int ClearButtonResult = 0;
 	if(ShowClearButton && CurrentBind.m_Key != KEY_UNKNOWN)
 	{
@@ -86,12 +90,16 @@ CKeyBinder::CKeyReaderResult CKeyBinder::DoKeyReader(CButtonContainer *pReaderBu
 		GameClient()->m_Binds.GetKeyBindName(Result.m_Bind.m_Key, Result.m_Bind.m_ModifierMask, aBuf, sizeof(aBuf));
 	}
 
-	const float Opacity = Unbound ? 0.16f : 0.28f;
-	const ColorRGBA Color = TakingKey ? ColorRGBA(0.25f, 0.80f, 0.45f, 0.35f) :
+	const float Opacity = !ShowClearButton ? 0.5f : (Unbound ? 0.16f : 0.28f);
+	const ColorRGBA CaptureColor = ShowClearButton ? ColorRGBA(0.25f, 0.80f, 0.45f, 0.35f) : ColorRGBA(0.0f, 1.0f, 0.0f, 0.4f);
+	const ColorRGBA Color = TakingKey ? CaptureColor :
 					    ColorRGBA(1.0f, 1.0f, 1.0f, Opacity * Ui()->ButtonColorMul(pReaderButton));
 	KeyReaderButton.Draw(Color, IGraphics::CORNER_ALL, 5.0f);
 	CUIRect Label;
-	KeyReaderButton.VMargin(5.0f, &Label);
+	if(ShowClearButton)
+		KeyReaderButton.VMargin(5.0f, &Label);
+	else
+		KeyReaderButton.HMargin(1.0f, &Label);
 	SLabelProperties Props;
 	Props.m_MaxWidth = Label.w;
 	Ui()->DoLabel(&Label, aBuf, Label.h * CUi::ms_FontmodHeight, TEXTALIGN_MC, Props);

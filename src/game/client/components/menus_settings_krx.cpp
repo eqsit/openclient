@@ -292,8 +292,9 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			static CButtonContainer s_aReaders[11], s_aClears[11];
 			CUIRect Label;
 			Body.HSplitTop(20.0f, &Row, &Body);
-			Row.VSplitMid(&Label, &Row, 5.0f);
+			Row.VSplitLeft(135.0f, &Label, &Row);
 			Ui()->DoLabel(&Label, Localize(pLabel), 13.0f, TEXTALIGN_ML);
+			Body.HSplitTop(2.0f, nullptr, &Body);
 			const auto *pBinding = CNullBinds::FindNrxBinding(Value);
 			if(!pBinding)
 				return;
@@ -1570,7 +1571,6 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			Key(7, "Hook Ride (risky):", "toggle krx_hookride 1 0");
 			Key(8, "Avoid Freeze:", "toggle krx_avoidfreeze 1 0");
 			Key(9, "Auto Edge:", "+toggle krx_autoedge 1 0", "toggle krx_autoedge 1 0");
-			Body.HSplitTop(2.0f, nullptr, &Body);
 			Key(10, "Laser Unfreeze Bot:", "toggle krx_unfreezebot 1 0");
 		}
 		if(Card(Right, g_Config.m_KrxPredictionAdvancedSettings ? 245.0f : 145.0f, "Settings", "https://krxclient.gitbook.io/docs/features/settings"))

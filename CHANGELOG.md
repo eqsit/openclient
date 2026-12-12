@@ -1,5 +1,9 @@
 # Changes
 
+## OpenClient v2.2 hotkey update
+
+- Match KRX hotkey button height, spacing, contrast and key capture feedback in KRX and NRX. Empty bindings stay blank.
+
 ## v2026.12.12.1
 
 - Release held actions when a key is released in a menu, chat or the console. Ignore keyboard repeat for toggle binds.
