@@ -115,7 +115,7 @@ bool CNullBinds::OnInput(const IInput::CEvent &Event)
 	const bool Nrx = OpenKrx::NrxProfileActive();
 	const bool Repeat = (Event.m_Flags & IInput::FLAG_REPEAT) != 0;
 	const int KeyMask = Nrx ? CBinds::GetModifierMaskOfKey(Event.m_Key) : KeyModifier::NONE;
-	const int Modifiers = Nrx ? CBinds::GetModifierMask(Input()) & ~KeyMask : KeyModifier::NONE;
+	const int Modifiers = Nrx ? Event.m_ModifierMask & ~KeyMask : KeyModifier::NONE;
 	bool Handled = false;
 	for(int i = 0; i < Count; i++)
 	{
