@@ -776,6 +776,18 @@ MACRO_CONFIG_INT(KrxGrenadeSaver, krx_grenadesaver, 1, 0, 1, CFGFLAG_CLIENT | CF
 #include "krx_new_classic_config.h"
 #include <game/client/null/null_variables.h>
 MACRO_CONFIG_INT(OpenKrxAvoidProvider, openkrx_profile, 0, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Client profile (0 KRX, 1 NullClient, 2 NRX)")
+// NRX combinations override the shared single key. Zero inherits it, -1 disables it.
+MACRO_CONFIG_INT(NrxBindAimbot, nrx_bind_aimbot, 0, -1, 65535, CFGFLAG_CLIENT | CFGFLAG_SAVE, "NRX aimbot key + 2048 * modifier mask (0 inherit, -1 disabled)")
+MACRO_CONFIG_INT(NrxBindAimbotHook, nrx_bind_aimbot_hook, 0, -1, 65535, CFGFLAG_CLIENT | CFGFLAG_SAVE, "NRX aimbot_hook key + 2048 * modifier mask (0 inherit, -1 disabled)")
+MACRO_CONFIG_INT(NrxBindFlyMode, nrx_bind_flymode, 0, -1, 65535, CFGFLAG_CLIENT | CFGFLAG_SAVE, "NRX flymode key + 2048 * modifier mask (0 inherit, -1 disabled)")
+MACRO_CONFIG_INT(NrxBindFlyHold, nrx_bind_flyhold, 0, -1, 65535, CFGFLAG_CLIENT | CFGFLAG_SAVE, "NRX flyhold key + 2048 * modifier mask (0 inherit, -1 disabled)")
+MACRO_CONFIG_INT(NrxBindGodModeDummy, nrx_bind_godmode_dummy, 0, -1, 65535, CFGFLAG_CLIENT | CFGFLAG_SAVE, "NRX godmode_dummy key + 2048 * modifier mask (0 inherit, -1 disabled)")
+MACRO_CONFIG_INT(NrxBindSerialDummy, nrx_bind_serial_dummy, 0, -1, 65535, CFGFLAG_CLIENT | CFGFLAG_SAVE, "NRX serial_dummy key + 2048 * modifier mask (0 inherit, -1 disabled)")
+MACRO_CONFIG_INT(NrxBindDummyLaserUnfreeze, nrx_bind_dummy_laser_unfreeze, 0, -1, 65535, CFGFLAG_CLIENT | CFGFLAG_SAVE, "NRX dummy_laser_unfreeze key + 2048 * modifier mask (0 inherit, -1 disabled)")
+MACRO_CONFIG_INT(NrxBindHookCounter, nrx_bind_hook_counter, 0, -1, 65535, CFGFLAG_CLIENT | CFGFLAG_SAVE, "NRX hook_counter key + 2048 * modifier mask (0 inherit, -1 disabled)")
+MACRO_CONFIG_INT(NrxBindHammerDodge, nrx_bind_hammer_dodge, 0, -1, 65535, CFGFLAG_CLIENT | CFGFLAG_SAVE, "NRX hammer_dodge key + 2048 * modifier mask (0 inherit, -1 disabled)")
+MACRO_CONFIG_INT(NrxBindAvoidRocket, nrx_bind_avoid_rocket, 0, -1, 65535, CFGFLAG_CLIENT | CFGFLAG_SAVE, "NRX avoid_rocket key + 2048 * modifier mask (0 inherit, -1 disabled)")
+MACRO_CONFIG_INT(NrxBindDodging, nrx_bind_dodging, 0, -1, 65535, CFGFLAG_CLIENT | CFGFLAG_SAVE, "NRX dodging key + 2048 * modifier mask (0 inherit, -1 disabled)")
 MACRO_CONFIG_INT(NrxFlySelected, nrx_fly_selected, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Select Null Fly mode in the NRX Avoid menu")
 MACRO_CONFIG_INT(KrxPredictionTeleports, krx_predictionteleports, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Prediction teleport support on/off")
 MACRO_CONFIG_INT(KrxPredictionAdvancedSettings, krx_predictionadvancedsettings, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show advanced prediction settings")

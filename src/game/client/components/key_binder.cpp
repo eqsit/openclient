@@ -83,7 +83,7 @@ CKeyBinder::CKeyReaderResult CKeyBinder::DoKeyReader(CButtonContainer *pReaderBu
 	}
 	else if(Unbound)
 	{
-		str_copy(aBuf, Localize("Unbound"));
+		aBuf[0] = '\0';
 	}
 	else
 	{
@@ -98,8 +98,6 @@ CKeyBinder::CKeyReaderResult CKeyBinder::DoKeyReader(CButtonContainer *pReaderBu
 	KeyReaderButton.VMargin(5.0f, &Label);
 	SLabelProperties Props;
 	Props.m_MaxWidth = Label.w;
-	if(Unbound && !TakingKey)
-		Props.SetColor(ColorRGBA(1.0f, 1.0f, 1.0f, 0.65f));
 	Ui()->DoLabel(&Label, aBuf, Label.h * CUi::ms_FontmodHeight, TEXTALIGN_MC, Props);
 
 	return Result;

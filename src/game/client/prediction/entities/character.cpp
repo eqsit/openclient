@@ -714,12 +714,12 @@ void CCharacter::HandleSkippableTiles(int Index)
 	// New KRX2736f0 writes character+321 = DeepFrozen and timer99999.
 	// Tile12/13 and FireWeapon259be0 independently identify that byte;
 	// IsInFreeze is the preceding byte320 and is not written by this branch.
-	const bool AvoidDeath = !GameWorld()->m_WorldConfig.m_KrxCapturedAvoid && g_Config.m_AvoidFreeze &&
+	const bool AvoidDeath = OpenKrx::KrxAvoidAgentsActive() && !GameWorld()->m_WorldConfig.m_KrxCapturedAvoid && g_Config.m_AvoidFreeze &&
 		(g_Config.m_AvoidAgentType == 2 ? g_Config.m_AvoidBlatantDeath : g_Config.m_AvoidLegitDeath);
 	if(!GameWorld()->m_WorldConfig.m_NullPrediction && OpenKrx::KrxProfileActive() &&
 		(g_Config.m_KrxPredictionDeathTile || (g_Config.m_KrxAutoEdge && g_Config.m_KrxAutoEdgeDetectDeath) ||
-		   (GameWorld()->m_WorldConfig.m_KrxPrediction && g_Config.m_KrxRecordReplay) ||
-		   (GameWorld()->m_WorldConfig.m_KrxPrediction && (GameWorld()->m_WorldConfig.m_KrxAvoidDeath || AvoidDeath))) &&
+		   g_Config.m_KrxRecordReplay || AvoidDeath ||
+		   (GameWorld()->m_WorldConfig.m_KrxPrediction && GameWorld()->m_WorldConfig.m_KrxAvoidDeath)) &&
 		!m_Core.m_Super)
 	{
 		for(const vec2 Offset : {vec2(GetProximityRadius() / 3.0f, -GetProximityRadius() / 3.0f),
@@ -1036,7 +1036,7 @@ void CCharacter::HandleTiles(int Index)
 		const int EvilTele = Collision()->IsEvilTeleport(MapIndex);
 		const bool CheckEvil = Collision()->IsCheckEvilTeleport(MapIndex);
 		const bool Check = Collision()->IsCheckTeleport(MapIndex);
-		const bool AvoidTeles = GameWorld()->m_WorldConfig.m_KrxPrediction && !GameWorld()->m_WorldConfig.m_KrxCapturedAvoid && g_Config.m_AvoidFreeze &&
+		const bool AvoidTeles = OpenKrx::KrxAvoidAgentsActive() && !GameWorld()->m_WorldConfig.m_KrxCapturedAvoid && g_Config.m_AvoidFreeze &&
 			(g_Config.m_AvoidAgentType == 2 ? g_Config.m_AvoidBlatantTeles : g_Config.m_AvoidLegitTeles);
 		if(!GameWorld()->m_WorldConfig.m_NullPrediction && OpenKrx::KrxProfileActive() &&
 			(!g_Config.m_KrxPredictionTeleports || GameWorld()->m_WorldConfig.m_KrxAvoidTeles || AvoidTeles ||

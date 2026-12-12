@@ -2,6 +2,7 @@
 #define GAME_CLIENT_NULL_BINDS_H
 
 #include <game/client/component.h>
+#include <game/client/components/binds.h>
 
 /**
  * Key binds for the null features - a curated, tier-gated version of the game's own
@@ -61,10 +62,15 @@ public:
 		int m_Feature; // CNullAuth::FEATURE_* that unlocks it, or 0 for everyone
 		int m_Kind; // one of EKind
 		int m_Category; // one of ECategory
+		int *m_pNrxOverride = nullptr;
+
+		CBindSlot NrxSlot() const;
+		void SetNrxSlot(CBindSlot Slot) const;
 	};
 
 	/** The shared table and its length. */
 	static const SBindable *Table(int &Count);
+	static const SBindable *FindNrxBinding(const int &Key);
 
 	/** Whether the account's tier includes this feature (so it may be bound/fired). */
 	bool Entitled(const SBindable &Bind) const;

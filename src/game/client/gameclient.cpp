@@ -737,6 +737,9 @@ void CGameClient::SyncFeatureProfile()
 		m_Fent.OnReset();
 		m_Tas.SuspendKrxTasProfile((m_LastFeatureProfile == OpenKrx::PROFILE_NRX) != OpenKrx::NrxProfileActive());
 		ConfigManager()->SetNrxSettingsActive(OpenKrx::NrxProfileActive());
+		// An inactive profile must never start recording over its saved track.
+		// Clear incoming one-shot actions without swapping the replays again.
+		m_Tas.SuspendKrxTasProfile(false);
 		m_pDiscord->SetEnabled(OpenKrx::KrxProfileActive() && g_Config.m_KrxDiscordRpc);
 
 		// Keep the protocol counters from the last transmitted packets. Reset

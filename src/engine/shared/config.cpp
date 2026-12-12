@@ -8,6 +8,7 @@
 
 #include <engine/config.h>
 #include <engine/console.h>
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 #include <engine/shared/console.h>
 #include <engine/shared/protocol.h>
@@ -49,6 +50,19 @@ void SIntConfigVariable::CommandCallback(IConsole::IResult *pResult, void *pUser
 			return;
 
 		int Value = pResult->GetInteger(0);
+
+		// Ignore deferred TAS actions, including legacy names and toggle binds.
+		// Keep settings such as the replay filename editable for either profile.
+		if(Value && (pData->m_Flags & CFGFLAG_CLIENT) != 0)
+		{
+			const char *pNrx = str_startswith(pData->m_pScriptName, "nrx_");
+			const char *pName = pNrx ? pNrx : pData->m_pScriptName;
+			if((!OpenKrx::KrxProfileActive() || (pNrx != nullptr) != OpenKrx::NrxProfileActive()) &&
+				(str_comp(pName, "krx_recordreplay") == 0 || str_comp(pName, "krx_loadreplay") == 0 ||
+					str_comp(pName, "krx_tasrewind") == 0 || str_comp(pName, "krx_tasforward") == 0 ||
+					str_comp(pName, "krx_tasrespawn") == 0))
+				return;
+		}
 
 		// do clamping
 		if(pData->m_Min != pData->m_Max)

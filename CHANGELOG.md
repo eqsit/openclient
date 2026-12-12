@@ -1,5 +1,14 @@
 # Changes
 
+## v2026.12.12.1
+
+- Release held actions when a key is released in a menu, chat or the console. Ignore keyboard repeat for toggle binds.
+- Validate a single TAS track when the dummy is absent. Collect completed flow field benchmarks even with the overlay hidden.
+- Keep replay metadata during JSON conversion, back up the original and skip existing files. Respect the playing state and selected path in the TAS editor.
+- Fix Quick Stop at ledges, Pilot follow updates, Fent jump costs and Avoid handling of death tiles and teleports.
+- Fix close hook targets, Hook Ride angles, dummy target filtering and the original aim for a direct Auto Unfreeze hit.
+- Keep TAS commands in the active profile. Preserve modifiers on NRX shortcuts and leave empty key fields blank.
+
 ## v2026.12.11.5
 
 - Updated the NullClient profile and NRX components to NullClient 4.2.

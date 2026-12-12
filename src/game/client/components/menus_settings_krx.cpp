@@ -294,10 +294,13 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			Body.HSplitTop(20.0f, &Row, &Body);
 			Row.VSplitMid(&Label, &Row, 5.0f);
 			Ui()->DoLabel(&Label, Localize(pLabel), 13.0f, TEXTALIGN_ML);
-			const CBindSlot Current(Value, KeyModifier::NONE);
+			const auto *pBinding = CNullBinds::FindNrxBinding(Value);
+			if(!pBinding)
+				return;
+			const CBindSlot Current = pBinding->NrxSlot();
 			const auto Result = GameClient()->m_KeyBinder.DoKeyReader(&s_aReaders[Index], &s_aClears[Index], &Row, Current, false, false);
 			if(!Result.m_Aborted && Result.m_Bind != Current)
-				Value = Result.m_Bind.m_Key;
+				pBinding->SetNrxSlot(Result.m_Bind);
 		};
 		if(MenuTab == 0)
 		{
