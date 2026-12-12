@@ -18,10 +18,19 @@ bool CKeyBinder::OnInput(const IInput::CEvent &Event)
 		return false;
 	}
 
+	// Hotkey rows remember modifiers at press time. Releasing Ctrl
+	// before the letter must not turn a shortcut into a bare Ctrl bind.
+	const int Modifier = CBinds::GetModifierMaskOfKey(Event.m_Key);
+	if(m_CaptureChord && !m_Key && (Event.m_Flags & IInput::FLAG_PRESS) &&
+		!(Event.m_Flags & IInput::FLAG_REPEAT) && Modifier == KeyModifier::NONE)
+		m_Key = {Event.m_Key, Event.m_ModifierMask};
+
 	if(Event.m_Flags & IInput::FLAG_RELEASE)
 	{
-		const int ModifierCombination = Event.m_ModifierMask & ~CBinds::GetModifierMaskOfKey(Event.m_Key);
-		m_Key = {Event.m_Key, ModifierCombination};
+		if(m_Key && Event.m_Key != m_Key->m_Key && Event.m_Key != KEY_ESCAPE)
+			return true;
+		if(!m_Key || Event.m_Key == KEY_ESCAPE)
+			m_Key = {Event.m_Key, Event.m_ModifierMask & ~Modifier};
 		m_TakeKey = false;
 	}
 	return true;
@@ -52,6 +61,7 @@ CKeyBinder::CKeyReaderResult CKeyBinder::DoKeyReader(CButtonContainer *pReaderBu
 	{
 		m_pKeyReaderId = pReaderButton;
 		m_TakeKey = true;
+		m_CaptureChord = !ShowClearButton;
 		m_Key = std::nullopt;
 	}
 	else if(ButtonResult == 2 || ClearButtonResult != 0)
@@ -59,7 +69,7 @@ CKeyBinder::CKeyReaderResult CKeyBinder::DoKeyReader(CButtonContainer *pReaderBu
 		Result.m_Bind = CBindSlot(KEY_UNKNOWN, KeyModifier::NONE);
 	}
 
-	if(m_pKeyReaderId == pReaderButton && m_Key.has_value())
+	if(m_pKeyReaderId == pReaderButton && !m_TakeKey && m_Key.has_value())
 	{
 		if(m_Key.value().m_Key == KEY_ESCAPE)
 		{

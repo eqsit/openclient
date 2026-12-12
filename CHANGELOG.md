@@ -3,6 +3,7 @@
 ## OpenClient v2.2 hotkey update
 
 - Match KRX hotkey button height, spacing, contrast and key capture feedback in KRX and NRX. Empty bindings stay blank.
+- Keep the modifier in a hotkey even when you release it before the letter.
 
 ## v2026.12.12.1
 
