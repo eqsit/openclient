@@ -684,6 +684,8 @@ public:
 	 * search but no longer the same question.
 	 */
 	bool AnySurvivor(CNullSim *pSim, const CNetObj_PlayerInput &Held, const CNullGoal &Goal, int Horizon);
+	// A flat, unrestricted survival probe. Checkpoint -1 starts at the snapshot.
+	bool ProbeSurvivors(CNullSim *pSim, const CNetObj_PlayerInput &Held, const CNullGoal &Goal, int Horizon, int Checkpoint);
 
 	/**
 	 * How many ticks of the move that just won are still owed.
@@ -728,6 +730,7 @@ public:
 
 	/** What the move that won plays on the given tick of itself. */
 	CNetObj_PlayerInput PlanInput(const CNetObj_PlayerInput &Held, int Tick);
+	CNetObj_PlayerInput PreviewInput(const CNetObj_PlayerInput &Held, int Tick) const;
 	bool ExtendTravel(CNullSim *pSim, const CNetObj_PlayerInput &Held, const CNullGoal &Goal, int Horizon, float HookLength, CNetObj_PlayerInput *pOut, bool Explore = false, int PreviousAge = -1);
 	/**
 	 * Physics-verified unfreeze jump solver: evaluates running/jumping/double-jump
@@ -958,12 +961,16 @@ private:
 	 * Returns the first leg whose best continuation ends somewhere the tee can
 	 * carry on from, or null when a second move does not rescue what one could not.
 	 */
-	const CMove *Chain(CNullSim *pSim, const CNetObj_PlayerInput &Held, const CNullGoal &Goal, int Horizon);
+	const CMove *Chain(CNullSim *pSim, const CNetObj_PlayerInput &Held, const CNullGoal &Goal, int Horizon, int SeededWorkers);
 	bool ExploreTravel(CNullSim *pSim, const CNetObj_PlayerInput &Held, const CNullGoal &Goal, float HookLength, CNetObj_PlayerInput *pOut, int PreviousAge, bool Wide = false);
 
 	// How each move turned out, kept so the deeper look can choose which ones are
 	// worth continuing from without evaluating everything a second time.
 	std::vector<CVerdict> m_vVerdicts;
+	// Chain reuses these buffers without overwriting the first leg's verdicts.
+	std::vector<int> m_vChainSeeds;
+	std::vector<int> m_vChainNext;
+	std::vector<CVerdict> m_vChainResults;
 	bool m_CaptureVisuals = false;
 	int m_VisualRevision = 0;
 	std::vector<std::vector<vec2>> m_vVisualSamples;
@@ -1030,7 +1037,11 @@ private:
 	// bug as the one the plan itself is fixing.
 	bool m_PlanHandBack = false;
 
-	CNetObj_PlayerInput InputFor(const CMove &Move, const CNetObj_PlayerInput &Held, int Tick) const;
+	CNetObj_PlayerInput InputFor(const CMove &Move, const CNetObj_PlayerInput &Held, int Tick, bool HandBack) const;
+	CNetObj_PlayerInput InputFor(const CMove &Move, const CNetObj_PlayerInput &Held, int Tick) const
+	{
+		return InputFor(Move, Held, Tick, m_HandBack);
+	}
 
 	/**
 	 * Plays a move out from wherever the simulation currently stands.

@@ -42,7 +42,7 @@ public:
 	CEntity(CGameWorld *pGameWorld, int Objtype, vec2 Pos = vec2(0, 0), int ProximityRadius = 0);
 	virtual ~CEntity();
 
-	std::vector<SSwitchers> &Switchers() { return m_pGameWorld->Switchers(); }
+	const std::vector<SSwitchers> &Switchers() const { return m_pGameWorld->ReadSwitchers(); }
 	CGameWorld *GameWorld() { return m_pGameWorld; }
 	CTuningParams *GlobalTuning() { return &GameWorld()->TuningList()[0]; }
 	CTuningParams *TuningList() { return GameWorld()->TuningList(); }

@@ -293,6 +293,9 @@ void CNullWeaponLines::ClipToCharacters(int ShooterId, float Radius)
 				Found = true;
 			}
 		}
+		// All later segments start at or beyond this segment's end.
+		if(Found)
+			break;
 		Along += SegLen;
 	}
 

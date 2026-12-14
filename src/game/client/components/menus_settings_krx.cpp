@@ -231,8 +231,8 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			color_cast<ColorRGBA>(ColorHSLA(Default)), false);
 	};
 	const auto Choice = [&](int &Value, const char *pText, const char **ppNames, int Count, int Index, bool Indent = false) {
-		static CUi::SDropDownState s_aDropDowns[34];
-		static CScrollRegion s_aDropDownScrolls[34];
+		static CUi::SDropDownState s_aDropDowns[36];
+		static CScrollRegion s_aDropDownScrolls[36];
 		Body.HSplitTop(20.0f, &Row, &Body);
 		if(Indent)
 			Row.VSplitLeft(20.0f, nullptr, &Row);
@@ -283,25 +283,26 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		Body.HSplitTop(2.0f, nullptr, &Body);
 	};
 
+	const auto Bind = [&](int &Value, const char *pLabel, int Index, float LabelWidth = 135.0f) {
+		static CButtonContainer s_aReaders[12], s_aClears[12];
+		CUIRect Label;
+		Body.HSplitTop(20.0f, &Row, &Body);
+		Row.VSplitLeft(LabelWidth, &Label, &Row);
+		Ui()->DoLabel(&Label, Localize(pLabel), 13.0f, TEXTALIGN_ML);
+		Body.HSplitTop(2.0f, nullptr, &Body);
+		const auto *pBinding = CNullBinds::FindNrxBinding(Value);
+		if(!pBinding)
+			return;
+		const CBindSlot Current = pBinding->NrxSlot();
+		const auto Result = GameClient()->m_KeyBinder.DoKeyReader(&s_aReaders[Index], &s_aClears[Index], &Row, Current, false, false);
+		if(!Result.m_Aborted && Result.m_Bind != Current)
+			pBinding->SetNrxSlot(Result.m_Bind);
+	};
+
 	if(Nrx && (MenuTab == 0 || MenuTab == DummyTab || FlyPage))
 	{
 		const auto Panel = [&](CUIRect &Column, const char *pTitle, int Rows, float Extra = 0.0f) {
 			return Card(Column, 45.0f + 20.0f * Rows + Extra, pTitle);
-		};
-		const auto Bind = [&](int &Value, const char *pLabel, int Index) {
-			static CButtonContainer s_aReaders[11], s_aClears[11];
-			CUIRect Label;
-			Body.HSplitTop(20.0f, &Row, &Body);
-			Row.VSplitLeft(135.0f, &Label, &Row);
-			Ui()->DoLabel(&Label, Localize(pLabel), 13.0f, TEXTALIGN_ML);
-			Body.HSplitTop(2.0f, nullptr, &Body);
-			const auto *pBinding = CNullBinds::FindNrxBinding(Value);
-			if(!pBinding)
-				return;
-			const CBindSlot Current = pBinding->NrxSlot();
-			const auto Result = GameClient()->m_KeyBinder.DoKeyReader(&s_aReaders[Index], &s_aClears[Index], &Row, Current, false, false);
-			if(!Result.m_Aborted && Result.m_Bind != Current)
-				pBinding->SetNrxSlot(Result.m_Bind);
 		};
 		if(MenuTab == 0)
 		{
@@ -644,6 +645,53 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 	}
 	else if(MenuTab == 1)
 	{
+		if(Nrx && Card(Right, 387.0f, "Grenade boost"))
+		{
+			const char *apModes[] = {Localize("Off"), Localize("Saves only"), Localize("Whenever safe")};
+			const int Previous = g_Config.m_NullGrenadeBoost;
+			Choice(g_Config.m_NullGrenadeBoost, "Mode", apModes, 3, 34);
+			if(Previous && !g_Config.m_NullGrenadeBoost)
+				g_Config.m_NullGrenadeBoostResume = Previous;
+			Body.HSplitTop(2.0f, nullptr, &Body);
+			Bind(g_Config.m_NullBindGrenadeBoost, "Key", 11, 80.0f);
+			Body.HSplitTop(2.0f, nullptr, &Body);
+			const char *apContacts[] = {Localize("Surfaces only"), Localize("Surfaces + slow tees"), Localize("Any object")};
+			Choice(g_Config.m_NrxBoostContacts, "Push off", apContacts, 3, 35);
+			Ui()->DoToolTip(&g_Config.m_NrxBoostContacts, &Row, Localize("Surfaces include floors, walls, ceilings and platforms. Any object also includes tees you can hit."));
+			Body.HSplitTop(18.0f, &Row, &Body);
+			Ui()->DoLabel(&Row, g_Config.m_NrxBoostContacts ? Localize("A hit may move the other tee too.") :
+				g_Config.m_NullGrenadeBoost == 1 ? Localize("Adjusts a rescue shot without firing again.") :
+				Localize("Hold left or right to choose the boost direction."), 11.5f, TEXTALIGN_ML);
+			Body.HSplitTop(4.0f, nullptr, &Body);
+			FlatSlider(g_Config.m_NrxBoostSpeed, "Tee speed from", 0, 30, "Your speed before firing, including falls. Does not affect Rocket Save.");
+			Body.HSplitTop(20.0f, &Row, &Body);
+			Ui()->DoLabel(&Row, Localize("Boost when your tee reaches this speed. 0 = from rest."), 11.5f, TEXTALIGN_ML);
+			Check(g_Config.m_NrxBoostAuto, "Switch to grenades and back", false, "Off: boost only with grenades already selected.");
+			Check(g_Config.m_NrxBoostSave, "Improve rescue angles", false, "Off: Rocket Save keeps its own aim. It still works.");
+			Check(g_Config.m_NrxBoostLite, "Lightweight search (CPU)", false, "Checks fewer angles on simple paths. Does not change Rocket Save.");
+			Body.HSplitTop(18.0f, &Row, &Body);
+			Ui()->DoLabel(&Row, Localize("May miss boosts or give less speed."), 11.5f, TEXTALIGN_ML);
+			Body.HSplitTop(4.0f, nullptr, &Body);
+			FlatSlider(g_Config.m_NrxBoostCrowd, "Crowd size", 0, 10, "Pause near this many other tees. 0 disables the crowd check.");
+			FlatSlider(g_Config.m_NrxBoostRadius, "Radius (tiles)", 1, 12, "Count nearby tees within this distance.");
+			FlatSlider(g_Config.m_NrxBoostCrowdMs, "After crowd (ms)", 0, 5000, "Wait after leaving a group. 1000 ms = 1 second.");
+			FlatSlider(g_Config.m_NrxBoostHookMs, "After hook (ms)", 0, 5000, "Starts when another tee lets go. While held, boosts stay paused.");
+			FlatSlider(g_Config.m_NrxBoostHammerMs, "After hit (ms)", 0, 5000, "Wait after a hammer hit, not a swing. 0 disables the wait.");
+			Body.HSplitTop(4.0f, nullptr, &Body);
+			Body.HSplitTop(20.0f, &Row, &Body);
+			static CButtonContainer s_ResetBoost;
+			if(DoButton_Menu(&s_ResetBoost, Localize("Reset this section"), 0, &Row))
+			{
+				g_Config.m_NrxBoostContacts = 2;
+				g_Config.m_NrxBoostSpeed = 10;
+				g_Config.m_NrxBoostLite = 0;
+				g_Config.m_NrxBoostAuto = g_Config.m_NrxBoostSave = 1;
+				g_Config.m_NrxBoostCrowd = 3;
+				g_Config.m_NrxBoostRadius = 5;
+				g_Config.m_NrxBoostCrowdMs = g_Config.m_NrxBoostHammerMs = 2000;
+				g_Config.m_NrxBoostHookMs = 1000;
+			}
+		}
 		if(Card(Left, 205.0f + 20.0f * (g_Config.m_KrxQuickStop + g_Config.m_KrxAutoJumpSave), "Bots", "https://krxclient.gitbook.io/docs/features/misc"))
 		{
 			Check(g_Config.m_KrxMoonwalk, "Moonwalk");

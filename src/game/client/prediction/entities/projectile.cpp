@@ -119,6 +119,10 @@ void CProjectile::Tick()
 		if(pTargetChr)
 		{
 			m_HitClientId = pTargetChr->GetCid();
+			// Distinguish direct contact from bystanders inside the blast.
+			if(auto *pProbe = GameWorld()->m_pWeaponHitProbe; pProbe && !pProbe->m_Detonated &&
+				pProbe->m_Owner == m_Owner && pProbe->m_Weapon == m_Type && pProbe->m_AttackTick == m_StartTick)
+				pProbe->m_DirectTee = m_HitClientId;
 			if(m_pHitClientIdObserver)
 				*m_pHitClientIdObserver = m_HitClientId;
 		}

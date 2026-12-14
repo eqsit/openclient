@@ -476,7 +476,14 @@ void CCharacterCore::TickDeferred()
 	// 242c60 gates the deferred player loop, not hook/player intersection.
 	if(m_pWorld && (!m_pWorld->m_IsClientPrediction || g_Config.m_KrxPredictionPlayers))
 	{
-		for(int i = 0; i < MAX_CLIENTS; i++)
+		// In an isolated world without super players, a tee with no
+		// body collisions can only influence its current hook target.
+		// Keep the regular checks for that target, including teams and solo.
+		const bool HookOnly = m_pWorld->m_IsNullPrediction && m_pWorld->m_NullNoSuper &&
+			(m_CollisionDisabled || !m_Tuning.m_PlayerCollision || m_Solo);
+		const int First = HookOnly ? (m_HookedPlayer >= 0 ? m_HookedPlayer : MAX_CLIENTS) : 0;
+		const int End = HookOnly ? std::min(First + 1, (int)MAX_CLIENTS) : MAX_CLIENTS;
+		for(int i = First; i < End; i++)
 		{
 			CCharacterCore *pCharCore = m_pWorld->m_apCharacters[i];
 			if(!pCharCore)

@@ -505,7 +505,7 @@ void CNullPlanner::BuildDefensive(vec2 Pos, bool Grenade, const vec2 *pHammerTar
 	}
 }
 
-CNetObj_PlayerInput CNullPlanner::InputFor(const CMove &Move, const CNetObj_PlayerInput &Held, int Tick) const
+CNetObj_PlayerInput CNullPlanner::InputFor(const CMove &Move, const CNetObj_PlayerInput &Held, int Tick, bool HandBack) const
 {
 	CNetObj_PlayerInput Input = Held;
 	// Jump is an edge, not a state: holding it down does not jump twice.
@@ -567,7 +567,7 @@ CNetObj_PlayerInput CNullPlanner::InputFor(const CMove &Move, const CNetObj_Play
 	// steering a marker rather than the tee, so their keys were never a candidate.
 	if(Move.m_Pulse > 0 && Tick >= Move.m_Pulse)
 	{
-		if(!m_HandBack)
+		if(!HandBack)
 		{
 			Input.m_Direction = 0;
 			Input.m_Hook = 0;
@@ -1215,24 +1215,24 @@ void CNullPlanner::Evaluate(CNullSim *pSim, const CMove &Move, const CNetObj_Pla
 	pVerdict->m_Cost = Cost;
 }
 
-const CNullPlanner::CMove *CNullPlanner::Chain(CNullSim *pSim, const CNetObj_PlayerInput &Held, const CNullGoal &Goal, int Horizon)
+const CNullPlanner::CMove *CNullPlanner::Chain(CNullSim *pSim, const CNetObj_PlayerInput &Held, const CNullGoal &Goal, int Horizon, int SeededWorkers)
 {
 	// The few worth continuing from. Only the ones that live through their own
 	// window: a leg that dies inside it has no far side to look at.
-	std::vector<int> vSeeds;
-	vSeeds.reserve(m_vVerdicts.size());
+	m_vChainSeeds.clear();
+	m_vChainSeeds.reserve(m_vVerdicts.size());
 	for(int i = 0; i < (int)m_vVerdicts.size(); i++)
 	{
-		if(m_vVerdicts[i].m_DeathTick < 0)
-			vSeeds.push_back(i);
+		if(m_vClaims[i] >= 0 && m_vVerdicts[i].m_DeathTick < 0)
+			m_vChainSeeds.push_back(i);
 	}
-	if(vSeeds.empty())
+	if(m_vChainSeeds.empty())
 		return nullptr;
 
-	std::sort(vSeeds.begin(), vSeeds.end(),
+	std::sort(m_vChainSeeds.begin(), m_vChainSeeds.end(),
 		[this](int Left, int Right) { return m_vVerdicts[Left].m_Cost < m_vVerdicts[Right].m_Cost; });
-	if((int)vSeeds.size() > Goal.m_ChainSeeds)
-		vSeeds.resize(Goal.m_ChainSeeds);
+	if((int)m_vChainSeeds.size() > Goal.m_ChainSeeds)
+		m_vChainSeeds.resize(Goal.m_ChainSeeds);
 
 	// The continuation is scored on where it leaves the tee and nothing else.
 	//
@@ -1244,11 +1244,41 @@ const CNullPlanner::CMove *CNullPlanner::Chain(CNullSim *pSim, const CNetObj_Pla
 	Second.m_pContinue = nullptr;
 	Second.m_ChainSeeds = 0;
 
+	// Every prefix admits the same short, non-firing continuations. Keep
+	// their construction order so ties still go to the first occurrence.
+	m_vChainNext.clear();
+	for(int i = 0; i < (int)m_vMoves.size(); ++i)
+	{
+		const CMove &Next = m_vMoves[i];
+		if(Next.m_HookMode == HOOK_THROW && Next.m_HookRelease != aHOOK_RELEASES[0])
+			continue;
+		if(Next.m_Weapon < 0)
+			m_vChainNext.push_back(i);
+	}
+	const int Items = (int)m_vChainNext.size();
+	m_vChainResults.resize(Items);
+
+	// Each worker imports a detached checkpoint per surviving prefix. Give
+	// it enough continuations to amortize that copy and the wakeup.
+	constexpr int MOVES_PER_WORKER = 8;
+	CNullParallel &Parallel = NullParallel();
+	if(Items >= 2 * MOVES_PER_WORKER)
+		Parallel.Init();
+	const int Workers = std::clamp(Items / MOVES_PER_WORKER, 1, Parallel.Count());
+	for(int Worker = SeededWorkers; Worker < Workers; ++Worker)
+		Parallel.WorkerSim(Worker - 1)->SeedFrom(*pSim);
+	const auto EvalNext = [&](int Worker, int Index) {
+		CNullSim *pWork = Worker == 0 ? pSim : Parallel.WorkerSim(Worker - 1);
+		pWork->Restore(0);
+		Evaluate(pWork, m_vMoves[m_vChainNext[Index]], Held, Second, Horizon, &m_vChainResults[Index]);
+	};
+
+	CLocalSimTicks PrefixTicks(m_SimTicks);
 	const CMove *pBest = nullptr;
 	float BestCost = std::numeric_limits<float>::max();
 	bool BestSafe = false;
 
-	for(const int Seed : vSeeds)
+	for(const int Seed : m_vChainSeeds)
 	{
 		const CMove &First = m_vMoves[Seed];
 
@@ -1257,7 +1287,7 @@ const CNullPlanner::CMove *CNullPlanner::Chain(CNullSim *pSim, const CNetObj_Pla
 		for(int Tick = 0; Tick < Horizon && Alive; Tick++)
 		{
 			const CNetObj_PlayerInput Input = InputFor(First, Held, Tick);
-			m_SimTicks.fetch_add(1, std::memory_order_relaxed);
+			PrefixTicks.Tick();
 			Alive = pSim->Step(&Input) && !pSim->Dead();
 		}
 		if(!Alive)
@@ -1265,21 +1295,26 @@ const CNullPlanner::CMove *CNullPlanner::Chain(CNullSim *pSim, const CNetObj_Pla
 
 		pSim->Checkpoint(0);
 
-		for(const CMove &Next : m_vMoves)
+		if(Workers > 1)
 		{
-			// Short taps only, and nothing that fires. A second leg exists to show
-			// that the first one leads somewhere; a long ride is not evidence of
-			// that, it is a third plan's worth of commitment taken on trust from
-			// here. Trimming the list this way is also what keeps a deeper look
-			// affordable enough to run at all.
-			if(Next.m_HookMode == HOOK_THROW && Next.m_HookRelease != aHOOK_RELEASES[0])
-				continue;
-			if(Next.m_Weapon >= 0)
-				continue;
+			for(int Worker = 1; Worker < Workers; ++Worker)
+				Parallel.WorkerSim(Worker - 1)->ImportCheckpoint(*pSim, 0);
 
-			pSim->Restore(0);
-			CVerdict Verdict;
-			Evaluate(pSim, Next, Held, Second, Horizon, &Verdict);
+			// Leave the caller's working world at the last serial rollout.
+			// Earlier prefixes rewind before the next batch anyway.
+			const bool Last = Seed == m_vChainSeeds.back();
+			Parallel.Run(Items - (Last ? 1 : 0), Workers, EvalNext);
+			if(Last)
+				EvalNext(0, Items - 1);
+		}
+		else
+			for(int Index = 0; Index < Items; ++Index)
+				EvalNext(0, Index);
+
+		// Run has joined every worker. Reduce in serial order, never in
+		// completion order or by worker-local minima.
+		for(const CVerdict &Verdict : m_vChainResults)
+		{
 			if(Verdict.m_DeathTick >= 0)
 				continue;
 
@@ -1303,6 +1338,11 @@ const CNullPlanner::CMove *CNullPlanner::Chain(CNullSim *pSim, const CNetObj_Pla
 CNetObj_PlayerInput CNullPlanner::PlanInput(const CNetObj_PlayerInput &Held, int Tick)
 {
 	m_HandBack = m_PlanHandBack;
+	return PreviewInput(Held, Tick);
+}
+
+CNetObj_PlayerInput CNullPlanner::PreviewInput(const CNetObj_PlayerInput &Held, int Tick) const
+{
 	if(!m_vTravelSequence.empty())
 	{
 		CNetObj_PlayerInput Input = Held;
@@ -1320,8 +1360,8 @@ CNetObj_PlayerInput CNullPlanner::PlanInput(const CNetObj_PlayerInput &Held, int
 		return Input;
 	}
 	if(m_TravelSwitch >= 0 && Tick >= m_TravelSwitch)
-		return InputFor(m_TravelNext, Held, Tick - m_TravelSwitch);
-	return InputFor(m_Plan, Held, Tick);
+		return InputFor(m_TravelNext, Held, Tick - m_TravelSwitch, m_PlanHandBack);
+	return InputFor(m_Plan, Held, Tick, m_PlanHandBack);
 }
 
 bool CNullPlanner::ExtendTravel(CNullSim *pSim, const CNetObj_PlayerInput &Held, const CNullGoal &Goal, int Horizon, float HookLength, CNetObj_PlayerInput *pOut, bool Explore, int PreviousAge)
@@ -2024,11 +2064,13 @@ bool CNullPlanner::ExploreTravel(CNullSim *pSim, const CNetObj_PlayerInput &Held
 				Valid[Index] = 1;
 			});
 			std::vector<CNode> Candidates;
+			Candidates.reserve(Results.size());
 			for(int i = 0; i < (int)Results.size(); ++i)
 				if(Valid[i])
 					Candidates.push_back(std::move(Results[i]));
 			std::stable_sort(Candidates.begin(), Candidates.end(), [](const CNode &A, const CNode &B) { return A.m_Cost < B.m_Cost; });
 			std::vector<CNode> NextBeam;
+			NextBeam.reserve(BeamWidth);
 			if(!Candidates.empty())
 				NextBeam.push_back(std::move(Candidates.front()));
 			const auto Mode = [](const CNode &Node) { return Node.m_Hook == HOOK_GRABBED ? 2 : Node.m_Hook == HOOK_FLYING ? 1 : 0; };
@@ -5450,13 +5492,25 @@ bool CNullPlanner::AnySurvivor(CNullSim *pSim, const CNetObj_PlayerInput &Held, 
 	// to do it. Nothing that asks this currently asks for one, but the equivalence
 	// is the whole point of the function, so it holds unconditionally or not at
 	// all.
-	if(Goal.m_ChainSeeds > 0)
+	if(Goal.m_ChainSeeds > 0 || Goal.m_AdditiveOnly)
 	{
 		CNetObj_PlayerInput Unused;
 		int UnusedWeapon = -1;
 		int UnusedHookHold = 0;
 		return Search(pSim, Held, Goal, Horizon, &Unused, &UnusedWeapon, &UnusedHookHold);
 	}
+
+	return ProbeSurvivors(pSim, Held, Goal, Horizon, -1);
+}
+
+bool CNullPlanner::ProbeSurvivors(CNullSim *pSim, const CNetObj_PlayerInput &Held, const CNullGoal &Goal, int Horizon, int Checkpoint)
+{
+	const auto Reset = [&]() {
+		if(Checkpoint >= 0)
+			pSim->Restore(Checkpoint);
+		else
+			pSim->Rewind();
+	};
 
 	// Everything Search() settles before it evaluates anything, settled here too.
 	//
@@ -5480,7 +5534,7 @@ bool CNullPlanner::AnySurvivor(CNullSim *pSim, const CNetObj_PlayerInput &Held, 
 	if(Remembered >= 0)
 	{
 		CVerdict Verdict;
-		pSim->Rewind();
+		Reset();
 		Evaluate(pSim, m_vMoves[Remembered], Held, Goal, Horizon, &Verdict);
 		if(Verdict.m_DeathTick < 0)
 			return true;
@@ -5492,7 +5546,7 @@ bool CNullPlanner::AnySurvivor(CNullSim *pSim, const CNetObj_PlayerInput &Held, 
 			continue;
 
 		CVerdict Verdict;
-		pSim->Rewind();
+		Reset();
 		Evaluate(pSim, m_vMoves[Index], Held, Goal, Horizon, &Verdict);
 
 		// The same test Search() ranks its second tier on, and the same one it
@@ -5521,6 +5575,9 @@ bool CNullPlanner::Search(CNullSim *pSim, const CNetObj_PlayerInput &Held, const
 	m_vTravelSequence.clear();
 	*pFireWeapon = -1;
 	*pHookHold = 0;
+	m_Chained = false;
+	m_WonSafe = false;
+	m_HasPlan = false;
 	if(m_vMoves.empty())
 		return false;
 
@@ -5560,9 +5617,6 @@ bool CNullPlanner::Search(CNullSim *pSim, const CNetObj_PlayerInput &Held, const
 	// What a plan's silence means, for the whole of this search.
 	m_HandBack = Goal.m_HandBack;
 
-	m_Chained = false;
-	m_WonSafe = false;
-
 	// What each move claims from the player, worked out before anything is played.
 	//
 	// It is the top of the ranking and it wins outright, so knowing it in advance
@@ -5573,7 +5627,7 @@ bool CNullPlanner::Search(CNullSim *pSim, const CNetObj_PlayerInput &Held, const
 	pSim->Rewind();
 	const bool Grounded = pSim->Alive() && pSim->Char()->IsGrounded();
 
-	m_vClaims.assign(m_vMoves.size(), 0);
+	m_vClaims.resize(m_vMoves.size());
 	m_vOrder.clear();
 	m_vOrder.reserve(m_vMoves.size());
 	for(int Index = 0; Index < (int)m_vMoves.size(); Index++)
@@ -5604,18 +5658,31 @@ bool CNullPlanner::Search(CNullSim *pSim, const CNetObj_PlayerInput &Held, const
 		// the person being fought. Free to apply - the first tick is already in hand,
 		// and it is the tick that goes out.
 		if(Goal.m_AdditiveOnly && Goal.m_pPrefer != nullptr && Takes(*Goal.m_pPrefer, First))
+		{
+			// A move outside the search must never reappear as a cheap survivor
+			// in fallback or as the first leg of a chain.
+			m_vClaims[Index] = -1;
 			continue;
+		}
 
 		m_vOrder.push_back(Index);
 	}
 
 	// Stable, because within a band the original order is what breaks ties, and it
 	// broke them that way before any of this existed.
-	std::stable_sort(m_vOrder.begin(), m_vOrder.end(),
-		[this](int Left, int Right) { return m_vClaims[Left] < m_vClaims[Right]; });
+	const auto ByClaim = [this](int Left, int Right) { return m_vClaims[Left] < m_vClaims[Right]; };
+	if(!std::is_sorted(m_vOrder.begin(), m_vOrder.end(), ByClaim))
+		std::stable_sort(m_vOrder.begin(), m_vOrder.end(), ByClaim);
 
-	m_vVerdicts.assign(m_vMoves.size(), CVerdict());
-	if(m_CaptureVisuals) { m_vVisualSamples.clear(); m_vVisualSamples.resize(m_vMoves.size()); }
+	// Evaluate initializes each verdict. Only read an eligible move after
+	// evaluating its band. Keep path capacities across searches.
+	m_vVerdicts.resize(m_vMoves.size());
+	if(m_CaptureVisuals)
+	{
+		m_vVisualSamples.resize(m_vMoves.size());
+		for(auto &vPath : m_vVisualSamples)
+			vPath.clear();
+	}
 
 	// Claims are ordered before simulation. Once a complete equal-claim band has
 	// a safe winner, every later band is strictly worse in deviation/continuity,
@@ -5680,6 +5747,8 @@ bool CNullPlanner::Search(CNullSim *pSim, const CNetObj_PlayerInput &Held, const
 	{
 		for(int Index = 0; Index < (int)m_vMoves.size(); Index++)
 		{
+			if(m_vClaims[Index] < 0)
+				continue;
 			const CVerdict &Verdict = m_vVerdicts[Index];
 			if(Verdict.m_DeathTick < 0)
 			{
@@ -5745,7 +5814,7 @@ bool CNullPlanner::Search(CNullSim *pSim, const CNetObj_PlayerInput &Held, const
 	// otherwise choosing how to lose.
 	if(pBestSafe == nullptr && Complete && Goal.m_ChainSeeds > 0 && !m_vVerdicts.empty())
 	{
-		const CMove *pChained = Chain(pSim, Held, Goal, Horizon);
+		const CMove *pChained = Chain(pSim, Held, Goal, Horizon, SeededWorkers);
 		if(pChained != nullptr)
 		{
 			pBestSafe = pChained;

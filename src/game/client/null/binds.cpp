@@ -22,6 +22,7 @@ const CNullBinds::SBindable *CNullBinds::Table(int &Count)
 		{"Quick stop", &g_Config.m_NullQuickStop, &g_Config.m_NullBindQuickStop, CNullAuth::FEATURE_V4, KIND_TOGGLE, CAT_COMBAT},
 		{"Auto hammer", &g_Config.m_NullAutoHammer, &g_Config.m_NullBindAutoHammerToggle, CNullAuth::FEATURE_MISC, KIND_TOGGLE, CAT_COMBAT},
 		{"Auto grenade", &g_Config.m_NullAutoGrenade, &g_Config.m_NullBindAutoGrenadeToggle, CNullAuth::FEATURE_AUTOGRENADE, KIND_TOGGLE, CAT_COMBAT},
+		{"Grenade boost", &g_Config.m_NullGrenadeBoost, &g_Config.m_NullBindGrenadeBoost, CNullAuth::FEATURE_DODGING, KIND_TOGGLE, CAT_SURVIVAL, &g_Config.m_NrxBindGrenadeBoost},
 		{"Avoid rockets", &g_Config.m_NullGodModeAvoidRocket, &g_Config.m_NullBindAvoidRocket, CNullAuth::FEATURE_V4, KIND_TOGGLE, CAT_SURVIVAL, &g_Config.m_NrxBindAvoidRocket},
 		{"Dummy laser auto unfreeze", &g_Config.m_NullDummyLaserUnfreeze, &g_Config.m_NullBindDummyLaserUnfreeze, CNullAuth::FEATURE_DUMMY, KIND_TOGGLE, CAT_SURVIVAL, &g_Config.m_NrxBindDummyLaserUnfreeze},
 		{"Hook counter", &g_Config.m_NullGodModeHookCounter, &g_Config.m_NullBindHookCounter, CNullAuth::FEATURE_SERIAL, KIND_TOGGLE, CAT_COMBAT, &g_Config.m_NrxBindHookCounter},
@@ -191,7 +192,19 @@ bool CNullBinds::OnInput(const IInput::CEvent &Event)
 		default:
 			if(Match && Bind.m_pToggle != nullptr)
 			{
-				*Bind.m_pToggle ^= 1;
+				if(Bind.m_pToggle == &g_Config.m_NullGrenadeBoost)
+				{
+					// Boost has two enabled modes. A boolean XOR would turn 2 into 3.
+					if(g_Config.m_NullGrenadeBoost)
+					{
+						g_Config.m_NullGrenadeBoostResume = g_Config.m_NullGrenadeBoost;
+						g_Config.m_NullGrenadeBoost = 0;
+					}
+					else
+						g_Config.m_NullGrenadeBoost = g_Config.m_NullGrenadeBoostResume;
+				}
+				else
+					*Bind.m_pToggle ^= 1;
 				Handled = true;
 			}
 			break;

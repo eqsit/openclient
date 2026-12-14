@@ -80,6 +80,8 @@ void CNullParallel::WorkerLoop(int WorkerId)
 			// Only participants may touch the pending count. An inactive worker
 			// may still observe a newer generation after a spurious wakeup.
 			Participate = WorkerId < m_ActiveWorkers;
+			if(Participate && m_Opportunistic)
+				++m_Pending;
 		}
 
 		if(Participate && pFn != nullptr)
@@ -100,7 +102,7 @@ void CNullParallel::WorkerLoop(int WorkerId)
 	}
 }
 
-void CNullParallel::Run(int NumItems, int Workers, const std::function<void(int Worker, int Index)> &fn)
+void CNullParallel::Run(int NumItems, int Workers, const std::function<void(int Worker, int Index)> &fn, bool Opportunistic)
 {
 	if(NumItems <= 0)
 		return;
@@ -122,7 +124,8 @@ void CNullParallel::Run(int NumItems, int Workers, const std::function<void(int 
 		m_NumItems = NumItems;
 		m_ActiveWorkers = Workers;
 		m_NextItem.store(0, std::memory_order_relaxed);
-		m_Pending = Workers - 1; // the participating worker threads; the caller works too
+		m_Opportunistic = Opportunistic;
+		m_Pending = Opportunistic ? 0 : Workers - 1;
 		m_Generation++;
 		// Wake exactly this run's participants. A narrow search must not wake
 		// every other core only to contend on the mutex and go straight to sleep.
@@ -139,6 +142,10 @@ void CNullParallel::Run(int NumItems, int Workers, const std::function<void(int 
 
 	{
 		std::unique_lock<std::mutex> Lock(m_Mutex);
+		// All items have been claimed. Close admission under the same lock
+		// used to register workers, then join all owners of stack references.
+		if(Opportunistic)
+			m_ActiveWorkers = 0;
 		m_CvDone.wait(Lock, [&] { return m_Pending == 0; });
 		m_pFn = nullptr;
 	}

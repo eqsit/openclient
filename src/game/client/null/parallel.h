@@ -77,7 +77,9 @@ public:
 	 *
 	 * Workers is clamped to [1, Count()]. A value of 1 runs everything inline.
 	 */
-	void Run(int NumItems, int Workers, const std::function<void(int Worker, int Index)> &fn);
+	// Opportunistic jobs still run to completion. Once the queue is empty
+	// they only wait for workers that actually entered the current run.
+	void Run(int NumItems, int Workers, const std::function<void(int Worker, int Index)> &fn, bool Opportunistic = false);
 
 private:
 	void WorkerLoop(int WorkerId);
@@ -96,6 +98,7 @@ private:
 	int m_ActiveWorkers = 0; // how many workers this run uses (participants beyond this skip it)
 	std::atomic<int> m_NextItem{0}; // the next item any worker may claim
 	unsigned long long m_Generation = 0; // bumped per Run so a worker knows there is new work
+	bool m_Opportunistic = false;
 	int m_Pending = 0; // participating worker threads still running
 	bool m_Shutdown = false;
 };

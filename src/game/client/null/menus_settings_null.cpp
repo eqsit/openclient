@@ -1309,6 +1309,52 @@ void CMenus::RenderSettingsNull(CUIRect MainView)
 				Props.m_MaxWidth = View.w;
 				Ui()->DoLabel(&View, Localize("The tee you are not controlling keeps itself alive using everything above - the same detection, dodging and reflexes. Turn it off for the serial killer, which needs freedom to move."), BLURB_SIZE, TEXTALIGN_TL, Props);
 			});
+		static CCard s_GrenadeBoost;
+		Card(pRight, {.m_pCard = &s_GrenadeBoost, .m_pTitle = Localize("Grenade boost"),
+				      .m_pBlurb = Localize("Hold left or right. Boosts pause while hooked."),
+				      .m_Feature = CNullAuth::FEATURE_DODGING},
+			Lines(15), {"null_grenade_boost", "null_bind_grenade_boost", "null_boost_contacts", "null_boost_speed",
+				"null_boost_auto", "null_boost_save", "null_boost_lite", "null_boost_crowd", "null_boost_radius",
+				"null_boost_crowdms", "null_boost_hookms", "null_boost_hammerms"}, [&](CUIRect View) {
+				const int PreviousMode = g_Config.m_NullGrenadeBoost;
+				Choice(&View, &g_Config.m_NullGrenadeBoost, "null_grenade_boost",
+					{Localize("Off"), Localize("Saves only"), Localize("Whenever safe")});
+				if(PreviousMode && !g_Config.m_NullGrenadeBoost)
+					g_Config.m_NullGrenadeBoostResume = PreviousMode;
+				static CButtonContainer s_BoostReader, s_BoostClear;
+				{
+					CUIRect Row, Label, KeyReader;
+					View.HSplitTop(LINE_SIZE, &Row, &View);
+					View.HSplitTop(LINE_SPACING, nullptr, &View);
+					Row.VSplitRight(90.0f, &Label, &KeyReader);
+					Ui()->DoLabel(&Label, Localize("Toggle key"), 13.0f, TEXTALIGN_ML);
+					const CBindSlot Current(g_Config.m_NullBindGrenadeBoost, KeyModifier::NONE);
+					const auto Result = GameClient()->m_KeyBinder.DoKeyReader(&s_BoostReader, &s_BoostClear, &KeyReader, Current, false);
+					if(!Result.m_Aborted && Result.m_Bind != Current)
+						g_Config.m_NullBindGrenadeBoost = Result.m_Bind.m_Key;
+				}
+				const auto Hint = [&](const char *pText) {
+					CUIRect Row;
+					View.HSplitTop(LINE_SIZE, &Row, &View);
+					View.HSplitTop(LINE_SPACING, nullptr, &View);
+					Ui()->DoLabel(&Row, pText, BLURB_SIZE, TEXTALIGN_ML);
+				};
+				Hint(Localize("Push off"));
+				Choice(&View, &g_Config.m_NullBoostContacts, "null_boost_contacts",
+					{Localize("Surfaces"), Localize("+ Slow tees"), Localize("Any object")});
+				Slider(&View, &g_Config.m_NullBoostSpeed, "null_boost_speed", Localize("Tee speed from"), 0, 30, "");
+				Hint(Localize("Boost when your tee reaches this speed. 0 = from rest."));
+				CheckBox(&View, &g_Config.m_NullBoostAuto, "null_boost_auto", Localize("Switch to grenades and back"));
+				CheckBox(&View, &g_Config.m_NullBoostSave, "null_boost_save", Localize("Improve rescue angles"));
+				CheckBox(&View, &g_Config.m_NullBoostLite, "null_boost_lite", Localize("Lightweight search (CPU)"));
+				Hint(Localize("May miss boosts or give less speed."));
+				Slider(&View, &g_Config.m_NullBoostCrowd, "null_boost_crowd", Localize("Crowd size"), 0, 10, "");
+				Slider(&View, &g_Config.m_NullBoostRadius, "null_boost_radius", Localize("Radius (tiles)"), 1, 12, "");
+				Slider(&View, &g_Config.m_NullBoostCrowdMs, "null_boost_crowdms", Localize("After crowd (ms)"), 0, 5000, "");
+				Slider(&View, &g_Config.m_NullBoostHookMs, "null_boost_hookms", Localize("After hook (ms)"), 0, 5000, "");
+				Slider(&View, &g_Config.m_NullBoostHammerMs, "null_boost_hammerms", Localize("After hit (ms)"), 0, 5000, "");
+			});
+
 		Card(pRight, {.m_pCard = &s_DummyLaserUnfreeze, .m_pTitle = Localize("Dummy laser auto unfreeze"),
 			.m_pBlurb = Localize("Your dummy fires its laser to unfreeze you, including wall bounces."),
 			.m_pToggle = &g_Config.m_NullDummyLaserUnfreeze, .m_pToggleName = "null_dummy_laser_unfreeze",

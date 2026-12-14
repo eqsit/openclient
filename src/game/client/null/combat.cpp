@@ -17,11 +17,110 @@
 #include "auth.h"
 #include "tier.h"
 
+namespace
+{
+int StopDirection(CCharacter &Self, const CTuningParams &Tune, bool GroundOnly)
+{
+	const float Vx = Self.Core()->m_Vel.x;
+	if(absolute(Vx) <= 1.0f || Self.m_FreezeTime || Self.Core()->m_DeepFrozen)
+		return 0;
+	const bool Ground = Self.IsGrounded();
+	if(!Ground && GroundOnly)
+		return 0;
+	const float Speed = Ground ? Tune.m_GroundControlSpeed : Tune.m_AirControlSpeed;
+	const float Accel = Ground ? Tune.m_GroundControlAccel : Tune.m_AirControlAccel;
+	const float Friction = Ground ? Tune.m_GroundFriction : Tune.m_AirFriction;
+	const int Brake = Vx > 0.0f ? -1 : 1;
+	return absolute(SaturatedAdd(-Speed, Speed, Vx, Accel * Brake)) < absolute(Vx * Friction) ? Brake : 0;
+}
+
+int ClingDirection(const CCharacter &Self, const CCharacter &Target, int Side)
+{
+	const float Offset = Target.GetProximityRadius() + Self.GetProximityRadius();
+	const float Dx = Target.m_Pos.x - Self.m_Pos.x + (Side == 2 ? -Offset : Side == 3 ? Offset : 0.0f);
+	return absolute(Dx) > 8.0f ? (Dx > 0.0f ? 1 : -1) : 0;
+}
+
+void StepJuke(int &Sign, int &Left, uint32_t &Rng)
+{
+	if(Left > 0)
+	{
+		--Left;
+		return;
+	}
+	Sign = Sign >= 0 ? -1 : 1;
+	Rng = Rng * 1103515245u + 12345u;
+	Left = 1 + (int)((Rng >> 16) % 3u);
+}
+
+bool JukeClear(CCollision &Collision, vec2 Pos)
+{
+	constexpr float Clear = 44.0f; // a little over one tile
+	static const vec2 s_aRing[] = {
+		vec2(1.0f, 0.0f), vec2(-1.0f, 0.0f), vec2(0.0f, 1.0f), vec2(0.0f, -1.0f),
+		vec2(0.707f, 0.707f), vec2(-0.707f, 0.707f), vec2(0.707f, -0.707f), vec2(-0.707f, -0.707f)};
+	for(const vec2 &Offset : s_aRing)
+	{
+		const int Index = Collision.GetPureMapIndex(Pos + Offset * Clear);
+		const int Tile = Collision.GetTileIndex(Index);
+		const int Front = Collision.GetFrontTileIndex(Index);
+		if(Tile == TILE_FREEZE || Front == TILE_FREEZE || Tile == TILE_DFREEZE || Front == TILE_DFREEZE ||
+			Tile == TILE_DEATH || Front == TILE_DEATH)
+			return false; // a hazard within a stumble - do not juke
+	}
+	return true;
+}
+} // namespace
+
+void CNullMotion::Advance(CGameWorld &World, CCharacter &Self, CNetObj_PlayerInput &Input)
+{
+	const auto Pulling = [&](int Id) {
+		const auto *pOther = World.GetCharacterById(Id);
+		return pOther && pOther->Core()->m_HookState == HOOK_GRABBED && pOther->Core()->HookedPlayer() == Self.GetCid();
+	};
+	if(m_AnchorTicks > 0 && (--m_AnchorTicks == 0 || !Pulling(m_AnchorPuller)))
+		Input.m_Hook = 0;
+	int Dir = m_BaseDirection;
+	if(const auto *pBalance = World.GetCharacterById(m_Balance))
+	{
+		const float Dx = pBalance->m_Pos.x - Self.m_Pos.x;
+		Dir = absolute(Dx) > 10.0f ? (Dx > 0.0f ? 1 : -1) : 0;
+	}
+	if(!Dir && m_Stop)
+		Dir = StopDirection(Self, *World.GetTuning(Self.GetOverriddenTuneZone()), m_GroundOnly);
+	if(m_JukeDirection)
+	{
+		StepJuke(m_JukeDirection, m_JukeFlipLeft, m_JukeRng);
+		if((Pulling(m_JukePuller) || --m_JukeTicks > 0) && !Self.IsGrounded() && JukeClear(*World.Collision(), Self.m_Pos))
+			Dir = m_JukeDirection;
+	}
+	if(m_Cling >= 0 && Input.m_Hook && Self.Core()->m_HookState == HOOK_GRABBED && Self.Core()->HookedPlayer() == m_Cling)
+	{
+		if(const auto *pTarget = World.GetCharacterById(m_Cling))
+			Dir = ClingDirection(Self, *pTarget, m_ClingSide);
+	}
+	Input.m_Direction = Dir;
+}
+
 void CNullCombat::OnReset()
 {
 	m_HammerHeld = false;
 	m_GrenadeHeld = false;
 	m_BalanceHeld = false;
+	// Physical tees keep their own boost state across role changes. Only
+	// a full reset (including map changes) invalidates both slots.
+	m_aBoost = {};
+	ResetForSlot();
+}
+
+void CNullCombat::ResetForSlot()
+{
+	m_Motion = {};
+	m_ClingLast = m_ClingSide = -1;
+	m_JukeTick = -1000;
+	m_JukeFlip = 1;
+	m_JukeLeft = m_JukeFlipLeft = 0;
+	m_WasHooked = false;
 	m_FlickerTick = -1000;
 	m_FlickerHold = -1;
 	m_AnchorTick = -1000;
@@ -69,6 +168,7 @@ void CNullCombat::ApplyBalance(CNetObj_PlayerInput *pInput, int Dummy, bool Surv
 		{
 			BestDist = Dist;
 			TargetX = At.x;
+			m_Motion.m_Balance = i;
 			Found = true;
 		}
 	}
@@ -311,6 +411,8 @@ void CNullCombat::ApplyAnchorHook(CNetObj_PlayerInput *pInput, int Dummy, bool S
 		pInput->m_TargetX = (int)(Dir.x * Len);
 		pInput->m_TargetY = (int)(Dir.y * Len);
 	}
+	m_Motion.m_AnchorTicks = m_AnchorHold;
+	m_Motion.m_AnchorPuller = Hooker;
 	pInput->m_Hook = 1; // throw / hold our hook at the wall behind us, bracing against the drag
 	if(m_AnchorThrownTick < 0)
 		m_AnchorThrownTick = Tick; // remember when the one anchor went out, so a later miss is not re-thrown
@@ -448,7 +550,7 @@ void CNullCombat::ApplyJuke(CNetObj_PlayerInput *pInput, int Dummy, bool Surviva
 	const bool AllowAfterFreed = (Mode == 0 || Mode == 2);
 
 	// Who has US on their rope right now.
-	bool BeingHooked = false;
+	int Puller = -1;
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
 		if(i == ClientId || !pClient->m_Snap.m_aCharacters[i].m_Active)
@@ -456,11 +558,12 @@ void CNullCombat::ApplyJuke(CNetObj_PlayerInput *pInput, int Dummy, bool Surviva
 		const CCharacter *pOther = pClient->m_PredictedWorld.GetCharacterById(i);
 		if(pOther != nullptr && pOther->Core()->m_HookState == HOOK_GRABBED && pOther->Core()->HookedPlayer() == ClientId)
 		{
-			BeingHooked = true;
+			Puller = i;
 			break;
 		}
 	}
 
+	const bool BeingHooked = Puller >= 0;
 	// State steps once per predicted tick, whether or not survival is steering this one - so a
 	// rescue that ends exactly as they release still leaves us the release edge to act on.
 	const int Tick = Client()->PredGameTick(Dummy);
@@ -477,16 +580,7 @@ void CNullCombat::ApplyJuke(CNetObj_PlayerInput *pInput, int Dummy, bool Surviva
 			m_JukeLeft--;
 		// Arrhythmic flips: a steady left/right would itself be a pattern a predictor could read,
 		// which defeats the point, so each side lasts a random one to three ticks.
-		if(m_JukeFlipLeft <= 0)
-		{
-			m_JukeFlip = (m_JukeFlip >= 0) ? -1 : 1;
-			m_FlickerRng = m_FlickerRng * 1103515245u + 12345u;
-			m_JukeFlipLeft = 1 + (int)((m_FlickerRng >> 16) % 3u);
-		}
-		else
-		{
-			m_JukeFlipLeft--;
-		}
+		StepJuke(m_JukeFlip, m_JukeFlipLeft, m_FlickerRng);
 	}
 
 	// Never write over a rescue: the state above was still stepped, but this tick is survival's.
@@ -506,31 +600,13 @@ void CNullCombat::ApplyJuke(CNetObj_PlayerInput *pInput, int Dummy, bool Surviva
 	if(!((AllowWhileHooked && BeingHooked) || m_JukeLeft > 0))
 		return;
 
-	// Air only. This is the moonwalk that scrambles a predictor; on the ground it is a pointless
-	// wiggle and not what the feature is for.
-	if(pChar->IsGrounded())
+	m_Motion.m_JukeTicks = m_JukeLeft;
+	m_Motion.m_JukePuller = AllowWhileHooked ? Puller : -1;
+	m_Motion.m_JukeDirection = m_JukeFlip;
+	m_Motion.m_JukeFlipLeft = m_JukeFlipLeft;
+	m_Motion.m_JukeRng = m_FlickerRng;
+	if(pChar->IsGrounded() || !JukeClear(*Collision(), pChar->m_Pos))
 		return;
-
-	// And only in open space. God mode being calm above means no rescue is running, but not that the
-	// tee has room - it can idle beside a freeze wall god mode is not worried about, and one stray
-	// step into it is death. So refuse the twitch when freeze or a kill tile is within about a tile,
-	// in any direction. This is the guarantee that juke never kills.
-	{
-		const vec2 Pos = pChar->m_Pos;
-		constexpr float Clear = 44.0f; // a little over one tile
-		static const vec2 s_aRing[] = {
-			vec2(1.0f, 0.0f), vec2(-1.0f, 0.0f), vec2(0.0f, 1.0f), vec2(0.0f, -1.0f),
-			vec2(0.707f, 0.707f), vec2(-0.707f, 0.707f), vec2(0.707f, -0.707f), vec2(-0.707f, -0.707f)};
-		for(const vec2 &Offset : s_aRing)
-		{
-			const int Index = Collision()->GetPureMapIndex(Pos + Offset * Clear);
-			const int Tile = Collision()->GetTileIndex(Index);
-			const int Front = Collision()->GetFrontTileIndex(Index);
-			if(Tile == TILE_FREEZE || Front == TILE_FREEZE || Tile == TILE_DFREEZE || Front == TILE_DFREEZE ||
-				Tile == TILE_DEATH || Front == TILE_DEATH)
-				return; // a hazard within a stumble - do not juke
-		}
-	}
 
 	pInput->m_Direction = m_JukeFlip;
 #else
@@ -601,88 +677,50 @@ void CNullCombat::ApplyHookCling(CNetObj_PlayerInput *pInput, int Dummy, bool Su
 	if(m_ClingSide < 0)
 		return; // no side enabled - nothing to cling to
 
-	// The x we hold: straight above/below for up/down (fix the vertical axis on them), or just to one
-	// side for left/right. The rope does the pulling; we only steer horizontally to sit on the side.
-	const float Offset = pTarget->GetProximityRadius() + pChar->GetProximityRadius();
-	float TargetX = pTarget->m_Pos.x;
-	if(m_ClingSide == 2)
-		TargetX -= Offset; // left
-	else if(m_ClingSide == 3)
-		TargetX += Offset; // right
-
-	const float Dx = TargetX - pChar->m_Pos.x;
-	constexpr float Dead = 8.0f;
-	if(absolute(Dx) > Dead)
-		pInput->m_Direction = Dx > 0.0f ? 1 : -1;
-	else
-		pInput->m_Direction = 0; // on the axis - hold it and let the rope keep us glued
+	m_Motion.m_Cling = TargetId;
+	m_Motion.m_ClingSide = m_ClingSide;
+	pInput->m_Direction = ClingDirection(*pChar, *pTarget, m_ClingSide);
 #else
 #endif
 }
 
-bool CNullCombat::AutoGrenadeSelfSafe(int Dummy, vec2 AimDir)
+bool CNullCombat::AutoGrenadeSelfSafe(int Dummy, const CNetObj_PlayerInput &Shot)
 {
-	// Guard switched off: behave exactly as before and take every shot.
-	if(!g_Config.m_NullAutoGrenadeSafe)
+	const int VetoTicks = GameClient()->m_GodMode.FinishSafetyTicks();
+	const int SafetyTicks = std::max(g_Config.m_NullAutoGrenadeSafe ? 24 : 0, VetoTicks);
+	if(!SafetyTicks)
 		return true;
-	if(length(AimDir) < 0.001f)
-		return true;
-	AimDir = normalize(AimDir);
 
 	CGameClient *pClient = GameClient();
 	const int ClientId = pClient->m_aLocalIds[Dummy];
-
-	// If the world cannot be judged, do not break the feature - fire as it used to.
 	if(!m_GrenadeSim.Snapshot(pClient, ClientId))
-		return true;
-	// Keep everything nearby so the shell explodes where it truly would - on the target, or a
-	// wall between us and them - which is the whole point of the check. Weapons list off (0): we
-	// are testing our own blast, not dodging theirs.
+		return false;
+	m_GrenadeSim.EnableWeaponPrediction();
 	m_GrenadeSim.Prune(4000.0f, 0.0f, 4000.0f);
-	if(!m_GrenadeSim.Alive())
-		return true;
-
-	// Guarantee the shot leaves the barrel: grenade in hand, with ammo. The real fire path already
-	// checked reload and selection, so this only removes the snapshot's ammo bookkeeping as a reason
-	// for the sim to decline.
+	m_GrenadeSim.Rewind();
 	CCharacter *pSelf = m_GrenadeSim.Char();
-	pSelf->SetWeaponGot(WEAPON_GRENADE, true);
-	pSelf->SetWeaponAmmo(WEAPON_GRENADE, -1);
-	pSelf->SetActiveWeapon(WEAPON_GRENADE);
+	if(!pSelf || !m_GrenadeSim.Alive())
+		return false;
 
-	CNetObj_PlayerInput Input;
-	mem_zero(&Input, sizeof(Input));
-	Input.m_WantedWeapon = WEAPON_GRENADE + 1;
-	const float Len = 200.0f;
-	Input.m_TargetX = (int)(AimDir.x * Len);
-	Input.m_TargetY = (int)(AimDir.y * Len);
-	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
-		Input.m_TargetX = 1;
-
-	// A short window: long enough for a near shell to fly, explode and shove us, and for that shove
-	// to reach freeze or a kill tile - and shorter than the grenade's reload, so exactly one shell is
-	// thrown however the fire counter is stepped. No movement of our own is fed in: the conservative
-	// case where the player does nothing to escape their own blast, so a shot that only survives with
-	// a perfect dodge is treated as the risk it is.
-	constexpr int Window = 24;
-	for(int Tick = 0; Tick < Window; Tick++)
+	const int PreviousAttack = pSelf->GetAttackTick();
+	for(int Tick = 0; Tick < SafetyTicks; ++Tick)
 	{
-		// m_Fire is a counter; a change reads as a press. Stepping it each tick keeps asking to fire,
-		// but the reload from the first shell blocks any second one inside this window.
-		Input.m_Fire = Tick + 1;
-		if(!m_GrenadeSim.Step(&Input))
-			return false; // the step itself ended us - unsafe
-		CCharacter *pChar = m_GrenadeSim.Char();
-		if(pChar == nullptr || m_GrenadeSim.Dead())
-			return false; // our own blast (or the fall it caused) killed us
-		if(pChar->m_FreezeTime > 0 || pChar->Core()->m_DeepFrozen)
-			return false; // knocked into freeze - as good as dead in a fight
+		if(!m_GrenadeSim.Step(&Shot))
+			return false;
+		const CCharacter *pChar = m_GrenadeSim.Char();
+		if(!pChar || m_GrenadeSim.Dead() ||
+			pChar->m_FreezeTime > 0 || pChar->Core()->m_DeepFrozen || pChar->Core()->m_LiveFrozen)
+			return false;
+		if(Tick == 0 && (pChar->GetAttackTick() == PreviousAttack || pChar->GetActiveWeapon() != WEAPON_GRENADE))
+			return false;
 	}
 	return true;
 }
 
-void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool SurvivalFired, bool SurvivalAimed, bool PlayerHook)
+void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool PlayerHook)
 {
+	m_Motion = {};
+	m_Motion.m_BaseDirection = pInput->m_Direction;
 	// Balance bot runs ahead of the shared tier gate below - its key is only ever set while the
 	// account is entitled (CNullBinds), so it needs no second check here, and it must not be held
 	// hostage to the FEATURE_MISC the other helpers require.
@@ -690,7 +728,7 @@ void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 
 	// Anchor hook (Survival) also runs ahead of the combat-tab gate, with its own survival
 	// entitlement, and never over a tick god mode steered.
-	ApplyAnchorHook(pInput, Dummy, SurvivalWrote, PlayerHook);
+	ApplyAnchorHook(pInput, Dummy, SurvivalWrote || GameClient()->m_GodMode.VetoesHook(), PlayerHook);
 
 	if(!GameClient()->m_NullAuth.Feature(CNullAuth::FEATURE_MISC) ||
 		Dummy != (m_IsForDummy ? (1 - g_Config.m_ClDummy) : g_Config.m_ClDummy) ||
@@ -706,49 +744,44 @@ void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 	if(pChar == nullptr)
 		return;
 
-	// The fire counter as it arrived, so counter hammer below can tell whether auto hammer already
-	// stepped it this tick and never add a second swing on top (two steps = two shots).
-	const int FireAtEntry = pInput->m_Fire;
-
-	// ----------------------------------------------------------- quick stop --
-	//
-	// Only once you have let go: a held direction is a request to move, and cancelling
-	// it would be fighting the player rather than helping them stop. Never over god
-	// mode, which may be steering the very movement this would undo.
-	//
-	// The stop is honest about the physics rather than teleporting the tee still. The
-	// engine offers exactly two ways to bleed horizontal speed - coast (direction 0,
-	// ground friction) or counter-strafe (press the opposite way, spending accel) -
-	// and which is faster depends on how fast you are going: friction wins high,
-	// counter-strafe wins low and can finish the stop dead. So both are played out
-	// against the tuning for this tick and the one that leaves less speed is sent. It
-	// is as fast as the rules allow and no faster.
-	if(NULL_HAS_ELITE && GameClient()->m_NullAuth.Feature(CNullAuth::FEATURE_V4) && g_Config.m_NullQuickStop && !SurvivalWrote && pInput->m_Direction == 0 &&
-		pChar->m_FreezeTime == 0 && !pChar->Core()->m_DeepFrozen)
+	if(NULL_HAS_ELITE && GameClient()->m_NullAuth.Feature(CNullAuth::FEATURE_V4) && g_Config.m_NullQuickStop && !SurvivalWrote)
 	{
 		CNullAuthorizedInput<CNullAuth::FEATURE_V4> AuthorizedQuickStop(GameClient()->m_NullAuth, pInput);
-		const float Vx = pChar->Core()->m_Vel.x;
-		const bool Grounded = pChar->IsGrounded();
-		// "Ground only" leaves the air alone: in the air the counter-strafe is weak and
-		// the drift is usually wanted (a thrown arc, a hooked swing).
-		if((Grounded || !g_Config.m_NullQuickStopGround) && absolute(Vx) > 1.0f)
-		{
-			const CTuningParams *pTuning = pClient->GetTuning(pChar->GetOverriddenTuneZone());
-			const float MaxSpeed = Grounded ? pTuning->m_GroundControlSpeed : pTuning->m_AirControlSpeed;
-			const float Accel = Grounded ? pTuning->m_GroundControlAccel : pTuning->m_AirControlAccel;
-			const float Friction = Grounded ? pTuning->m_GroundFriction : pTuning->m_AirFriction;
-
-			// The two candidates, computed the way the core computes them next tick.
-			const float Coast = absolute(Vx * Friction);
-			const int Sign = Vx > 0.0f ? 1 : -1;
-			const float Counter = absolute(SaturatedAdd(-MaxSpeed, MaxSpeed, Vx, -Accel * Sign));
-
-			// Counter-strafe only when it truly ends less speed than coasting would; a tie
-			// goes to coasting, so the tee never presses a key it did not have to.
-			if(Counter < Coast)
-				pInput->m_Direction = -Sign;
-		}
+		m_Motion.m_Stop = true;
+		m_Motion.m_GroundOnly = g_Config.m_NullQuickStopGround;
+		if(!pInput->m_Direction)
+			pInput->m_Direction = StopDirection(*pChar, *pClient->GetTuning(pChar->GetOverriddenTuneZone()), m_Motion.m_GroundOnly);
 	}
+
+	// Boost evaluates the movement that will be sent, including these helpers.
+	ApplyJuke(pInput, Dummy, SurvivalWrote);
+	ApplyHookCling(pInput, Dummy, SurvivalWrote || pClient->m_GodMode.VetoesHook() || !pInput->m_Hook);
+	if(!SurvivalWrote && pInput->m_Direction != m_Motion.m_BaseDirection && pClient->m_GodMode.VetoesDirection(pInput->m_Direction))
+	{
+		pInput->m_Direction = m_Motion.m_BaseDirection;
+		m_Motion.m_Balance = m_Motion.m_Cling = -1;
+		m_Motion.m_Stop = false;
+		m_Motion.m_JukeDirection = 0;
+	}
+}
+
+void CNullCombat::ApplyActions(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool FireReserved, bool AimReserved)
+{
+	if(!GameClient()->m_NullAuth.Feature(CNullAuth::FEATURE_MISC) ||
+		Dummy != (m_IsForDummy ? (1 - g_Config.m_ClDummy) : g_Config.m_ClDummy) ||
+		Client()->State() != IClient::STATE_ONLINE)
+		return;
+	CNullAuthorizedInput<CNullAuth::FEATURE_MISC> AuthorizedInput(GameClient()->m_NullAuth, pInput);
+	CGameClient *pClient = GameClient();
+	const int ClientId = pClient->m_aLocalIds[Dummy];
+	CCharacter *pChar = pClient->m_PredictedWorld.GetCharacterById(ClientId);
+	if(!pChar)
+	{
+		m_GrenCountdown = m_GrenTarget = -1;
+		m_HasLastVel = false;
+		return;
+	}
+	const auto BeforeAttack = *pInput;
 
 	// ---------------------------------------------------------- auto hammer --
 	//
@@ -756,7 +789,7 @@ void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 	// god mode (which owns the aim on a rescue) and never on a tick survival already
 	// fired (two swings in one input is two shots, and the one it wanted had a rollout
 	// behind it).
-	if(HammerActive() && !SurvivalWrote && !SurvivalFired &&
+	if(HammerActive() && !SurvivalWrote && !FireReserved && !AimReserved &&
 		pChar->GetActiveWeapon() == WEAPON_HAMMER && pChar->GetReloadTimer() == 0 &&
 		pChar->m_FreezeTime == 0 && pChar->GetWeaponAmmo(WEAPON_HAMMER) != 0)
 	{
@@ -809,7 +842,7 @@ void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 			// Two: a press and a release, which is exactly one swing, with the button left
 			// down afterwards. The reload check above is what keeps this to one swing per
 			// cooldown rather than a step every tick.
-			pInput->m_Fire += 2;
+			pInput->m_Fire = (pInput->m_Fire + 2) & INPUT_STATE_MASK;
 		}
 	}
 
@@ -818,8 +851,8 @@ void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 	// If someone just hammered us and a hammer is in our hand, swing straight back at them this
 	// tick. It only ever answers an attacker - an enemy in hammer reach who just swung - so it is a
 	// pure riposte and works with auto hammer off. Never over god mode, never on a tick survival
-	// fired, and never a second swing on a tick auto hammer already took (FireAtEntry guards that).
-	if(CounterHammerActive() && !SurvivalWrote && !SurvivalFired && pInput->m_Fire == FireAtEntry &&
+	// fired, and never a second swing on a tick auto hammer already took (BeforeAttack guards that).
+	if(CounterHammerActive() && !SurvivalWrote && !FireReserved && !AimReserved && pInput->m_Fire == BeforeAttack.m_Fire &&
 		pChar->GetActiveWeapon() == WEAPON_HAMMER && pChar->GetReloadTimer() == 0 &&
 		pChar->m_FreezeTime == 0 && pChar->GetWeaponAmmo(WEAPON_HAMMER) != 0)
 	{
@@ -869,10 +902,11 @@ void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 					pInput->m_TargetX = (int)(Dir.x * Len);
 					pInput->m_TargetY = (int)(Dir.y * Len);
 				}
-				pInput->m_Fire += 2; // one press+release = one swing back
+				pInput->m_Fire = (pInput->m_Fire + 2) & INPUT_STATE_MASK; // one press+release = one swing back
 			}
 		}
 	}
+
 
 	// --------------------------------------------------------- auto grenade --
 	//
@@ -884,7 +918,9 @@ void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 #if NULL_BUILD_AUTOGRENADE
 	// Elite. Compiled out of lower builds, and gated at runtime on the sealed feature bit too, so a
 	// lower account on an Elite binary still cannot run it.
-	if(GameClient()->m_NullAuth.Feature(CNullAuth::FEATURE_AUTOGRENADE) && GrenadeActive())
+	if(GameClient()->m_NullAuth.Feature(CNullAuth::FEATURE_AUTOGRENADE) && GrenadeActive() &&
+		pChar->GetActiveWeapon() == WEAPON_GRENADE && (!pInput->m_WantedWeapon || pInput->m_WantedWeapon == WEAPON_GRENADE + 1) &&
+		pChar->m_FreezeTime == 0 && !pChar->Core()->m_DeepFrozen && !pChar->Core()->m_LiveFrozen)
 	{
 		CNullAuthorizedInput<CNullAuth::FEATURE_AUTOGRENADE> AuthorizedGrenade(GameClient()->m_NullAuth, pInput);
 		// Layer 4: the gate as a value, fed from inside the block. On a real armed session this
@@ -907,7 +943,17 @@ void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 		// from them. Together that is "they hammered me" and not a grenade, a fall or my own move.
 		if(Tick != m_GrenTick)
 		{
-			const bool Consecutive = m_HasLastVel && Tick == m_GrenTick + 1;
+			// Charge elapsed ticks only to a previous hit. Delay zero is this
+			// tick, delay one is the next, regardless of repeated input calls.
+			const int Elapsed = Tick - m_GrenTick;
+			const bool Consecutive = m_HasLastVel && Elapsed == 1;
+			if(m_GrenCountdown >= 0)
+			{
+				if(Elapsed < 0 || Elapsed > m_GrenCountdown)
+					m_GrenCountdown = m_GrenTarget = -1;
+				else
+					m_GrenCountdown -= Elapsed;
+			}
 			m_GrenTick = Tick;
 			const vec2 Vel = pChar->Core()->m_Vel;
 			if(Consecutive && length(Vel - m_LastVel) > (float)g_Config.m_NullAutoGrenadeShock)
@@ -944,20 +990,19 @@ void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 			}
 			m_LastVel = Vel;
 			m_HasLastVel = true;
-			if(m_GrenCountdown > 0)
-				m_GrenCountdown--; // one step per tick until the shell is due
 		}
 
-		// Throw it when the delay has run out. It yields to survival only when survival needs the
-		// AIM (a rescue hook or shot) or fired - NOT when survival merely repositioned (holding
-		// your ground / walking to a spot), so the answer is not swallowed for the whole time the
-		// tee is being nudged around. Survival still runs first, so a tick that would leave the tee
-		// in danger is one survival already took the aim on, and there the shell waits.
-		if(m_GrenCountdown == 0 && !SurvivalAimed && !SurvivalFired &&
-			pChar->GetActiveWeapon() == WEAPON_GRENADE && pChar->m_FreezeTime == 0 && pChar->GetReloadTimer() == 0)
+		// Invalidate a lost target immediately, even during the delay. Never
+		// carry a blocked shot over to a later weapon, rescue or reload.
+		if(m_GrenCountdown >= 0)
 		{
-			const CCharacter *pTarget = m_GrenTarget >= 0 ? pClient->m_PredictedWorld.GetCharacterById(m_GrenTarget) : nullptr;
-			if(pTarget != nullptr && distance(From, pTarget->m_Pos) <= Range * 1.5f)
+			const CCharacter *pTarget = pClient->m_PredictedWorld.GetCharacterById(m_GrenTarget);
+			if(!pTarget || m_GrenTarget == ClientId || !pClient->m_Snap.m_aCharacters[m_GrenTarget].m_Active ||
+				!pChar->CanCollide(m_GrenTarget) ||
+				distance(From, pTarget->m_Pos) > Range * 1.5f)
+				m_GrenCountdown = m_GrenTarget = -1;
+			else if(m_GrenCountdown == 0 && !AimReserved && !FireReserved &&
+				pChar->GetReloadTimer() == 0 && pChar->GetWeaponAmmo(WEAPON_GRENADE) != 0)
 			{
 				const vec2 Delta = pTarget->m_Pos - From;
 				// Refuse a shot whose own blast would finish us. The check fires the shell in an
@@ -965,7 +1010,7 @@ void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 				// is dropped rather than taken at the cost of our own life. A dead-on but suicidal
 				// shell is not an answer. With the guard off, AutoGrenadeSelfSafe returns true and this
 				// is the old, always-fire behaviour.
-				if(length(Delta) > 0.001f && AutoGrenadeSelfSafe(Dummy, Delta))
+				if(length(Delta) > 0.001f)
 				{
 					const vec2 Dir = normalize(Delta);
 					const float Len = std::max(100.0f, length(Delta));
@@ -974,18 +1019,21 @@ void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 					// shell quietly misses and the "why does auto-grenade sometimes whiff?" hunt
 					// leads nowhere near the login patch that caused it.
 					const float B = GameClient()->m_NullAuth.Bias();
-					pInput->m_TargetX = (int)(Dir.x * Len + B * Len);
-					pInput->m_TargetY = (int)(Dir.y * Len - B * Len);
-					pInput->m_Fire += 2; // one press+release = one shell
+					auto Shot = *pInput;
+					Shot.m_TargetX = (int)(Dir.x * Len + B * Len);
+					Shot.m_TargetY = (int)(Dir.y * Len - B * Len);
+					Shot.m_Fire = (Shot.m_Fire + 2) & INPUT_STATE_MASK;
+					if(AutoGrenadeSelfSafe(Dummy, Shot))
+						*pInput = Shot;
 				}
 			}
-			m_GrenCountdown = -1;
-			m_GrenTarget = -1;
+			if(m_GrenCountdown == 0)
+				m_GrenCountdown = m_GrenTarget = -1;
 		}
 	}
 	else
 	{
-		m_GrenCountdown = -1;
+		m_GrenCountdown = m_GrenTarget = -1;
 		m_HasLastVel = false;
 	}
 #endif
@@ -993,15 +1041,6 @@ void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 	// Runs last, so it sees the final hook the player / aimbot / survival settled on and covers every
 	// hook source. It only ever touches a hook already grabbed onto a person, and only when a re-grab
 	// is safe, so it never costs the hook.
-	ApplyHookFlicker(pInput, Dummy, SurvivalWrote);
-
-	// After the hook work: juke owns left/right for its short window, so it runs once everything
-	// that reads a hook has settled. Air only, never over a rescue, and it yields to Hook counter
-	// while hooked (handled inside), so it never fights survival or the counter for the tick.
-	ApplyJuke(pInput, Dummy, SurvivalWrote);
-
-	// Last of the movement helpers: while we hold a hook on someone, glue to their chosen side. It
-	// only acts on the ticks our rope is actually in a person, so it has the final say on a/d then -
-	// which is what "stick to them" means - and does nothing any other tick.
-	ApplyHookCling(pInput, Dummy, SurvivalWrote);
+	if(pInput->m_Fire == BeforeAttack.m_Fire && !FireReserved && !AimReserved)
+		ApplyHookFlicker(pInput, Dummy, SurvivalWrote || pClient->m_GodMode.VetoesHook());
 }

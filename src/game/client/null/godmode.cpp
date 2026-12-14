@@ -116,6 +116,7 @@ float NullPlayerRadius()
 
 void CGodMode::OnReset()
 {
+	m_AnswerTarget = -1;
 	m_LegitAvoid.Reset();
 	m_vVisualFrames.clear();
 	m_vSceneFrames.clear();
@@ -126,6 +127,10 @@ void CGodMode::OnReset()
 	m_Sim.Clear();
 	m_HasOutput = false;
 	m_LastThinkTick = -1;
+	m_Forecast = {};
+	m_CorrectionTick = -1000;
+	m_RescueJumpTick = m_RescueHookTick = -1;
+	m_EarlyRescue = false;
 	m_Engaged = false;
 	m_Watching = false;
 	m_Watch = CNullPlanner::COutcome();
@@ -142,6 +147,17 @@ void CGodMode::OnReset()
 	m_LetGo = false;
 	m_Cut = 0;
 	m_LastVelTick = -1;
+	m_LastJumpedTick = -1000;
+	m_OwnShellTick = m_ShoveTick = -1000;
+	m_OwnShell = m_Resisting = false;
+	m_HookerId = -1;
+	m_HookCounterLatched = false;
+	m_RestoreTick = -1;
+	m_AutoWanted = 0;
+	m_WasFrozen = m_WasAlive = false;
+	m_LastSlowDumpTick = m_LastDumpTick = -1000;
+	m_TraceHead = m_TraceCount = 0;
+	m_Planner.DropPlan();
 	m_Shock = 0.0f;
 	m_HookCommit = 0;
 	m_HookOpportunistic = false;
@@ -154,11 +170,7 @@ void CGodMode::OnReset()
 	m_HasHold = false;
 	m_PlanTick = 0;
 	m_PlanLen = 0;
-
-	// The fire offset is deliberately not cleared here. It is a running total the
-	// client's own counter has already been carrying, and forgetting it mid-game
-	// would step that counter back by exactly as much as god mode had added,
-	// which reads as a press and fires the weapon.
+	m_Reason = REASON_NONE;
 }
 
 void CGodMode::OnConsoleInit()
@@ -336,9 +348,75 @@ void CGodMode::ConDeleteBlackBox(IConsole::IResult *pResult, void *pUserData)
 		pThis->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "null/god", "no black box to delete");
 }
 
+bool CGodMode::FinishMotion(int Step, const CNetObj_PlayerInput &Held, CNetObj_PlayerInput &Out)
+{
+	if(!OwnsMovement())
+		return false;
+	if(m_CutCommit > 0)
+	{
+		Out = Step < m_CutCommit ? ApplyCut(Held, m_CutKeys) : Held;
+		return Step <= m_CutCommit;
+	}
+	const int Age = m_PlanTick + Step - 1;
+	if(!m_HasOutput || m_PlanTick <= 0 || Age >= m_PlanLen || Age >= m_Planner.PlanTicks())
+		return false;
+	Out = m_Planner.PreviewInput(Held, Age);
+	return true;
+}
+
+int CGodMode::FinishSafetyTicks() const
+{
+	return Armed() ? g_Config.m_NullGodModeVetoFire : 0;
+}
+
+bool CGodMode::CanAnswerRocket(const CNetObj_PlayerInput &Input, int Weapon, int Target)
+{
+	// An optional counter must not borrow a manual press, change weapons,
+	// or take over the other tee. Check again at send time.
+	auto *pClient = GameClient();
+	if(m_IsForDummy || m_WasHandsOff || m_RestoreWeapon >= 0 || !g_Config.m_NullGodModeRocketDodge ||
+		!g_Config.m_NullGodModeRocketAnswer || !g_Config.m_NullGodModeWeapons ||
+		!((Weapon == WEAPON_GRENADE && g_Config.m_NullGodModeGrenade) ||
+			(Weapon == WEAPON_HAMMER && g_Config.m_NullGodModeHammer)) ||
+		pClient->m_NullSerial.Driving() || pClient->m_Chat.IsActive() || pClient->m_Menus.IsActive() ||
+		Input.m_Hook || (Input.m_Fire & 1) || (Input.m_WantedWeapon && Input.m_WantedWeapon != Weapon + 1))
+		return false;
+	const int Slot = g_Config.m_ClDummy;
+	if(pClient->m_Controls.m_aPhysicalFire[Slot] ||
+		Target < 0 || Target >= MAX_CLIENTS || Target == pClient->m_aLocalIds[!Slot] ||
+		!pClient->m_Snap.m_aCharacters[Target].m_Active || pClient->m_aClients[Target].m_Friend)
+		return false;
+	const auto &Last = pClient->m_Controls.m_aLastData[Slot];
+	if(Last.m_Fire != Input.m_Fire || Last.m_NextWeapon != Input.m_NextWeapon ||
+		Last.m_PrevWeapon != Input.m_PrevWeapon || Last.m_WantedWeapon != Input.m_WantedWeapon)
+		return false;
+	const int Cid = pClient->m_aLocalIds[Slot];
+	auto *pSelf = Cid >= 0 && Cid < MAX_CLIENTS ? pClient->NullPredictionWorld(Slot).GetCharacterById(Cid) : nullptr;
+	const auto *pSnap = pClient->m_Snap.m_pLocalCharacter;
+	const auto *pOther = pClient->NullPredictionWorld(Slot).GetCharacterById(Target);
+	return pSelf && pOther && pOther->GetActiveWeapon() == WEAPON_GRENADE && pSelf->CanCollide(Target) &&
+		pSnap && pClient->m_Snap.m_LocalClientId == Cid && pSnap->m_Weapon == Weapon &&
+		pSelf->GetActiveWeapon() == Weapon && pSelf->GetReloadTimer() == 0 &&
+		pSelf->m_FreezeTime == 0 && pSelf->GetWeaponAmmo(Weapon) != 0;
+}
+
+void CGodMode::ManualWeapon()
+{
+	if(m_Reason == REASON_ROCKET && m_PendingFireWeapon >= 0)
+	{
+		m_PendingFireWeapon = -1;
+		m_HasOutput = m_Firing = false;
+	}
+	m_RestoreWeapon = -1;
+	m_AutoWanted = 0;
+	m_RestoreTick = -1;
+}
+
 void CGodMode::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy)
 {
 	SyncAvoidMode();
+	if(m_RestoreWeapon >= 0 && (!g_Config.m_NullGodModeAutoWeapon || !g_Config.m_NullGodModeRestoreWeapon || !Armed()))
+		ManualWeapon();
 	// Deliberately does no work. CClient::SendInput() samples the timestamp it
 	// will record for this input *before* calling in here, then packs and sends
 	// the packet afterwards, so anything spent on this call leaves the packet late
@@ -357,55 +435,42 @@ void CGodMode::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy)
 		return;
 	}
 
-	// Auto-weapon restore. If an earlier rescue switched us off the player's own weapon,
-	// steer the wanted-weapon field back to it now that the danger is handled. Only ever
-	// touches that one field - orthogonal to the movement and fire below - and only does
-	// any work while a restore is actually pending, so the send-path cost is nothing on
-	// the overwhelming majority of ticks.
-	if(g_Config.m_NullGodModeAutoWeapon && g_Config.m_NullGodModeRestoreWeapon && m_RestoreWeapon >= 0)
+	// WantedWeapon persists in the input buffer. Our own request to switch
+	// must survive until prediction sees the switch, even on repeated polls.
+	if(m_RestoreWeapon >= 0)
 	{
-		const int PlayerWanted = pInput->m_WantedWeapon;
-		if(PlayerWanted > 0 && PlayerWanted != m_RestoreWeapon + 1)
+		const int Tick = Client()->PredGameTick(Dummy);
+		const int Cid = GameClient()->m_aLocalIds[Dummy];
+		auto *pMe = Cid >= 0 && Cid < MAX_CLIENTS ?
+			GameClient()->NullPredictionWorld(Dummy).GetCharacterById(Cid) : nullptr;
+		const int Wanted = pInput->m_WantedWeapon;
+		if(!pMe || !pMe->GetWeaponGot(m_RestoreWeapon) || Tick < m_RestoreTick ||
+			Tick - m_RestoreTick > 2 * Client()->GameTickSpeed() ||
+			(Wanted && Wanted != m_AutoWanted && Wanted != m_RestoreWeapon + 1))
+			ManualWeapon();
+		else if(pMe->GetActiveWeapon() != m_RestoreWeapon)
+			pInput->m_WantedWeapon = m_RestoreWeapon + 1;
+		else if(Wanted != m_AutoWanted || Tick > m_RestoreTick + 2)
 		{
-			// The player asked for a weapon of their own - their choice wins, stand aside.
-			m_RestoreWeapon = -1;
-		}
-		else
-		{
-			const int Cid = GameClient()->m_aLocalIds[Dummy];
-			const CCharacter *pMe = Cid >= 0 && Cid < MAX_CLIENTS ?
-							GameClient()->NullPredictionWorld(m_IsForDummy ? !g_Config.m_ClDummy : g_Config.m_ClDummy).GetCharacterById(Cid) :
-							nullptr;
-			const int Active = pMe != nullptr ? pMe->GetActiveWeapon() : -1;
-			if(Active == m_RestoreWeapon || pMe == nullptr)
-				m_RestoreWeapon = -1; // arrived, or nobody to switch
-			else
+			if(Wanted == m_AutoWanted)
 				pInput->m_WantedWeapon = m_RestoreWeapon + 1;
+			ManualWeapon();
 		}
 	}
 
-	// The veto, for the ticks god mode is otherwise leaving the player alone.
-	//
-	// This is the one place the input that is really being sent can be looked at,
-	// and it is looked at with a table lookup and nothing else - the work that
-	// produced the table was done in Think(), off this path, for exactly the
-	// reason everything else here is. What it refuses is one key: the direction
-	// that walks the tee across a line it is standing beside. Standing still stays
-	// available, walking the other way stays available, and the moment the ground
-	// is no longer like that the table is empty again.
+	if(m_Reason == REASON_ROCKET && m_PendingFireWeapon >= 0 &&
+		(!CanAnswerRocket(*pInput, m_PendingFireWeapon, m_AnswerTarget) ||
+			(pInput->m_Direction && pInput->m_Direction != m_Output.m_Direction) ||
+			(pInput->m_Jump && !m_Output.m_Jump) ||
+			static_cast<unsigned>(pInput->m_Fire) + CNullPlanner::FIRE_STEP != static_cast<unsigned>(m_Output.m_Fire) ||
+			pInput->m_NextWeapon != m_Output.m_NextWeapon || pInput->m_PrevWeapon != m_Output.m_PrevWeapon))
+	{
+		m_PendingFireWeapon = -1;
+		m_HasOutput = m_Firing = false;
+	}
+
 	if(m_HasVeto && !m_HasOutput)
 	{
-		// A refusal, and only ever a refusal.
-		//
-		// This used to fall back to walking the other way when standing still was
-		// fatal too, which is not what a veto is. Refusing a key leaves the tee
-		// where the player put it; sending the opposite key moves them somewhere
-		// they did not ask to go, through a mechanism that is not allowed to look
-		// at anything except a three-tick table. Deciding where the tee goes is the
-		// search's job - it has the whole repertoire to answer with and it plays
-		// every option out - and it takes over on its own schedule. So the table is
-		// only built at all when standing still is safe, and the answer here is
-		// zero or nothing.
 		const int Direction = std::clamp(pInput->m_Direction, -1, 1);
 		if(m_aDirectionFatal[Direction + 1])
 			pInput->m_Direction = 0;
@@ -436,26 +501,27 @@ void CGodMode::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy)
 		// what a refusal is.
 		if(m_FireFatal)
 		{
-			if(m_IsForDummy && OpenKrx::NrxProfileActive())
-			{
-				const unsigned Last = GameClient()->m_LastDummyPacket.m_Fire;
-				m_FireOut = (Last + (Last & 1U)) & INPUT_STATE_MASK;
-			}
-			else if((m_FireOut & 1) != 0)
-				m_FireOut++;
-			pInput->m_Fire = m_FireOut;
+			// Combat and boost run after this filter. Use the final packet
+			// for this tee, including a possible wrap from 63 to 0 on release.
+			const unsigned Last = m_IsForDummy ? GameClient()->m_LastDummyPacket.m_Fire :
+				GameClient()->m_Controls.m_aLastData[Dummy].m_Fire;
+			pInput->m_Fire = (Last + (Last & 1U)) & INPUT_STATE_MASK;
 		}
 	}
 
-	// What really went out, remembered for the line above. Outside the veto block
-	// on purpose: it has to keep tracking on every tick the veto is not holding,
-	// including the ticks a rescue is steering and firing for itself, or the value
-	// it falls back to would be one from some arbitrary earlier moment.
-	if(!m_HasVeto || !m_FireFatal || m_HasOutput)
-		m_FireOut = pInput->m_Fire;
-
 	if(!m_HasOutput)
 	{
+		// Hold a one-tick rescue jump for one more sample only if the
+		// predicted air jump is already latched and spent. Do this before
+		// combat checks so they see the actual input, including the latch.
+		const int Previous = Client()->PredGameTick(Dummy) - 1;
+		if(m_RescueJumpTick == Previous && Previous >= 0 && m_Forecast.m_Tick == Previous &&
+			m_Forecast.m_Slot == Dummy && m_Forecast.m_Id == GameClient()->m_aLocalIds[Dummy] &&
+			!m_CutCommit && !(m_HasVeto && m_JumpFatal) && m_Forecast.m_Jumped == 3 &&
+			m_Forecast.m_Vel.y < 0.0f && GameClient()->m_Controls.m_aLastData[Dummy].m_Jump &&
+			!GameClient()->m_Controls.m_PhysicalJump && m_Watching && LiveAvoid())
+			pInput->m_Jump = 1;
+
 		// The rest of a rescue's hook, on the ticks god mode is otherwise standing
 		// aside. A plan that throws a hook is scored over the ticks it holds one,
 		// and only its first tick is ever sent - so without this the throw is
@@ -495,6 +561,7 @@ void CGodMode::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy)
 		return;
 	}
 
+	const auto HeldBeforeRescue = *pInput;
 	// Movement is taken over wholesale.
 	// Bias() is exactly 0 on a paid, armed session, so the taken-over aim is the one the plan
 	// scored; on a patched-unarmed run it is the delayed, wandering drift seeded in the watch, so
@@ -532,14 +599,18 @@ void CGodMode::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy)
 						  nullptr;
 		const int Active = pSelf != nullptr ? pSelf->GetActiveWeapon() : m_PendingFireWeapon;
 
+		m_AutoWanted = m_PendingFireWeapon + 1;
 		if(Active != m_PendingFireWeapon)
 		{
 			// A rescue is about to take us off the weapon in hand - remember it, so the
 			// restore above can put it back once the danger is over. Only the first switch
 			// of a rescue records it; the weapon we are leaving now is the player's own.
 			if(g_Config.m_NullGodModeAutoWeapon && g_Config.m_NullGodModeRestoreWeapon &&
-				m_RestoreWeapon < 0 && Active >= 0)
+				m_RestoreWeapon < 0 && Active >= 0 && Active < WEAPON_NINJA)
+			{
 				m_RestoreWeapon = Active;
+				m_RestoreTick = Client()->PredGameTick(Dummy);
+			}
 
 			// Not the weapon we want yet: ask for the switch and hold the shot. The swap
 			// does NOT take on the tick it is asked for - the engine reads the wanted
@@ -563,6 +634,9 @@ void CGodMode::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy)
 			// control of weapon switching every other tick; this is the momentary lock, nothing more.
 			pInput->m_WantedWeapon = m_PendingFireWeapon + 1;
 			pInput->m_Fire += CNullPlanner::FIRE_STEP;
+			// Only re-aim the grenade that Avoid already committed to firing.
+			if(!m_IsForDummy && m_Reason != REASON_ROCKET && g_Config.m_NullGrenadeBoost && Active == WEAPON_GRENADE)
+				GameClient()->m_NullCombat.ApplyGrenadeBoost(*pInput, HeldBeforeRescue, Dummy, true);
 		}
 		m_PendingFireWeapon = -1;
 	}
@@ -713,8 +787,123 @@ int CGodMode::AvoidRocketThreatMode() const
 	return Mode;
 }
 
-void CGodMode::Think()
+bool CGodMode::LiveAvoid() const
 {
+	return !m_IsForDummy && !m_WasHandsOff && OpenKrx::NullProfileActive() && !GameClient()->m_FlyMode.IsActive() &&
+		g_Config.m_NullAvoidMode != CNullAvoidModes::LEGIT && !GameClient()->m_NullSerial.Driving() &&
+		!GameClient()->m_NullTas.Replaying() && !GameClient()->m_NullTas.Editing();
+}
+
+bool CGodMode::CForecast::Changed(const CCharacterCore &Core) const
+{
+	// Compare two predictions for the SAME tick. Normal gravity, jumping and
+	// acceleration between adjacent ticks are not prediction errors.
+	return distance(m_Pos, Core.m_Pos) >= 2.0f || distance(m_Vel, Core.m_Vel) >= 1.0f ||
+		m_Jumped != Core.m_Jumped || m_HookState != Core.m_HookState ||
+		m_Hooked != Core.HookedPlayer() ||
+		(m_HookState == HOOK_GRABBED && distance(m_HookPos, Core.m_HookPos) >= 2.0f);
+}
+
+bool CGodMode::RefreshNeeded(int Tick)
+{
+	const int Slot = g_Config.m_ClDummy;
+	if(m_Forecast.m_Tick != Tick || m_Forecast.m_Slot != Slot || !m_Watching ||
+		m_Forecast.m_Snap == Client()->GameTick(Slot))
+		return false;
+	if(!LiveAvoid() || !Armed() || GameClient()->m_aLocalIds[Slot] != m_Forecast.m_Id)
+		return false;
+	auto &World = GameClient()->m_PredictedWorld;
+	const auto *pSelf = World.GetCharacterById(m_Forecast.m_Id);
+	if(World.GameTick() != Tick || !pSelf)
+		return false;
+	m_Forecast.m_Snap = Client()->GameTick(Slot);
+	if(m_Forecast.Changed(*pSelf->Core()) || pSelf->m_FreezeTime > 0 || pSelf->Core()->m_DeepFrozen)
+		return true;
+	if(!m_Hooked && !pSelf->Core()->m_AttachedPlayers.empty())
+		return true;
+	// A newly visible projectile can arrive before our velocity has changed.
+	if(g_Config.m_NullGodModeWeapons)
+	{
+		for(auto *pEntity = World.FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pEntity; pEntity = pEntity->TypeNext())
+		{
+			auto *pShot = static_cast<CProjectile *>(pEntity);
+			if(pShot->GetWeapon() != WEAPON_GRENADE || pShot->GetOwner() == m_Forecast.m_Id)
+				continue;
+			const float Age = std::max(0, Tick - pShot->GetStartTick()) / (float)Client()->GameTickSpeed();
+			if(distance(pShot->GetPos(Age), m_Forecast.m_Pos) <= 200.0f && !m_Sim.HasProjectile(pShot))
+				return true;
+		}
+	}
+	return false;
+}
+
+bool CGodMode::TrackForecast(int Tick, int Slot, int Id, bool Refresh)
+{
+	auto &World = GameClient()->m_PredictedWorld;
+	const auto *pSelf = World.GetCharacterById(Id);
+	if(!LiveAvoid() || !pSelf || World.GameTick() != Tick || pSelf->m_FreezeTime > 0 || pSelf->Core()->m_DeepFrozen)
+	{
+		m_Forecast = {};
+		m_CorrectionTick = -1000;
+		return false;
+	}
+	const bool Consecutive = m_Forecast.m_Tick == Tick - 1 && m_Forecast.m_Id == Id && m_Forecast.m_Slot == Slot;
+	const bool Corrected = Refresh || (Consecutive && m_Forecast.Changed(GameClient()->m_PredictedPrevChar));
+	if(!Consecutive && !Refresh)
+		m_CorrectionTick = -1000;
+	if(Corrected)
+	{
+		m_CorrectionTick = Tick;
+		// Invalidate only the old route. A real, still attached hook remains usable.
+		m_PlanTick = m_PlanLen = 0;
+		m_HasLast = false;
+		m_CutCommit = m_CutKeys = 0;
+		if(pSelf->Core()->m_HookState != HOOK_GRABBED && pSelf->Core()->m_HookState != HOOK_FLYING)
+			m_HookCommit = 0;
+	}
+	const auto &Core = *pSelf->Core();
+	m_Forecast = {Tick, Client()->GameTick(Slot), Id, Slot, Core.m_Pos, Core.m_Vel,
+		Core.m_HookPos, Core.m_HookState, Core.HookedPlayer(), Core.m_Jumped};
+	return Corrected;
+}
+
+// Request one additional sample while the rescue press is still down.
+// Never replay a previous packet or overwrite the final input.
+bool CGodMode::FinalizeRescue(const CNetObj_PlayerInput &Input, int Slot)
+{
+	const int Tick = Client()->PredGameTick(Slot);
+	if(!m_Watching || !LiveAvoid() || !Armed() || Slot != m_Forecast.m_Slot ||
+		m_Forecast.m_Tick != Tick - 1 || m_LastThinkTick != Tick - 1 ||
+		GameClient()->m_aLocalIds[Slot] != m_Forecast.m_Id)
+	{
+		m_RescueJumpTick = m_RescueHookTick = -1;
+		return false;
+	}
+	const auto &Last = GameClient()->m_Controls.m_aLastData[Slot];
+	const bool Repeat = (m_RescueHookTick == Tick - 1 && Last.m_Hook && Input.m_Hook) ||
+		(m_RescueJumpTick == Tick - 1 && Last.m_Jump && Input.m_Jump);
+	if(m_HasOutput && m_Engaged && !Knockback() && !Dodging())
+	{
+		if(m_EarlyRescue && m_Output.m_Jump && Input.m_Jump && !Last.m_Jump)
+			m_RescueJumpTick = Tick;
+		if(m_Output.m_Hook && Input.m_Hook && !Last.m_Hook)
+			m_RescueHookTick = Tick;
+	}
+	if(g_Config.m_NullGodModeTrace && m_TraceCount)
+	{
+		auto &Trace = m_aTrace[(m_TraceHead + TRACE_LENGTH - 1) % TRACE_LENGTH];
+		if(Trace.m_Tick == Tick - 1)
+		{
+			Trace.m_InputTick = Tick;
+			Trace.m_InputKeys = (Input.m_Direction + 1) | (Input.m_Jump ? 4 : 0) | (Input.m_Hook ? 8 : 0);
+		}
+	}
+	return Repeat;
+}
+
+void CGodMode::Think(bool Refresh)
+{
+	m_EarlyRescue = false;
 	m_AutonomousPlanSafe = false;
 	// The survival machine is a paid feature like the rest, so it runs only for a
 	// live, key-bearing session. Placed first, before any state is even read: when
@@ -792,7 +981,7 @@ void CGodMode::Think()
 	// taking over and handing back are not two independent decisions. Judged
 	// afresh each tick against one threshold, they are a switch sitting exactly on
 	// its own trip point, and what a switch does there is chatter.
-	const bool WasEngaged = m_Engaged;
+	const bool WasEngaged = !Refresh && m_Engaged;
 
 	m_HasOutput = false;
 	m_Doomed = false;
@@ -818,9 +1007,9 @@ void CGodMode::Think()
 	// One tick of the owed hook is spent by getting here, since this runs exactly
 	// once per game tick. Counted down before it is read, so the plan that asked
 	// for six ticks of hook gets six and not seven.
-	if(m_HookCommit > 0)
+	if(!Refresh && m_HookCommit > 0)
 		m_HookCommit--;
-	if(m_CutCommit > 0)
+	if(!Refresh && m_CutCommit > 0)
 		m_CutCommit--;
 
 	if(!Armed() || Client()->State() != IClient::STATE_ONLINE)
@@ -1014,6 +1203,7 @@ void CGodMode::Think()
 	// dummy suppressed forever by a threshold it could never cross.
 	const int NowTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	const bool FrozenNow = m_Sim.Frozen();
+	const bool Corrected = !m_IsForDummy && TrackForecast(NowTick, Dummy, ClientId, Refresh);
 	const bool DeadNow = m_Sim.Dead();
 	if(g_Config.m_NullGodModeTrace && m_TraceCount > 0 &&
 		((FrozenNow && !m_WasFrozen) || (DeadNow && m_WasAlive)) &&
@@ -1068,7 +1258,18 @@ void CGodMode::Think()
 	// how much god mode is imposing has to be measured against Player, because a
 	// hook god mode is holding is not something the player asked for and preferring
 	// to keep it would be the controller quietly agreeing with itself.
-	const CNetObj_PlayerInput Player = NullHeldInput(pClient, Dummy);
+	CNetObj_PlayerInput Player = NullHeldInput(pClient, Dummy);
+	if(LiveAvoid())
+	{
+		// Mirror SnapInput without consuming the pending sub-tick click.
+		const auto &Controls = pClient->m_Controls;
+		const vec2 Action = Controls.m_aMousePosOnAction[Dummy];
+		const vec2 Aim = g_Config.m_ClSubTickAiming && Action != vec2(0, 0) ? Action : Controls.m_aMousePos[Dummy];
+		Player.m_TargetX = (int)Aim.x;
+		Player.m_TargetY = (int)Aim.y;
+		if(!Player.m_TargetX && !Player.m_TargetY)
+			Player.m_TargetX = 1;
+	}
 	CNetObj_PlayerInput Held = Player;
 	if(m_HookCommit > 0 && Player.m_Hook == 0)
 	{
@@ -1096,7 +1297,7 @@ void CGodMode::Think()
 	// controller put up and keeps choosing to keep, which is the thing that quietly
 	// turns into hanging off a wall.
 	const bool HookIsOurs = ((m_HasLast && m_Last.m_Hook != 0) || m_HookCommit > 0) && Player.m_Hook == 0;
-	m_HookAge = HookIsOurs ? m_HookAge + 1 : 0;
+	m_HookAge = HookIsOurs ? m_HookAge + (Refresh ? 0 : 1) : 0;
 
 	// Everything the plan needs to know about the character is read here, before a
 	// single tick is simulated, and nothing reaches for the character again
@@ -1246,7 +1447,7 @@ void CGodMode::Think()
 	const int OwnWeapon = pPred != nullptr ? pPred->GetActiveWeapon() : -1;
 	const bool OwnBoost = (OwnWeapon == WEAPON_GRENADE || OwnWeapon == WEAPON_SHOTGUN || OwnWeapon == WEAPON_LASER) &&
 			      SinceAttack >= 0 && SinceAttack <= OWN_BOOST_TICKS;
-	m_OwnShell = NowTick - m_OwnShellTick <= 1 || OwnBoost;
+	m_OwnShell = (NowTick >= m_OwnShellTick && NowTick - m_OwnShellTick <= 1) || OwnBoost;
 
 	m_OurDoing = OurJump || OurRope || m_OwnShell;
 	m_SpeedUp = SpeedUp;
@@ -1383,7 +1584,7 @@ void CGodMode::Think()
 		m_ShoveTick = -1000;
 	if(EffKnockback() != 0 && Shoved)
 		m_ShoveTick = NowTick;
-	m_Resisting = EffKnockback() != 0 &&
+	m_Resisting = EffKnockback() != 0 && NowTick >= m_ShoveTick &&
 		      NowTick - m_ShoveTick <= g_Config.m_NullGodModeKnockbackHold;
 
 	// Hands off the keyboard and the mouse button. Not an inference about intent -
@@ -1534,7 +1735,7 @@ void CGodMode::Think()
 	// Only while it already had the tee. Coming in fresh there is nothing in
 	// progress to carry on with, and the previous output belongs to a situation
 	// that has since been handed back and picked up again.
-	if(WasEngaged && m_HasLast)
+	if(WasEngaged && m_HasLast && !Corrected)
 	{
 		Goal.m_pContinue = &m_Last;
 		Goal.m_ContinueWeight = (float)g_Config.m_NullGodModeContinuity;
@@ -1751,7 +1952,10 @@ void CGodMode::Think()
 	//
 	// A thrown hook is unaffected either way. Its debt is separate and outlives
 	// standing aside precisely so a throw is never released before it has pulled.
-	if(m_PlanTick < m_PlanLen && m_Watch.m_Ticks < Release &&
+	// A fresh impact invalidates the previous route's starting conditions.
+	// Keep the normal search and all its attack options available.
+	const bool Impact = LiveAvoid() && m_Shock >= SHOCK_THRESHOLD && (m_SpeedUp || Dragged) && !OurJump && !m_OwnShell;
+	if(!Impact && m_PlanTick < m_PlanLen && m_Watch.m_Ticks < Release &&
 		m_Planner.PlanSurvives(&m_Sim, Held, m_PlanTick, EffPlanHorizon(), FailOnFreeze))
 	{
 		m_Output = m_Planner.PlanInput(Held, m_PlanTick);
@@ -1888,7 +2092,7 @@ void CGodMode::Think()
 	// For the steered tee this is exactly Player.m_Direction and the branch below is
 	// unchanged; the dummy path is additive and cannot touch it.
 	const int DriftDir = m_IsForDummy ? DummyDrift(Held, FailOnFreeze) : Player.m_Direction;
-	if(!Pushed && DriftDir != 0 && TickSpeed > 0)
+	if(!Refresh && !Pushed && DriftDir != 0 && TickSpeed > 0)
 	{
 		const float Step = g_Config.m_NullGodModeAnchorSpeed / (float)TickSpeed;
 		const vec2 Candidate = m_Hold + vec2(DriftDir * Step, 0.0f);
@@ -1975,7 +2179,15 @@ void CGodMode::Think()
 	// sequence of last moments; it is one decision followed by a lot of small
 	// corrections.
 	PhaseBegin();
-	const bool Deferrable = g_Config.m_NullGodModeLastMoment && m_Watch.m_Ticks > 0 &&
+	// Only buy a little time when the held trajectory actually ends in
+	// danger. Nearby players and narrow corridors alone do not trigger this.
+	const int Lead = NowTick - Client()->GameTick(g_Config.m_ClDummy);
+	const bool Unstable = Corrected || (NowTick >= m_CorrectionTick && NowTick - m_CorrectionTick <= 2) ||
+		Dragged || Impact;
+	const int Margin = std::min(6, std::max(1, g_Config.m_NullGodModeGrace) + std::clamp(Lead - 1, 0, 2));
+	m_EarlyRescue = LiveAvoid() && Unstable && Lead > 1 && m_Watch.m_Ticks <= Margin &&
+		m_Watch.m_Ticks < EffHorizon();
+	const bool Deferrable = !m_EarlyRescue && g_Config.m_NullGodModeLastMoment && m_Watch.m_Ticks > 0 &&
 				RescuableAfter(Held, Goal, FailOnFreeze, g_Config.m_NullGodModeGrace);
 	PhaseEnd(PHASE_DEFER);
 	if(Deferrable)
@@ -2018,67 +2230,20 @@ void CGodMode::Think()
 		// is not the survival path using the tick, it is the survival path declining
 		// it. There is no contest here.
 		//
-		// Taken fresh, because the deferral test rebases the simulation onto the
-		// far side of the grace window - so what a rewind lands on now is several
-		// ticks into a future, and everything below reads the world.
-		// A fresh world is a full copy, so it is only worth taking when one of the
-		// two has something to do: something shoved us, or somebody who could swing
-		// at us is actually there. The feature merely being switched on is not a
-		// reason to pay for one on every deferred tick.
+		// Every active dodge rewinds before reading the tee. The grace probe
+		// left the snapshot and its threat lists intact.
 		if((m_Resisting || m_NumHammerThreats > 0 || m_NumRocketThreats > 0 || m_NumAvoidRocketThreats > 0) &&
-			m_Sim.Snapshot(pClient, ClientId))
-		{
-			m_Sim.Prune(NullSimRadius(), WeaponRadius, PlayerRadius);
-			m_Sim.SetHammerThreats(HammerThreatMode());
-			// The rocket-holder list too, rebuilt against the same fresh world for
-			// the same reason as the hammer one above it.
-			m_Sim.SetAvoidRocketThreats(AvoidRocketThreatMode());
-
-			// And the blast list, which taking a fresh world also threw away.
-			//
-			// Missing here, the dodge below was reading a list built against an
-			// older snapshot - client ids and a reach worked out from where
-			// everybody was some ticks ago, applied to a world where they are
-			// somewhere else. That is not a stale answer, it is an answer about a
-			// different game, and it is the sort of thing that shows up as a tee
-			// reacting to nothing.
-			m_Sim.SetRocketThreats(g_Config.m_NullGodModeRocketDodge ?
-						       (float)g_Config.m_NullGodModeRocketRange :
-						       0.0f,
-				(float)g_Config.m_NullGodModeRocketNear, g_Config.m_NullGodModeRocketLookahead);
-			if(m_Sim.Alive() && (DodgeRocket(Player, Held, Goal, Idle) ||
-						    ResistKnockback(Player, Held, Goal, Idle) ||
-						    DodgeHammer(Player, Held, Goal, Idle) ||
-						    DodgeAvoidRocket(Player, Held, Goal, Idle)))
-				return;
-		}
+			(DodgeRocket(Player, Held, Goal, Idle) || ResistKnockback(Player, Held, Goal, Idle) ||
+				DodgeHammer(Player, Held, Goal, Idle) || DodgeAvoidRocket(Player, Held, Goal, Idle)))
+			return;
 
 		if(!Pushed && !m_Resisting)
 			m_Hold = Pos;
 		return;
 	}
 
-	// Everything from here has to start from where the tee actually is, and the
-	// test above left the simulation a tick past that, so the world is taken
-	// again.
-	if(!m_Sim.Snapshot(pClient, ClientId))
-	{
-		m_Engaged = false;
-		return;
-	}
-	m_Sim.Prune(NullSimRadius(), WeaponRadius, PlayerRadius);
-	if(!m_Sim.Alive())
-	{
-		m_Engaged = false;
-		return;
-	}
-	// Taking the world again throws the threat lists away with it.
-	m_Sim.SetHammerThreats(HammerThreatMode());
-	m_Sim.SetAvoidRocketThreats(AvoidRocketThreatMode());
-	m_Sim.SetRocketThreats(g_Config.m_NullGodModeRocketDodge ?
-				       (float)g_Config.m_NullGodModeRocketRange :
-				       0.0f,
-		(float)g_Config.m_NullGodModeRocketNear, g_Config.m_NullGodModeRocketLookahead);
+	// The original pruned world and its threat lists are still current.
+	m_Sim.Rewind();
 
 	// The cut: the smallest thing that works, tried before the search.
 	//
@@ -2110,7 +2275,7 @@ void CGodMode::Think()
 			// For an isolated hook-only release, validate the actual alternative:
 			// one more player tick, then release over the same window and coast.
 			// The early last-release deadline above remains authoritative.
-			if(CanDelayMinimalHookCut(Held, Cut, FailOnFreeze, Pushed))
+			if(!m_EarlyRescue && CanDelayMinimalHookCut(Held, Cut, FailOnFreeze, Pushed))
 			{
 				m_Engaged = false;
 				m_HasVeto = false;
@@ -2435,9 +2600,10 @@ bool CGodMode::RescuableAfter(const CNetObj_PlayerInput &Held, const CNullGoal &
 	// charge every candidate for ground the player's own ticks covered.
 	const vec2 GraceOrigin = Pos;
 
-	// Every rollout from here has to start where the grace window left off, and
-	// rollouts start wherever a rewind lands, so the floor is moved.
-	m_Sim.Rebase();
+	// The probe has its own origin and adversary clock. A rejected dodge
+	// must leave the next helper's Rewind pointing at the present tick.
+	constexpr int GRACE_CHECKPOINT = 0;
+	m_Sim.Checkpoint(GRACE_CHECKPOINT, true);
 
 	m_Planner.Build(Collision(), Pos, HookLength, HookState, CanJump,
 		g_Config.m_NullGodModeHookAngles, m_HookCommit <= 0);
@@ -2482,7 +2648,7 @@ bool CGodMode::RescuableAfter(const CNetObj_PlayerInput &Held, const CNullGoal &
 	// instead of ranking all of them - which matters because this runs on every
 	// tick trouble is anywhere near, and the search proper runs only on the ticks
 	// god mode actually takes over.
-	return m_Planner.AnySurvivor(&m_Sim, Held, Strict, EffPlanHorizon());
+	return m_Planner.ProbeSurvivors(&m_Sim, Held, Strict, EffPlanHorizon(), GRACE_CHECKPOINT);
 }
 
 void CGodMode::TraceShots(const CNetObj_PlayerInput &Held)
@@ -3306,13 +3472,13 @@ bool CGodMode::TakeOpportunity(const CNetObj_PlayerInput &Held, const CNullGoal 
 	// Offered rather than chosen. A shot competes against every move that fires
 	// nothing, on one scale, with the real physics behind it, and the guards below
 	// still apply.
-	if(AllowWeapons)
+	int AnswerTarget = -1;
+	if(AllowWeapons && Reason == REASON_ROCKET)
 	{
-		const vec2 *pTarget = nullptr;
 		vec2 Target;
-		if(m_Sim.NearestRocketThreatPos(&Target))
-			pTarget = &Target;
-		AddWeaponMoves(pChar->m_Pos, pChar->GetActiveWeapon(), CanJump, pTarget);
+		AnswerTarget = m_Sim.NearestCommittedRocketThreat(&Target);
+		if(CanAnswerRocket(Held, pChar->GetActiveWeapon(), AnswerTarget))
+			AddWeaponMoves(pChar->m_Pos, pChar->GetActiveWeapon(), CanJump, &Target);
 	}
 
 	if(m_Planner.Empty())
@@ -3357,11 +3523,32 @@ bool CGodMode::TakeOpportunity(const CNetObj_PlayerInput &Held, const CNullGoal 
 	// is not taken. One rollout, and only on the ticks something wanted to act.
 	const bool FailOnFreeze = EffFailOnFreeze();
 	m_Sim.Rewind();
+	if(!m_Sim.Alive())
+	{
+		m_Planner.DropPlan();
+		return false;
+	}
 	CNullPlanner::COutcome After;
+	auto Follow = Held;
+	const int PreviousAttack = m_Sim.Char()->GetAttackTick();
+	if(FireWeapon >= 0)
+	{
+		// Mirror the exact one-shot packet and keep its counter through
+		// the follow-up. Reverting the counter would synthesize presses.
+		Out.m_WantedWeapon = FireWeapon + 1;
+		Follow.m_WantedWeapon = Out.m_WantedWeapon;
+		Follow.m_Fire = Out.m_Fire;
+	}
 	const bool Stepped = m_Sim.Step(&Out) && !m_Sim.Dead() &&
 			     !(FailOnFreeze && m_Sim.Frozen());
+	if(FireWeapon >= 0 && (!Stepped || m_Sim.Char()->GetActiveWeapon() != FireWeapon ||
+		m_Sim.Char()->GetAttackTick() == PreviousAttack))
+	{
+		m_Planner.DropPlan();
+		return false;
+	}
 	if(Stepped)
-		CNullPlanner::Survives(&m_Sim, Held, g_Config.m_NullGodModeHorizon - 1, FailOnFreeze, &After);
+		CNullPlanner::Survives(&m_Sim, Follow, g_Config.m_NullGodModeHorizon - 1, FailOnFreeze, &After);
 	const int Lasts = Stepped ? After.m_Ticks + 1 : 0;
 
 	// Clean over the whole window, or not taken at all.
@@ -3398,7 +3585,7 @@ bool CGodMode::TakeOpportunity(const CNetObj_PlayerInput &Held, const CNullGoal 
 	// The price is that they do less in a tight spot. The answer to that is to see
 	// the trouble EARLIER, while there is still slack to act inside - not to lower
 	// the bar until acting is allowed.
-	if(Lasts < m_Watch.m_Ticks)
+	if(Lasts < m_Watch.m_Ticks || (FireWeapon >= 0 && Lasts < EffHorizon()))
 	{
 		m_Planner.DropPlan();
 		return false;
@@ -3466,10 +3653,14 @@ bool CGodMode::TakeOpportunity(const CNetObj_PlayerInput &Held, const CNullGoal 
 		m_HookAimY = m_Output.m_TargetY;
 	}
 
-	// Nothing here fires. A shot is the one move that puts the tee somewhere it
-	// could not otherwise get, which is worth having when the alternative is dying
-	// and is far too much for a tick nobody was in trouble on.
-	(void)FireWeapon;
+	// Only the explicitly enabled rocket response may have passed a
+	// weapon move. Commit it once after the complete watch has passed.
+	if(FireWeapon >= 0)
+	{
+		m_AnswerTarget = AnswerTarget;
+		m_PendingFireWeapon = FireWeapon;
+		m_Firing = true;
+	}
 	return true;
 }
 
@@ -3513,6 +3704,13 @@ bool CGodMode::BuildVeto(const CNetObj_PlayerInput &Held, bool FailOnFreeze, boo
 	bool Any = false;
 	for(int Direction = -1; Direction <= 1; Direction++)
 	{
+		// Watch used the same snapshot, keys and failure rules.
+		if(m_Watching && Direction == Held.m_Direction && Ticks <= EffHorizon())
+		{
+			m_aDirectionFatal[Direction + 1] = m_Watch.m_Ticks < Ticks;
+			Any = Any || m_aDirectionFatal[Direction + 1];
+			continue;
+		}
 		CNetObj_PlayerInput Input = Held;
 		Input.m_Direction = Direction;
 
@@ -3745,7 +3943,8 @@ bool CGodMode::BuildVeto(const CNetObj_PlayerInput &Held, bool FailOnFreeze, boo
 	// Previous movement/hook probes leave the simulation at their final tick.
 	// Read weapon/reload/ammo from the snapshot, not from a probe that may have
 	// already fired Held's grenade and thereby hidden the real pending shot.
-	m_Sim.Rewind();
+	if(g_Config.m_NullGodModeVetoFire > 0)
+		m_Sim.Rewind();
 	if(g_Config.m_NullGodModeVetoFire > 0 && m_Sim.Char() != nullptr)
 	{
 		// Only the grenade, and only when it would really go off.
@@ -3767,7 +3966,6 @@ bool CGodMode::BuildVeto(const CNetObj_PlayerInput &Held, bool FailOnFreeze, boo
 
 			// Held at the stepped value for the rest of the window, which is what
 			// makes it one shot rather than one every time the weapon reloads.
-			m_Sim.Rewind();
 			m_FireFatal = !CNullPlanner::Survives(&m_Sim, Shot, g_Config.m_NullGodModeVetoFire,
 				FailOnFreeze, &Outcome);
 		}
@@ -3992,6 +4190,11 @@ void CGodMode::AddWeaponMoves(vec2 Pos, int ActiveWeapon, bool CanJump, const ve
 
 void CGodMode::Record(const CNetObj_PlayerInput &Player)
 {
+	if(m_TraceCount && m_aTrace[(m_TraceHead + TRACE_LENGTH - 1) % TRACE_LENGTH].m_Tick == m_LastThinkTick)
+	{
+		m_TraceHead = (m_TraceHead + TRACE_LENGTH - 1) % TRACE_LENGTH;
+		--m_TraceCount;
+	}
 	CTrace &Trace = m_aTrace[m_TraceHead];
 	Trace = CTrace();
 	Trace.m_Tick = Client()->PredGameTick(g_Config.m_ClDummy);
@@ -4012,6 +4215,8 @@ void CGodMode::Record(const CNetObj_PlayerInput &Player)
 	Trace.m_CanFire = m_TraceCanFire;
 	Trace.m_WeaponMoves = m_Engaged ? m_Planner.NumWeaponMoves() : 0;
 	Trace.m_Fired = m_Firing;
+	Trace.m_Corrected = m_CorrectionTick == Trace.m_Tick;
+	Trace.m_Early = m_EarlyRescue;
 	Trace.m_Shock = m_Shock;
 	Trace.m_Adversaries = m_Adversaries;
 	Trace.m_Adversarial = m_Sim.Adversarial();
@@ -4087,7 +4292,7 @@ void CGodMode::DumpTrace(const char *pWhy)
 	// Oldest first, so it reads forwards in time and the last line is the one that
 	// went wrong. Everything on a line is what the decision was made from, not a
 	// summary of it - the numbers that were compared, and the keys that came out.
-	str_format(aBuf, sizeof(aBuf), "==== %s at tick %d, last %d ticks ====", pWhy, m_LastDumpTick, m_TraceCount);
+	str_format(aBuf, sizeof(aBuf), "==== %s at tick %d, last %d ticks ====", pWhy, Client()->PredGameTick(g_Config.m_ClDummy), m_TraceCount);
 	Line(aBuf);
 
 	// The world this happened in, before the ticks that happened in it.
@@ -4209,7 +4414,7 @@ void CGodMode::DumpTrace(const char *pWhy)
 		Flush();
 	}
 
-	Line("tick    state         watch/react  you   sent  moves  spd   shock  veto  hook  foes  knock  weapon        ms     steps  cp   phase w/v/c/d/s        pred ping");
+	Line("tick    state         watch/react  you   plan  moves  spd   shock  veto  hook  foes  knock  weapon        ms     steps  cp   phase w/v/c/d/s        pred ping corr early input-tick keys");
 
 	const int Start = (m_TraceHead - m_TraceCount + TRACE_LENGTH) % TRACE_LENGTH;
 	for(int i = 0; i < m_TraceCount; i++)
@@ -4275,7 +4480,7 @@ void CGodMode::DumpTrace(const char *pWhy)
 					      "?";
 		char aWeapon[24];
 		str_format(aWeapon, sizeof(aWeapon), "%s%s/%d%s", pWeapon,
-			Trace.m_CanFire ? "" : "(cold)", Trace.m_WeaponMoves, Trace.m_Fired ? " FIRE" : "");
+			Trace.m_CanFire ? "" : "(cold)", Trace.m_WeaponMoves, Trace.m_Fired ? " PLAN" : "");
 
 		// Who else the simulation was carrying, and whether one of them had hold of
 		// us. "2!" is two other tees with a rope in us; "2" is two nearby and none
@@ -4296,11 +4501,18 @@ void CGodMode::DumpTrace(const char *pWhy)
 			Trace.m_aPhase[PHASE_WATCH], Trace.m_aPhase[PHASE_VETO], Trace.m_aPhase[PHASE_CUT],
 			Trace.m_aPhase[PHASE_DEFER], Trace.m_aPhase[PHASE_SEARCH]);
 
-		str_format(aBuf, sizeof(aBuf), "%-7d %-13s %3d/%-8d %-5s %-5s %-6d %-5.1f %-6.1f %-5s %-5d %-5s %-6s %-13s %2d.%02d %6d %4d  %-18s %4d %4d",
+		char aInput[4] = "...";
+		if(Trace.m_InputTick >= 0)
+		{
+			aInput[0] = "a-d"[Trace.m_InputKeys & 3];
+			aInput[1] = Trace.m_InputKeys & 4 ? '^' : '.';
+			aInput[2] = Trace.m_InputKeys & 8 ? 'H' : '.';
+		}
+		str_format(aBuf, sizeof(aBuf), "%-7d %-13s %3d/%-8d %-5s %-5s %-6d %-5.1f %-6.1f %-5s %-5d %-5s %-6s %-13s %2d.%02d %6d %4d  %-18s %4d %4d %d %d %d %s",
 			Trace.m_Tick, aState, Trace.m_Watch, Trace.m_React, aPlayer, aKeys,
 			Trace.m_Moves, Trace.m_Speed, Trace.m_Shock, aVeto, Trace.m_HookCommit, aFoes, aKnock, aWeapon,
 			Trace.m_Us / 1000, (Trace.m_Us % 1000) / 10, Trace.m_Steps, Trace.m_Copies,
-			aPhase, Trace.m_Pred, Trace.m_Ping);
+			aPhase, Trace.m_Pred, Trace.m_Ping, (int)Trace.m_Corrected, (int)Trace.m_Early, Trace.m_InputTick, aInput);
 		Line(aBuf);
 	}
 	Line("");
@@ -4370,7 +4582,8 @@ void CGodMode::OnRender()
 		m_WasHandsOff = HandsOff;
 		m_HandsOffSlot = g_Config.m_ClDummy;
 	}
-	if(Tick != m_LastThinkTick)
+	const bool Refresh = !m_IsForDummy && Tick == m_LastThinkTick && RefreshNeeded(Tick);
+	if(Tick != m_LastThinkTick || Refresh)
 	{
 		m_LastThinkTick = Tick;
 
@@ -4407,7 +4620,7 @@ void CGodMode::OnRender()
 			if(Armed() && GameClient()->m_NullAuth.Feature(CNullAuth::FEATURE_NEVERDIE) && GameClient()->m_NullAuth.ModuleReady() && Client()->State() == IClient::STATE_ONLINE)
 				m_LegitAvoid.Think(GameClient(), GameClient()->m_aLocalIds[g_Config.m_ClDummy], NullHeldInput(GameClient(), g_Config.m_ClDummy), g_Config.m_NullAvoidLegitHook != 0);
 		}
-		else Think();
+		else Think(Refresh);
 		PrepareAutonomousJump();
 		if(m_VisualRevision != m_Planner.VisualRevision())
 		{
@@ -4416,7 +4629,7 @@ void CGodMode::OnRender()
 			// Throttle snapshots so a new tick cannot continually restart the animation.
 			if(m_vVisualFrames.empty() || Now - m_vVisualFrames.back().m_Time >= 0.18f)
 			{
-				m_vVisualFrames.push_back({Now, m_Planner.VisualPaths(), Client()->GameTick(g_Config.m_ClDummy)});
+				m_vVisualFrames.push_back({Now, std::make_shared<const CVisualPaths>(m_Planner.VisualPaths()), Client()->GameTick(g_Config.m_ClDummy)});
 				if(!m_Planner.VisualPaths().empty())
 				{
 					m_SavedVisualScene = m_vVisualFrames.back();
@@ -4478,7 +4691,6 @@ void CGodMode::OnRender()
 			if(m_ThinkUs >= SLOW_US && Tick > m_LastSlowDumpTick + 250 && m_TraceCount > 0)
 			{
 				m_LastSlowDumpTick = Tick;
-				m_LastDumpTick = Tick;
 				DumpTrace("slow tick");
 			}
 		}
@@ -4725,13 +4937,14 @@ void CGodMode::DrawVisuals() const
 		for(int Frame = Begin; Frame < (int)Frames.size(); Frame++)
 		{
 			const auto &Snapshot = Frames[Frame];
+			const auto &Paths = *Snapshot.m_pPaths;
 			const float Age = Now - Snapshot.m_Time;
 			if(Age < 0.0f || Age > Duration) continue;
 			const float Fade = std::clamp((Duration - Age) / std::min(0.5f, Duration), 0.0f, 1.0f);
-			const int Stride = std::max(1, ((int)Snapshot.m_vPaths.size() + Budget - 1) / Budget);
-			for(int Index = 0; Index < (int)Snapshot.m_vPaths.size(); Index++)
+			const int Stride = std::max(1, ((int)Paths.size() + Budget - 1) / Budget);
+			for(int Index = 0; Index < (int)Paths.size(); Index++)
 			{
-				const auto &Path = Snapshot.m_vPaths[Index];
+				const auto &Path = Paths[Index];
 				if(Path.m_Selected != (Pass == 1) || (!m_VisualSceneActive && g_Config.m_NullGodModeVisualsSelected && !Path.m_Selected) ||
 					(!Path.m_Selected && Index % Stride != 0) || Path.m_vPoints.size() < 2) continue;
 				const float Offset = Path.m_Selected ? 0.0f : (Index % 11) * 0.018f;
@@ -4784,7 +4997,7 @@ void CGodMode::ConCaptureVisualScene(IConsole::IResult *, void *pUserData)
 void CGodMode::ConPlayVisualScene(IConsole::IResult *, void *pUserData)
 {
 	auto *pThis = static_cast<CGodMode *>(pUserData);
-	if(pThis->Client()->State() != IClient::STATE_DEMOPLAYBACK || pThis->m_SavedVisualScene.m_vPaths.empty() ||
+	if(pThis->Client()->State() != IClient::STATE_DEMOPLAYBACK || !pThis->HasVisualScene() ||
 		pThis->GameClient()->Map()->Crc() != pThis->m_SavedVisualMapCrc)
 	{
 		pThis->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "capture", "Open a demo of the captured run on the same map first."); return;

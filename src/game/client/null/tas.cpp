@@ -683,13 +683,17 @@ bool CNullTas::Save(const char *pName, bool Automatic)
 	if(!File)
 		return false;
 
+	bool Complete = true;
+	const auto Write = [&](const void *pData, unsigned Size) {
+		Complete = Complete && io_write(File, pData, Size) == Size;
+	};
 	const auto WriteI32 = [&](int32_t Value) {
 		unsigned char aBuf[4];
 		uint_to_bytes_be(aBuf, (unsigned)Value);
-		io_write(File, aBuf, sizeof(aBuf));
+		Write(aBuf, sizeof(aBuf));
 	};
 
-	io_write(File, TAS_MAGIC, sizeof(TAS_MAGIC));
+	Write(TAS_MAGIC, sizeof(TAS_MAGIC));
 	WriteI32(TAS_VERSION);
 	WriteI32((int32_t)round_to_int(m_StartPos.x));
 	WriteI32((int32_t)round_to_int(m_StartPos.y));
@@ -699,7 +703,7 @@ bool CNullTas::Save(const char *pName, bool Automatic)
 	const int32_t MapLen = (int32_t)str_length(pMap);
 	WriteI32(MapLen);
 	if(MapLen > 0)
-		io_write(File, pMap, MapLen);
+		Write(pMap, MapLen);
 	WriteI32(g_Config.m_NullTasAllWeapons);
 	// v3: where the run crosses the start and finish lines, so a completed run can show its race
 	// time in the list without the reading side needing this map's collision.
@@ -710,20 +714,20 @@ bool CNullTas::Save(const char *pName, bool Automatic)
 	WriteI32((int32_t)m_vFrames.size());
 	for(const SFrame &Frame : m_vFrames)
 	{
-		WriteI32(Frame.m_Input.m_Direction);
-		WriteI32(Frame.m_Input.m_TargetX);
-		WriteI32(Frame.m_Input.m_TargetY);
-		WriteI32(Frame.m_Input.m_Jump);
-		WriteI32(Frame.m_Input.m_Fire);
-		WriteI32(Frame.m_Input.m_Hook);
-		WriteI32(Frame.m_Input.m_PlayerFlags);
-		WriteI32(Frame.m_Input.m_WantedWeapon);
-		WriteI32(Frame.m_Input.m_NextWeapon);
-		WriteI32(Frame.m_Input.m_PrevWeapon);
-		WriteI32((int32_t)round_to_int(Frame.m_Pos.x));
-		WriteI32((int32_t)round_to_int(Frame.m_Pos.y));
+		// Keep the v3 field order and big-endian representation.
+		const auto &Input = Frame.m_Input;
+		const int32_t aValues[] = {
+			Input.m_Direction, Input.m_TargetX, Input.m_TargetY, Input.m_Jump,
+			Input.m_Fire, Input.m_Hook, Input.m_PlayerFlags, Input.m_WantedWeapon,
+			Input.m_NextWeapon, Input.m_PrevWeapon, round_to_int(Frame.m_Pos.x), round_to_int(Frame.m_Pos.y)};
+		unsigned char aFrame[sizeof(aValues)];
+		for(size_t i = 0; i < std::size(aValues); ++i)
+			uint_to_bytes_be(aFrame + 4 * i, (unsigned)aValues[i]);
+		Write(aFrame, sizeof(aFrame));
+		if(!Complete)
+			break;
 	}
-	const bool Ok = io_error(File) == 0;
+	const bool Ok = Complete && io_error(File) == 0;
 	const int CloseResult = io_close(File);
 	if(!Ok || CloseResult != 0 || !Storage()->RenameFile(aTemporary, aPath, IStorage::TYPE_SAVE))
 	{

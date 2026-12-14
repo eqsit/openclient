@@ -137,6 +137,7 @@ namespace OpenKrx
 			m_RestoreClientId = m_RestoreSlot = -1;
 			m_ShotInputTick = m_ConfirmedGrenadeTick = -1;
 		}
+		bool HasPendingWeaponRestore() const { return m_WeaponRestore.Weapon() >= 0; }
 		bool OwnsPendingFire(int Fire, int ClientId, int Slot) const
 		{
 			return m_ReleaseModulo != 0 && (Fire & 1) && Fire == m_GeneratedFire &&
@@ -147,7 +148,7 @@ namespace OpenKrx
 			return ShouldReleaseFire(GameTick, m_ReleaseModulo, Fire);
 		}
 		// Run after Avoid in the prepared-input portion of CControls::SnapInput.
-		CNetObj_PlayerInput AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, bool ManualJump);
+		CNetObj_PlayerInput AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, bool ManualJump, bool *pDefensiveIntent = nullptr);
 
 		// Recovered policy from 0x1402ba150; public for deterministic oracle tests.
 		static CRocketSaveDecision RequireReadyShot(CRocketSaveDecision Decision, const CNetObj_PlayerInput &Original, bool Ready);

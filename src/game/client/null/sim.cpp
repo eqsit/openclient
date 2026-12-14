@@ -49,7 +49,8 @@ constexpr float EXPLOSION_INNER_RADIUS = 48.0f;
  */
 void CopyDetached(CGameWorld *pDst, CGameWorld *pSrc)
 {
-	pDst->CopyWorldIsolated(pSrc);
+	CEntity::CScopedMemoryReuse Reuse;
+	pDst->CopyWorldIsolated(pSrc, true);
 	pDst->m_WorldConfig.m_NullPrediction = true;
 	pDst->m_WorldConfig.m_KrxPrediction = false;
 	pDst->m_WorldConfig.m_KrxAvoidDeath = false;
@@ -63,6 +64,38 @@ void CopyDetached(CGameWorld *pDst, CGameWorld *pSrc)
 constexpr float HAMMER_THREAT_RANGE = 120.0f;
 
 } // namespace
+
+CNullInputSimulation::CNullInputSimulation() = default;
+CNullInputSimulation::~CNullInputSimulation() = default;
+
+CGameWorld &CNullInputSimulation::Prepare(CGameWorld &Source)
+{
+	if(m_pSource != &Source)
+	{
+		m_apMaps = {};
+		m_pSeed.reset();
+		m_pSource = &Source;
+		if(!Source.ReadSwitchers().empty())
+		{
+			// Index timers once for all boost search lanes.
+			m_pSeed = std::make_unique<CGameWorld>();
+			m_pSeed->CopyWorldIsolated(&Source, true);
+		}
+	}
+	return m_pSeed ? *m_pSeed : Source;
+}
+
+CCollision &CNullInputSimulation::Map(int Lane)
+{
+	auto &pMap = m_apMaps[Lane];
+	if(!pMap)
+	{
+		pMap = m_pSource->Collision()->CreateSynchronousPredictionCopy();
+		pMap->EnableChangeJournal();
+	}
+	dbg_assert(pMap->JournalTileMark() == 0, "dirty Null prediction lane");
+	return *pMap;
+}
 
 CNetObj_PlayerInput NullHeldInput(CGameClient *pClient, int Dummy)
 {
@@ -115,10 +148,6 @@ CNetObj_PlayerInput NullHeldInput(CGameClient *pClient, int Dummy)
 	// its direction with the inactive keyboard would simulate a different tee.
 	if(Dummy == !g_Config.m_ClDummy && (g_Config.m_ClDummyCopyMoves || g_Config.m_ClDummyControl))
 		return Input;
-	// Copy/control already fold their desired movement into this slot. Replacing
-	// its direction with the inactive keyboard would simulate a different tee.
-	if(Dummy == !g_Config.m_ClDummy && (g_Config.m_ClDummyCopyMoves || g_Config.m_ClDummyControl))
-		return Input;
 
 	Input.m_Direction = 0;
 	if(pClient->m_Controls.m_aInputDirectionLeft[Dummy] && !pClient->m_Controls.m_aInputDirectionRight[Dummy])
@@ -149,12 +178,14 @@ bool CNullSim::Snapshot(CGameClient *pClient, int ClientId)
 		return false;
 	const int Slot = ClientId == pClient->m_aLocalIds[!g_Config.m_ClDummy] ? !g_Config.m_ClDummy : g_Config.m_ClDummy;
 	auto &Source = pClient->NullPredictionWorld(Slot);
-	if(Source.GetCharacterById(ClientId) == nullptr)
+	if(!Source.Collision() || Source.GetCharacterById(ClientId) == nullptr)
 		return false;
 
-	m_pCollision = Source.Collision();
+	m_pBranchMap = Source.Collision()->CreateSynchronousPredictionCopy();
+	m_pCollision = m_pBranchMap.get();
 	m_Copies++;
 	CopyDetached(&m_Base, &Source);
+	m_Base.RebindCollision(m_pBranchMap.get());
 
 	// Remember the weapons the tee really owns, before the editor may hand it the whole arsenal,
 	// so turning "all weapons" back off can restore exactly this set.
@@ -198,8 +229,10 @@ void CNullSim::SeedFrom(CNullSim &Src)
 	m_RejectFreezeContact = Src.m_RejectFreezeContact;
 	m_RejectTeleports = Src.m_RejectTeleports;
 	m_ClientId = Src.m_ClientId;
-	m_pCollision = Src.m_pCollision;
+	m_pBranchMap = Src.m_pCollision->CreateSynchronousPredictionCopy();
+	m_pCollision = m_pBranchMap.get();
 	m_Adversarial = Src.m_Adversarial;
+	m_AdversaryReleaseOnHammer = Src.m_AdversaryReleaseOnHammer;
 	for(int Id = 0; Id < MAX_CLIENTS; ++Id)
 		m_aAfk[Id] = Src.m_aAfk[Id];
 	for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
@@ -209,6 +242,7 @@ void CNullSim::SeedFrom(CNullSim &Src)
 	// a worker ticking its own world can never reach back into the caller's.
 	m_Copies++;
 	CopyDetached(&m_Base, &Src.m_Base);
+	m_Base.RebindCollision(m_pBranchMap.get());
 
 	// Everything a rollout reads while scoring, copied verbatim so each worker judges
 	// against the identical picture: the hammer list and its reaches, the rocket list
@@ -250,25 +284,8 @@ void CNullSim::Prune(float Radius, float WeaponRadius, float PlayerRadius, int P
 	const vec2 Pos = pSelf->m_Pos;
 	for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; Type++)
 	{
-		// Pickups are copied every rollout to make no difference to any answer: the sim reads
-		// only characters, projectiles and lasers, and a weapon or heart on the floor changes
-		// neither whether we freeze nor whether we die. Worse, a single one within radius keeps
-		// IsSolo() false and forces the expensive world-clone path on every rollout - which is
-		// the whole of the "a corridor lined with pickups stutters" report. So drop them all,
-		// letting a room whose only other entities are pickups fall to the cheap single-entity
-		// path. Draggers, doors and plasma are NOT dropped: those act on our tee inside the
-		// rollout, so leaving them out would change the prediction and cost a life.
-		if(Type == CGameWorld::ENTTYPE_PICKUP)
-		{
-			CEntity *pDrop = nullptr;
-			for(CEntity *pEntity = m_Base.FindFirst(Type); pEntity != nullptr; pEntity = pDrop)
-			{
-				pDrop = pEntity->TypeNext();
-				pEntity->Destroy();
-			}
-			continue;
-		}
-
+		// Nearby pickups use the normal distance limit. Hearts freeze,
+		// armour strips weapons and ninja can change the active weapon.
 		// A shot already in the air is the one thing distance does not make safe.
 		// The general radius is really a statement about time - nothing that far
 		// away arrives inside the lookahead - and a grenade travels several times
@@ -395,12 +412,12 @@ void CNullSim::Rebase()
 	m_TicksSimulated = 0;
 }
 
-void CNullSim::Checkpoint(int Slot)
+void CNullSim::Checkpoint(int Slot, bool RestartClock)
 {
 	dbg_assert(Slot >= 0 && Slot < NUM_CHECKPOINTS, "invalid checkpoint slot");
 	m_Copies++;
 	CopyDetached(&m_aCheckpoints[Slot], &m_Work);
-	m_aCheckpointTicks[Slot] = m_TicksSimulated;
+	m_aCheckpointTicks[Slot] = RestartClock ? 0 : m_TicksSimulated;
 	m_aHasCheckpoint[Slot] = true;
 }
 
@@ -467,6 +484,8 @@ void CNullSim::LoadWorkingWorld(CGameWorld *pSrc, int Ticks)
 
 void CNullSim::Bind()
 {
+	if(m_pBranchMap && m_Work.Collision() != m_pBranchMap.get())
+		m_Work.RebindCollision(m_pBranchMap.get());
 	m_pChar = m_Work.GetCharacterById(m_ClientId);
 }
 
@@ -787,28 +806,30 @@ int CNullSim::TicksToRocketContact(int Max)
 	return Best;
 }
 
-bool CNullSim::NearestRocketThreatPos(vec2 *pAt)
+int CNullSim::NearestCommittedRocketThreat(vec2 *pAt)
 {
 	CCharacter *pSelf = m_Base.GetCharacterById(m_ClientId);
 	if(pSelf == nullptr)
-		return false;
+		return -1;
 
-	bool Found = false;
+	int Closest = -1;
 	float Best = 0.0f;
 	for(int i = 0; i < m_NumRocketThreats; i++)
 	{
+		if(!m_aRocketCommitted[i])
+			continue;
 		CCharacter *pOther = m_Base.GetCharacterById(m_aRocketThreats[i]);
 		if(pOther == nullptr)
 			continue;
 		const float Distance = distance(pOther->m_Pos, pSelf->m_Pos);
-		if(!Found || Distance < Best)
+		if(Closest < 0 || Distance < Best)
 		{
-			Found = true;
+			Closest = m_aRocketThreats[i];
 			Best = Distance;
 			*pAt = pOther->m_Pos;
 		}
 	}
-	return Found;
+	return Closest;
 }
 
 bool CNullSim::RocketExposed(float Throw, float SpreadDegrees)
@@ -1204,6 +1225,19 @@ bool CNullSim::HasOwnProjectile()
 	for(CEntity *pEntity = m_Base.FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pEntity != nullptr; pEntity = pEntity->TypeNext())
 	{
 		if(((CProjectile *)pEntity)->GetOwner() == m_ClientId)
+			return true;
+	}
+	return false;
+}
+
+bool CNullSim::HasProjectile(CProjectile *pShot)
+{
+	// Compare against the original prediction, never a later rollout.
+	for(auto *pEntity = m_Base.FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pEntity; pEntity = pEntity->TypeNext())
+	{
+		auto *pKnown = static_cast<CProjectile *>(pEntity);
+		if(pKnown->GetOwner() == pShot->GetOwner() && pKnown->GetId() == pShot->GetId() &&
+			pKnown->GetDirection() == pShot->GetDirection() && pKnown->Match(pShot))
 			return true;
 	}
 	return false;

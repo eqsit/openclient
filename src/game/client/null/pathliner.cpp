@@ -41,68 +41,100 @@ constexpr int RING_SEGMENTS = 24;
 
 } // namespace
 
+void CPathLiner::Invalidate()
+{
+	for(auto &Path : m_aPaths)
+		Path.m_Key.reset();
+}
+
 void CPathLiner::OnReset()
 {
-	m_vSamples.clear();
-	m_vMarkers.clear();
+	Invalidate();
+	for(auto &Path : m_aPaths)
+	{
+		Path.m_vSamples.clear();
+		Path.m_vMarkers.clear();
+	}
 	m_Sim.Clear();
 }
 
 void CPathLiner::OnRender()
 {
-	if(!g_Config.m_NullPathLiner)
-		return;
-	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
-		return;
-	// Reads the live tee, frozen while the TAS editor is open - hide it there.
-	if(GameClient()->m_NullTas.Editing())
-		return;
-
 	CGameClient *pClient = GameClient();
-
-	// The path is built on top of the predicted world, so without prediction
-	// there is nothing to project forward.
-	if(!pClient->Predict())
+	if(!g_Config.m_NullPathLiner ||
+		(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK) ||
+		pClient->m_NullTas.Editing() || !pClient->Predict() || pClient->m_Snap.m_SpecInfo.m_Active ||
+		(pClient->m_Snap.m_pGameInfoObj && (pClient->m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_PAUSED)))
+	{
+		Invalidate();
 		return;
-	// While spectating somebody else our own input does not move anything.
-	if(pClient->m_Snap.m_SpecInfo.m_Active)
-		return;
-	if(pClient->m_Snap.m_pGameInfoObj && (pClient->m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_PAUSED))
-		return;
+	}
 
-	if(Simulate(g_Config.m_ClDummy))
-		Render();
-
-	if(g_Config.m_NullPathLinerDummy && Client()->DummyConnected() && Simulate(!g_Config.m_ClDummy))
-		Render();
+	RenderSlot(g_Config.m_ClDummy);
+	if(g_Config.m_NullPathLinerDummy && Client()->DummyConnected())
+		RenderSlot(!g_Config.m_ClDummy);
+	else
+		m_aPaths[!g_Config.m_ClDummy].m_Key.reset();
 }
 
-bool CPathLiner::Simulate(int Dummy)
+void CPathLiner::RenderSlot(int Dummy)
 {
-	m_vSamples.clear();
-	m_vMarkers.clear();
-
+	auto &Path = m_aPaths[Dummy];
 	CGameClient *pClient = GameClient();
 	const int ClientId = pClient->m_aLocalIds[Dummy];
-	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
-		return false;
-	if(!pClient->m_Snap.m_aCharacters[ClientId].m_Active)
-		return false;
-	if(!m_Sim.Snapshot(pClient, ClientId))
+	auto &World = pClient->NullPredictionWorld(Dummy);
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS || !pClient->m_Snap.m_aCharacters[ClientId].m_Active ||
+		!World.GetCharacterById(ClientId) || !World.Collision())
+	{
+		Path.m_Key.reset();
+		return;
+	}
+
+	// Re-read held input even at the same tick. This includes Serial, Hands Off,
+	// dummy control, hook, mouse aim and both weapon counters.
+	const CNetObj_PlayerInput Input = NullHeldInput(pClient, Dummy);
+	const CPathKey Key{
+		&World, World.Collision(), World.GameTick(), Client()->GameTick(Dummy), Client()->PredGameTick(Dummy),
+		World.Collision()->DoorVersion(), Collision()->DoorVersion(), g_Config.m_ClDummy,
+		ClientId, pClient->m_aLocalIds[!Dummy], Client()->DummyConnected(),
+		g_Config.m_NullPathLinerTicks, g_Config.m_NullPathLinerStopOnFreeze,
+		{Input.m_Direction, Input.m_TargetX, Input.m_TargetY, Input.m_Jump, Input.m_Fire, Input.m_Hook,
+			Input.m_PlayerFlags, Input.m_WantedWeapon, Input.m_NextWeapon, Input.m_PrevWeapon},
+		// Global physics switches read directly by character, projectile and tile code.
+		{g_Config.m_ClAntiPingPlayers, g_Config.m_KrxPredictionPlayers, g_Config.m_SvDraggerRange,
+			g_Config.m_SvDeepfly, g_Config.m_SvFreezeDelay, g_Config.m_SvHit, g_Config.m_SvOldTeleportHook,
+			g_Config.m_SvOldTeleportWeapons, g_Config.m_SvTeleportHoldHook, g_Config.m_SvTeleportLoseWeapons}};
+
+	if(!Path.m_Key || *Path.m_Key != Key)
+	{
+		Path.m_Key.reset();
+		if(!Simulate(Path, ClientId, Input))
+			return;
+		Path.m_Key = Key;
+		Path.m_Style.reset();
+		// Cache stationary paths too, without drawing a blob of overlapping quads.
+		float TotalLength = 0.0f;
+		for(size_t i = 1; i < Path.m_vSamples.size(); ++i)
+			TotalLength += distance(Path.m_vSamples[i - 1].m_Pos, Path.m_vSamples[i].m_Pos);
+		Path.m_Drawable = TotalLength >= 2.0f;
+	}
+	if(Path.m_Drawable)
+		Render(Path);
+}
+
+bool CPathLiner::Simulate(CPath &Path, int ClientId, const CNetObj_PlayerInput &Input)
+{
+	Path.m_vSamples.clear();
+	Path.m_vMarkers.clear();
+	if(!m_Sim.Snapshot(GameClient(), ClientId))
 		return false;
 
 	CCharacter *pChar = m_Sim.Char();
-
-	// Everybody else keeps doing whatever they were doing. Their characters stay
-	// in the world so collisions and hooks against them still resolve, only our
-	// own input is the thing being projected forward.
-	const CNetObj_PlayerInput Input = NullHeldInput(pClient, Dummy);
-
 	bool WasFrozen = pChar->m_FreezeTime > 0 || pChar->Core()->m_DeepFrozen;
 	bool WasGrounded = pChar->IsGrounded();
 	bool WasHooked = pChar->Core()->m_HookState == HOOK_GRABBED;
 
-	m_vSamples.push_back({pChar->m_Pos, WasFrozen});
+	Path.m_vSamples.push_back({pChar->m_Pos, WasFrozen});
 
 	for(int Tick = 1; Tick <= g_Config.m_NullPathLinerTicks; Tick++)
 	{
@@ -111,25 +143,25 @@ bool CPathLiner::Simulate(int Dummy)
 		pChar = m_Sim.Char();
 
 		const vec2 Pos = pChar->m_Pos;
-		const vec2 Dir = SafeNormalize(Pos - m_vSamples.back().m_Pos);
+		const vec2 Dir = SafeNormalize(Pos - Path.m_vSamples.back().m_Pos);
 		const bool Frozen = pChar->m_FreezeTime > 0 || pChar->Core()->m_DeepFrozen;
 		const bool Grounded = pChar->IsGrounded();
 		const bool Hooked = pChar->Core()->m_HookState == HOOK_GRABBED;
 
-		m_vSamples.push_back({Pos, Frozen});
+		Path.m_vSamples.push_back({Pos, Frozen});
 
 		// Every marker is recorded unconditionally and filtered when drawing, so
 		// toggling a marker in the menu takes effect immediately.
 		if(Frozen && !WasFrozen)
-			m_vMarkers.push_back({Pos, Dir, EMarkerType::FREEZE});
+			Path.m_vMarkers.push_back({Pos, Dir, EMarkerType::FREEZE});
 		if(Grounded && !WasGrounded)
-			m_vMarkers.push_back({Pos, Dir, EMarkerType::LANDING});
+			Path.m_vMarkers.push_back({Pos, Dir, EMarkerType::LANDING});
 		if(Hooked && !WasHooked)
-			m_vMarkers.push_back({pChar->Core()->m_HookPos, Dir, EMarkerType::HOOK});
+			Path.m_vMarkers.push_back({pChar->Core()->m_HookPos, Dir, EMarkerType::HOOK});
 
 		if(m_Sim.Dead())
 		{
-			m_vMarkers.push_back({Pos, Dir, EMarkerType::DEATH});
+			Path.m_vMarkers.push_back({Pos, Dir, EMarkerType::DEATH});
 			return true;
 		}
 
@@ -143,103 +175,98 @@ bool CPathLiner::Simulate(int Dummy)
 		WasHooked = Hooked;
 	}
 
-	if(m_vSamples.size() < 2)
+	if(Path.m_vSamples.size() < 2)
 		return false;
 
-	const vec2 EndDir = SafeNormalize(m_vSamples.back().m_Pos - m_vSamples[m_vSamples.size() - 2].m_Pos);
-	m_vMarkers.push_back({m_vSamples.back().m_Pos, EndDir, EMarkerType::END});
+	const vec2 EndDir = SafeNormalize(Path.m_vSamples.back().m_Pos - Path.m_vSamples[Path.m_vSamples.size() - 2].m_Pos);
+	Path.m_vMarkers.push_back({Path.m_vSamples.back().m_Pos, EndDir, EMarkerType::END});
 	return true;
 }
 
-ColorRGBA CPathLiner::ColorAt(size_t Index, float AlphaScale) const
+ColorRGBA CPathLiner::ColorAt(const CSample &Sample, float AlphaScale)
 {
-	const float Progress = m_vSamples.size() > 1 ? (float)Index / (float)(m_vSamples.size() - 1) : 0.0f;
-
-	ColorRGBA Color = MixColor(
-		color_cast<ColorRGBA>(ColorHSLA(g_Config.m_NullPathLinerColorNear)),
-		color_cast<ColorRGBA>(ColorHSLA(g_Config.m_NullPathLinerColorFar)),
-		Progress);
-	if(m_vSamples[Index].m_Frozen)
-		Color = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_NullPathLinerColorFreeze));
-
-	// Fading towards the far end is not decoration: the further ahead the
-	// simulation runs, the more likely the input has changed by then.
-	const float Fade = g_Config.m_NullPathLinerTaper ? mix(1.0f, 0.25f, Progress) : 1.0f;
-	Color.a = (g_Config.m_NullPathLinerOpacity / 100.0f) * Fade * AlphaScale;
+	ColorRGBA Color = Sample.m_Color;
+	Color.a *= AlphaScale;
 	return Color;
 }
 
-void CPathLiner::Render()
+void CPathLiner::Render(CPath &Path)
 {
-	if(m_vSamples.size() < 2)
-		return;
-
-	// A tee standing still produces a pile of samples on one spot, which would
-	// render as a shapeless blob. Nothing useful to show.
-	float TotalLength = 0.0f;
-	for(size_t i = 1; i < m_vSamples.size(); i++)
-		TotalLength += distance(m_vSamples[i - 1].m_Pos, m_vSamples[i].m_Pos);
-	if(TotalLength < 2.0f)
-		return;
-
+	// Style changes can reuse the physics. Width, flow and marker pulses
+	// are read at draw time and still update every frame.
+	const CRibbonStyle Style{g_Config.m_NullPathLinerColorNear, g_Config.m_NullPathLinerColorFar,
+		g_Config.m_NullPathLinerColorFreeze, g_Config.m_NullPathLinerOpacity, g_Config.m_NullPathLinerTaper};
+	if(!Path.m_Style || *Path.m_Style != Style)
+	{
+		PrepareRibbon(Path, Style);
+		Path.m_Style = Style;
+	}
 	Graphics()->TextureClear();
 	Graphics()->QuadsBegin();
 
 	if(g_Config.m_NullPathLinerGlow)
-		DrawRibbon(2.2f, 0.12f);
-	DrawRibbon(1.0f, 1.0f);
+		DrawRibbon(Path, 2.2f, 0.12f);
+	DrawRibbon(Path, 1.0f, 1.0f);
 
 	if(g_Config.m_NullPathLinerFlow)
 	{
 		Graphics()->BlendAdditive();
-		DrawFlow();
+		DrawFlow(Path);
 		Graphics()->BlendNormal();
 	}
 
-	DrawMarkers();
+	DrawMarkers(Path);
 
 	Graphics()->QuadsEnd();
 }
 
-void CPathLiner::DrawRibbon(float WidthScale, float AlphaScale)
+// Both ribbons and the flow layer use the same samples in this frame.
+void CPathLiner::PrepareRibbon(CPath &Path, const CRibbonStyle &Style)
 {
-	const size_t Num = m_vSamples.size();
-	const float HalfWidth = g_Config.m_NullPathLinerWidth * 0.5f * WidthScale;
+	const size_t Num = Path.m_vSamples.size();
+	const auto Near = color_cast<ColorRGBA>(ColorHSLA(Style.m_Near));
+	const auto Far = color_cast<ColorRGBA>(ColorHSLA(Style.m_Far));
+	const auto Frozen = color_cast<ColorRGBA>(ColorHSLA(Style.m_Frozen));
+	vec2 DirOut(0.0f, 0.0f);
+	for(size_t i = 0; i < Num; ++i)
+	{
+		auto &Sample = Path.m_vSamples[i];
+		const float Progress = (float)i / (float)(Num - 1);
+		Sample.m_Color = Sample.m_Frozen ? Frozen : MixColor(Near, Far, Progress);
+		const float Fade = Style.m_Taper ? mix(1.0f, 0.25f, Progress) : 1.0f;
+		Sample.m_Color.a = (Style.m_Opacity / 100.0f) * Fade;
+		Sample.m_Taper = Style.m_Taper ? mix(1.0f, 0.45f, Progress) : 1.0f;
 
-	// Outward offset at a point, mitred so the ribbon keeps its width through
-	// corners instead of pinching. The mitre is clamped because a tee bouncing
-	// straight back would otherwise produce an infinite spike.
-	const auto OffsetAt = [&](size_t Index) -> vec2 {
-		const vec2 DirIn = Index > 0 ? SafeNormalize(m_vSamples[Index].m_Pos - m_vSamples[Index - 1].m_Pos) : vec2(0.0f, 0.0f);
-		const vec2 DirOut = Index + 1 < Num ? SafeNormalize(m_vSamples[Index + 1].m_Pos - m_vSamples[Index].m_Pos) : vec2(0.0f, 0.0f);
-
+		const vec2 DirIn = DirOut;
+		DirOut = i + 1 < Num ? SafeNormalize(Path.m_vSamples[i + 1].m_Pos - Sample.m_Pos) : vec2(0.0f, 0.0f);
+		const vec2 Reference = DirOut != vec2(0.0f, 0.0f) ? DirOut : DirIn;
 		vec2 Tangent = SafeNormalize(DirIn + DirOut);
 		if(Tangent == vec2(0.0f, 0.0f))
-			Tangent = DirOut != vec2(0.0f, 0.0f) ? DirOut : DirIn;
-		if(Tangent == vec2(0.0f, 0.0f))
-			return vec2(0.0f, 0.0f);
+			Tangent = Reference;
+		Sample.m_Normal = Perpendicular(Tangent);
+		const float Projection = dot(Sample.m_Normal, Perpendicular(Reference));
+		Sample.m_Mitre = std::clamp(Projection > 0.0001f ? 1.0f / Projection : 1.0f, 1.0f, 2.0f);
+	}
+}
 
-		const vec2 Normal = Perpendicular(Tangent);
-		const vec2 Reference = DirOut != vec2(0.0f, 0.0f) ? DirOut : DirIn;
-		const float Projection = dot(Normal, Perpendicular(Reference));
-		const float Mitre = std::clamp(Projection > 0.0001f ? 1.0f / Projection : 1.0f, 1.0f, 2.0f);
-
-		// The taper is applied to the geometry as well, so the path visibly
-		// narrows as its confidence drops.
-		const float Progress = Num > 1 ? (float)Index / (float)(Num - 1) : 0.0f;
-		const float Taper = g_Config.m_NullPathLinerTaper ? mix(1.0f, 0.45f, Progress) : 1.0f;
-		return Normal * (HalfWidth * Mitre * Taper);
+void CPathLiner::DrawRibbon(const CPath &Path, float WidthScale, float AlphaScale)
+{
+	const size_t Num = Path.m_vSamples.size();
+	const float HalfWidth = g_Config.m_NullPathLinerWidth * 0.5f * WidthScale;
+	const auto OffsetAt = [&](size_t Index) {
+		const auto &Sample = Path.m_vSamples[Index];
+		return Sample.m_Normal * (HalfWidth * Sample.m_Mitre * Sample.m_Taper);
 	};
 
+	ColorRGBA Color = ColorAt(Path.m_vSamples[0], AlphaScale);
 	vec2 Offset = OffsetAt(0);
 	for(size_t i = 0; i + 1 < Num; i++)
 	{
 		const vec2 NextOffset = OffsetAt(i + 1);
-		const vec2 Current = m_vSamples[i].m_Pos;
-		const vec2 Next = m_vSamples[i + 1].m_Pos;
+		const vec2 Current = Path.m_vSamples[i].m_Pos;
+		const vec2 Next = Path.m_vSamples[i + 1].m_Pos;
 
-		const ColorRGBA Color = ColorAt(i, AlphaScale);
-		const ColorRGBA NextColor = ColorAt(i + 1, AlphaScale);
+		const ColorRGBA NextColor = ColorAt(Path.m_vSamples[i + 1], AlphaScale);
 		Graphics()->SetColor4(Color, NextColor, Color, NextColor);
 
 		const IGraphics::CFreeformItem Item(
@@ -247,13 +274,14 @@ void CPathLiner::DrawRibbon(float WidthScale, float AlphaScale)
 			Current - Offset, Next - NextOffset);
 		Graphics()->QuadsDrawFreeform(&Item, 1);
 
+		Color = NextColor;
 		Offset = NextOffset;
 	}
 }
 
-void CPathLiner::DrawFlow()
+void CPathLiner::DrawFlow(const CPath &Path)
 {
-	const size_t Num = m_vSamples.size();
+	const size_t Num = Path.m_vSamples.size();
 	const float HalfWidth = g_Config.m_NullPathLinerWidth * 0.5f;
 	const float Speed = (float)g_Config.m_NullPathLinerFlowSpeed;
 	const float Wavelength = 260.0f;
@@ -271,8 +299,8 @@ void CPathLiner::DrawFlow()
 
 	for(size_t i = 0; i + 1 < Num; i++)
 	{
-		const vec2 Current = m_vSamples[i].m_Pos;
-		const vec2 Next = m_vSamples[i + 1].m_Pos;
+		const vec2 Current = Path.m_vSamples[i].m_Pos;
+		const vec2 Next = Path.m_vSamples[i + 1].m_Pos;
 		const vec2 Segment = Next - Current;
 		const float SegmentLength = length(Segment);
 		if(SegmentLength < 0.0001f)
@@ -286,8 +314,8 @@ void CPathLiner::DrawFlow()
 
 		const vec2 Offset = Perpendicular(Segment / SegmentLength) * HalfWidth;
 
-		ColorRGBA Color = ColorAt(i, Pulse * 0.8f);
-		ColorRGBA NextColor = ColorAt(i + 1, NextPulse * 0.8f);
+		ColorRGBA Color = ColorAt(Path.m_vSamples[i], Pulse * 0.8f);
+		ColorRGBA NextColor = ColorAt(Path.m_vSamples[i + 1], NextPulse * 0.8f);
 		// Push the crest towards white so it reads as light rather than as a
 		// second, differently coloured line.
 		Color = MixColor(Color, ColorRGBA(1.0f, 1.0f, 1.0f, Color.a), 0.5f);
@@ -301,7 +329,7 @@ void CPathLiner::DrawFlow()
 	}
 }
 
-void CPathLiner::DrawMarkers()
+void CPathLiner::DrawMarkers(const CPath &Path)
 {
 	// Markers keep a readable size of their own instead of scaling all the way
 	// down with the line: a hairline path should still get a legible freeze ring.
@@ -314,7 +342,7 @@ void CPathLiner::DrawMarkers()
 	const ColorRGBA DeathColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_NullPathLinerColorDeath));
 	const ColorRGBA EndColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_NullPathLinerColorFar));
 
-	for(const CMarker &Marker : m_vMarkers)
+	for(const CMarker &Marker : Path.m_vMarkers)
 	{
 		switch(Marker.m_Type)
 		{

@@ -556,9 +556,11 @@ bool CGameClient::NrxNullFlyActive() const
 
 void CGameClient::ResetNullComponents(bool DummyOnly)
 {
+	m_PathLiner.Invalidate();
 	m_NullDummyWorld.Clear();
 	m_NullDummyWorldTick = m_NullDummySnapshotTick = m_NullDummyDoorVersion = -1;
-	m_NullAimbot.OnReset();
+	if(!DummyOnly)
+		m_NullAimbot.OnReset();
 	m_GodModeDummy.OnReset();
 	m_NullSerialDummy.OnReset();
 	m_NullAutopsyDummy.OnReset();
@@ -575,7 +577,7 @@ void CGameClient::ResetNullComponents(bool DummyOnly)
 	m_NullTas.OnReset();
 }
 
-bool CGameClient::ApplyNullInput(CNetObj_PlayerInput &Input, int Slot)
+bool CGameClient::ApplyNullInput(CNetObj_PlayerInput &Input, int Slot, bool &Boosted)
 {
 	const CNetObj_PlayerInput Player = Input;
 	const bool Replay = m_NullTas.Replaying() || m_NullTas.Editing();
@@ -595,17 +597,44 @@ bool CGameClient::ApplyNullInput(CNetObj_PlayerInput &Input, int Slot)
 			m_GodMode.FilterAutonomousJump(&Input);
 	}
 
+	const bool Fly = !Replay && !HandsOff && m_FlyMode.IsActive();
+	const bool Serial = !Replay && m_NullSerial.Driving();
 	const bool Aimed = Input.m_Hook != Player.m_Hook || Input.m_TargetX != Player.m_TargetX ||
 		Input.m_TargetY != Player.m_TargetY;
-	const bool Steered = Aimed || Input.m_Direction != Player.m_Direction || Input.m_Jump != Player.m_Jump;
+	// Equal bytes do not mean the planner relinquished control. In particular
+	// a planned stop must survive late Balance, Cling and Quick Stop passes.
+	const bool Steered = Fly || Serial || m_GodMode.OwnsMovement() || Aimed ||
+		Input.m_Direction != Player.m_Direction || Input.m_Jump != Player.m_Jump;
 	const bool Fired = Input.m_Fire != BeforeFire;
 	if(!Replay && !HandsOff)
 	{
-		m_NullAimbot.OverrideInput(&Input, Slot, Steered);
-		m_NullMisc.OverrideInput(&Input, Slot, Steered, Fired);
-		m_NullCombat.OverrideInput(&Input, Slot, Steered, Fired, Aimed, Player.m_Hook != 0);
+		const bool HookVeto = !Fly && m_GodMode.VetoesHook();
+		m_NullAimbot.OverrideInput(&Input, Slot, Steered || Fired, HookVeto);
+		m_NullMisc.OverrideInput(&Input, Slot, Steered || HookVeto, Fired || Fly || Serial || m_GodMode.VetoesFire());
+		m_NullCombat.OverrideInput(&Input, Slot, Steered, Player.m_Hook != 0);
 	}
-	const bool Send = !Replay && !HandsOff && m_NullFakeAim.OverrideInput(&Input, Slot, Fired);
+	Boosted = false;
+	const auto &Last = m_Controls.m_aLastData[Slot];
+	const bool ManualFire = m_Controls.m_aPhysicalFire[Slot] || (Player.m_Fire & 1) ||
+		CountInput(Last.m_Fire, Player.m_Fire).m_Presses > 0;
+	const bool AimTaken = Aimed || Input.m_TargetX != Player.m_TargetX || Input.m_TargetY != Player.m_TargetY ||
+		Input.m_Hook != Player.m_Hook || (Input.m_Hook && !Last.m_Hook);
+	const bool WeaponTaken = Fired || Input.m_Fire != Player.m_Fire || Input.m_WantedWeapon != Player.m_WantedWeapon ||
+		Input.m_NextWeapon != Player.m_NextWeapon || Input.m_PrevWeapon != Player.m_PrevWeapon;
+	const bool Rescue = !Fly && (m_GodMode.ReservesInput() || Aimed || Fired || Input.m_WantedWeapon != Player.m_WantedWeapon);
+	if(!Replay && !HandsOff)
+		m_NullCombat.ApplyActions(&Input, Slot, Steered, ManualFire || WeaponTaken || Serial || Fly || Rescue ||
+			m_GodMode.VetoesFire(), AimTaken);
+	// A regular boost is last in line. Check the final packet after reflex actions.
+	if(!Replay && !HandsOff && !Fly && !Serial && !ManualFire && !Rescue &&
+		!WeaponTaken && Input.m_Fire == Player.m_Fire &&
+		Input.m_WantedWeapon == Player.m_WantedWeapon && Input.m_NextWeapon == Player.m_NextWeapon &&
+		Input.m_PrevWeapon == Player.m_PrevWeapon &&
+		// Pending returns only select a weapon; they never change hook or aim.
+		(m_NullCombat.BoostReturnPending(Slot) ||
+			(!AimTaken && Input.m_Hook == Player.m_Hook && Input.m_TargetX == Player.m_TargetX && Input.m_TargetY == Player.m_TargetY)))
+		Boosted = m_NullCombat.ApplyGrenadeBoost(Input, Player, Slot, false);
+	const bool Send = !Replay && !HandsOff && m_NullFakeAim.OverrideInput(&Input, Slot, Fired || Boosted);
 	m_NullTas.OverrideInput(&Input, Slot);
 	m_NullAutopsy.Sent(Input, Slot, Steered, Fired);
 	return Send;
@@ -666,10 +695,10 @@ bool CGameClient::FeatureComponentActive(const CComponent *pComponent) const
 	if(pComponent == &m_NullAimbot || pComponent == &m_GodModeDummy ||
 		pComponent == &m_NullSerialDummy || pComponent == &m_NullAfk)
 		return OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive();
-	if(pComponent == &m_NullBinds)
+	if(pComponent == &m_NullBinds || pComponent == &m_NullCombat)
 		return OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive();
 	if(pComponent == &m_NullSerial || pComponent == &m_GodMode ||
-		pComponent == &m_NullMisc || pComponent == &m_NullCombat ||
+		pComponent == &m_NullMisc ||
 		pComponent == &m_NullTas ||
 		pComponent == &m_NullFakeAim || pComponent == &m_PathLiner ||
 		pComponent == &m_NullWeaponLines || pComponent == &m_NullAutopsy ||
@@ -736,7 +765,16 @@ void CGameClient::SyncFeatureProfile()
 		m_Fent.EndScanCamera();
 		m_Fent.OnReset();
 		m_Tas.SuspendKrxTasProfile((m_LastFeatureProfile == OpenKrx::PROFILE_NRX) != OpenKrx::NrxProfileActive());
+		// Flush pending edits before swapping banks, even between render frames.
+		if(OpenKrx::NrxProfileActive())
+			m_GodMode.m_AvoidModes.Sync();
 		ConfigManager()->SetNrxSettingsActive(OpenKrx::NrxProfileActive());
+		if(m_LastFeatureProfile == OpenKrx::PROFILE_NRX)
+		{
+			// Preserve edits to shared dummy tuning when restoring the Null bank,
+			// even when the Null bank was never initialized this session.
+			m_GodMode.m_AvoidModes.Sync(true);
+		}
 		// An inactive profile must never start recording over its saved track.
 		// Clear incoming one-shot actions without swapping the replays again.
 		m_Tas.SuspendKrxTasProfile(false);
@@ -877,10 +915,11 @@ void CGameClient::OnDummySwap()
 		m_Controls.ResetInput(PlayerOrDummy);
 		m_Controls.m_aInputData[PlayerOrDummy].m_Hook = 0;
 	}
-	const int PrevDummyFire = OpenKrx::NrxProfileActive() ? ReleasedProfileInput(PreviousDummyPacket).m_Fire : m_DummyInput.m_Fire;
+	const int PrevDummyFire = (OpenKrx::NrxProfileActive() || OpenKrx::NullProfileActive()) ? ReleasedProfileInput(PreviousDummyPacket).m_Fire : m_DummyInput.m_Fire;
 	if(OpenKrx::NrxProfileActive())
 	{
 		ResetNullComponents(true);
+		m_NullAimbot.ResetForSlot(PreviousDummyPacket.m_Fire, PreviousDummyPacket.m_Hook);
 		m_NrxDummyWasManual = m_NrxDummyWasPair = false;
 		m_DummyProfileReleasePending = m_aLocalIds[OldSlot] >= 0;
 	}
@@ -889,6 +928,16 @@ void CGameClient::OnDummySwap()
 		// Avoid and Serial instances follow the active/inactive role after a swap.
 		ResetNullComponents(true);
 		m_GodMode.OnReset();
+		m_NullAimbot.ResetForSlot(PreviousDummyPacket.m_Fire, PreviousDummyPacket.m_Hook);
+		m_NullCombat.ResetForSlot();
+		m_NullMisc.OnReset();
+		// The incoming slot resumes with a released Fire counter. The key-up
+		// may have gone to the other slot while this tee was inactive.
+		m_Controls.m_aPhysicalFire[g_Config.m_ClDummy] = false;
+		// Stay on the counter of the physical tee even after autonomous inputs.
+		auto &Last = m_Controls.m_aLastData[g_Config.m_ClDummy];
+		Last.m_Fire = PreviousDummyPacket.m_Fire;
+		Last.m_Hook = PreviousDummyPacket.m_Hook;
 		m_NullSerial.ResetForSlot(PrevDummyFire);
 		m_NullSerialDummy.ResetForSlot(m_LastDummyPacket.m_Fire);
 		m_NullTas.OnReset();
@@ -1107,6 +1156,7 @@ void CGameClient::OnConnected()
 		pComponent->OnMapLoad();
 		pComponent->OnReset();
 	}
+	m_PathLiner.Invalidate();
 	m_NullDummyWorld.Clear();
 	m_pNullDummyCollision.reset();
 	m_NullDummyWorldTick = m_NullDummySnapshotTick = m_NullDummyDoorVersion = -1;
@@ -1213,6 +1263,7 @@ void CGameClient::OnReset()
 	m_FastInputWorld.Clear();
 	m_GameWorld.Clear();
 	m_GameWorld.m_WorldConfig.m_InfiniteAmmo = true;
+	m_PathLiner.Invalidate();
 	m_PredictedWorld.CopyWorld(&m_GameWorld);
 	m_PrevPredictedWorld.CopyWorld(&m_PredictedWorld);
 
@@ -1642,6 +1693,7 @@ void CGameClient::OnMessage(int MsgId, CUnpacker *pUnpacker, int Conn, bool Dumm
 
 		m_aReceivedTuning[Conn] = true;
 		// apply new tuning
+		m_PathLiner.Invalidate();
 		m_aTuning[Conn] = NewTuning;
 		return;
 	}
@@ -3203,6 +3255,7 @@ void CGameClient::OnPredict()
 
 	// PredictedEvents are only handled in predicted world, so update them here
 	m_GameWorld.m_PredictedEvents = m_PredictedWorld.m_PredictedEvents;
+	m_PathLiner.Invalidate();
 	m_PredictedWorld.CopyWorld(&m_GameWorld);
 
 	// don't predict inactive players, or entities from other teams
@@ -4268,6 +4321,7 @@ void CGameClient::RefreshNullDummyWorld()
 		m_pNullDummyCollision = Collision()->CreateIsolatedCopy();
 	if(m_NullDummyDoorVersion != Collision()->DoorVersion())
 		m_pNullDummyCollision->CopyDoorsFrom(*Collision());
+	m_PathLiner.Invalidate();
 	m_NullDummyWorld.Clear();
 	BuildNrxDummyWorld(m_NullDummyWorld, *m_pNullDummyCollision, m_aNullDummyTuning, *pOwnCharacter, Slot, Tick, g_Config.m_NullGodModeWeapons);
 	m_NullDummyDoorVersion = m_NullDummyWorld.FindFirst(CGameWorld::ENTTYPE_DOOR) ? -1 : Collision()->DoorVersion();
@@ -5001,6 +5055,7 @@ void CGameClient::ConTuneParam(IConsole::IResult *pResult, void *pUserData)
 	if(pResult->NumArguments() == 2)
 	{
 		float NewValue = pResult->GetFloat(1);
+		pSelf->m_PathLiner.Invalidate();
 		pSelf->TuningList()[0].Set(pParamName, NewValue);
 	}
 }
@@ -5013,7 +5068,10 @@ void CGameClient::ConTuneZone(IConsole::IResult *pResult, void *pUserData)
 	float NewValue = pResult->GetFloat(2);
 
 	if(List >= 0 && List < TuneZone::NUM)
+	{
+		pSelf->m_PathLiner.Invalidate();
 		pSelf->TuningList()[List].Set(pParamName, NewValue);
+	}
 }
 
 void CGameClient::ConMapbug(IConsole::IResult *pResult, void *pUserData)
@@ -5021,6 +5079,7 @@ void CGameClient::ConMapbug(IConsole::IResult *pResult, void *pUserData)
 	CGameClient *pSelf = (CGameClient *)pUserData;
 	const char *pMapBugName = pResult->GetString(0);
 
+	pSelf->m_PathLiner.Invalidate();
 	switch(pSelf->m_MapBugs.Update(pMapBugName))
 	{
 	case EMapBugUpdate::OK:

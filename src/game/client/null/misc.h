@@ -57,7 +57,8 @@ private:
 	 * held down that never throws. It is a two step move and has to be written as
 	 * one.
 	 */
-	int m_RehookRelease = 0;
+	int m_RehookReleaseTick = -1;
+	int m_RehookLastTick = -1;
 
 	/**
 	 * How many more ticks the rope is pointed at them while it goes back out.

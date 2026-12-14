@@ -4,6 +4,7 @@
 // See LICENSE_GPLv3.txt and LICENSE_NULL.txt in the repository root for license terms.
 
 #include "avoid_modes.h"
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 #include <engine/config.h>
 #include <base/str.h>
@@ -53,7 +54,7 @@ int CNullAvoidModes::DefaultValue(int Mode, const char *pName)
 	return Value;
 }
 
-void CNullAvoidModes::Initialize()
+void CNullAvoidModes::Initialize(bool PreferLive)
 {
 	m_Active = std::clamp(g_Config.m_NullAvoidMode, int(LEGIT), int(GOD));
 	g_Config.m_NullAvoidMode = m_Active;
@@ -86,6 +87,9 @@ void CNullAvoidModes::Initialize()
 			if(Valid && Index > 0) Values = std::move(Parsed);
 		}
 	}
+	if(PreferLive && m_Active != LEGIT)
+		for(size_t i = 0; i < std::size(s_aFields); ++i)
+			m_Values[m_Active][i] = std::clamp(g_Config.*s_aFields[i].m_pValue, s_aFields[i].m_Min, s_aFields[i].m_Max);
 	m_Initialized = true;
 	Apply();
 	Store();
@@ -113,11 +117,11 @@ void CNullAvoidModes::Store()
 	}
 }
 
-void CNullAvoidModes::Sync()
+void CNullAvoidModes::Sync(bool PreferLive)
 {
-	if(!m_Initialized) { Initialize(); return; }
+	if(!m_Initialized) { Initialize(PreferLive); return; }
 	for(int Mode : {BOOST, OVERDRIVE, GOD})
-		if(m_Stored[Mode] != Bank(Mode)) { Initialize(); return; }
+		if(m_Stored[Mode] != Bank(Mode)) { Initialize(PreferLive); return; }
 	bool Changed = false;
 	if(m_Active != LEGIT)
 		for(size_t i = 0; i < std::size(s_aFields); ++i)
@@ -155,6 +159,10 @@ void CNullAvoidModes::ResetMode()
 
 void CNullAvoidModes::SaveConfig(IConfigManager *pConfig)
 {
+	// In NRX the normal serializer already saved both sets of banks under
+	// their own names. Never append the active NRX values as Null overrides.
+	if(OpenKrx::NrxProfileActive())
+		return;
 	Sync();
 	char aLine[1200];
 	// Written after ordinary variables: older clients ignore the bank keys and

@@ -11,9 +11,10 @@
 void CNullMisc::OnReset()
 {
 	m_LastHooked = -1;
-	m_RehookRelease = 0;
+	m_RehookReleaseTick = -1;
 	m_RehookTicks = 0;
 	m_RehookTarget = -1;
+	m_RehookLastTick = -1;
 	m_LastKillTick = -1000;
 }
 
@@ -54,7 +55,7 @@ void CNullMisc::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Survi
 			// so the very next tick reads as "not holding" and nothing fires again -
 			// which is a feature that works exactly once. Two is a press and a
 			// release: one shot, and the button is still down afterwards.
-			pInput->m_Fire += 2;
+			pInput->m_Fire = (pInput->m_Fire + 2) & INPUT_STATE_MASK;
 		}
 	}
 
@@ -71,6 +72,7 @@ void CNullMisc::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Survi
 	if(pChar != nullptr)
 	{
 		const int Hooked = pChar->Core()->HookedPlayer();
+		const int Tick = Client()->PredGameTick(Dummy);
 
 		// Silent while god mode has the tee, and silent while a cut is running.
 		//
@@ -82,7 +84,7 @@ void CNullMisc::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Survi
 
 		if(Yield || pInput->m_Hook == 0)
 		{
-			m_RehookRelease = 0;
+			m_RehookReleaseTick = -1;
 			m_RehookTicks = 0;
 			m_RehookTarget = -1;
 		}
@@ -91,24 +93,23 @@ void CNullMisc::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Survi
 			// They are still asking for it and it is gone. One tick of release
 			// first: a hook that is not idle cannot fire again until it has been
 			// let go of, so pressing straight away throws nothing.
-			m_RehookRelease = 1;
+			m_RehookReleaseTick = Tick;
 			m_RehookTicks = g_Config.m_NullAutoRehookTicks;
 			m_RehookTarget = m_LastHooked;
 		}
 		else if(Hooked >= 0)
 		{
 			// Back on somebody. Done.
-			m_RehookRelease = 0;
+			m_RehookReleaseTick = -1;
 			m_RehookTicks = 0;
 			m_RehookTarget = -1;
 		}
 
-		if(m_RehookRelease > 0)
+		if(m_RehookReleaseTick == Tick)
 		{
 			pInput->m_Hook = 0;
-			m_RehookRelease--;
 		}
-		else if(m_RehookTicks > 0 && m_RehookTarget >= 0 && m_RehookTarget < MAX_CLIENTS)
+		else if((m_RehookTicks > 0 || m_RehookLastTick == Tick) && m_RehookTarget >= 0 && m_RehookTarget < MAX_CLIENTS)
 		{
 			// And now the throw, aimed at where they ARE.
 			//
@@ -136,7 +137,9 @@ void CNullMisc::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Survi
 					pInput->m_TargetY = (int)Delta.y;
 				}
 				pInput->m_Hook = 1;
-				m_RehookTicks--;
+				if(m_RehookLastTick != Tick)
+					m_RehookTicks--;
+				m_RehookLastTick = Tick;
 			}
 		}
 
@@ -145,8 +148,9 @@ void CNullMisc::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Survi
 	else
 	{
 		m_LastHooked = -1;
-		m_RehookRelease = 0;
+		m_RehookReleaseTick = m_RehookLastTick = -1;
 		m_RehookTicks = 0;
+		m_RehookTarget = -1;
 	}
 
 	// ---------------------------------------------------- hide chat bubble --

@@ -32,6 +32,8 @@ class CNullAimbot : public CComponent
 public:
 	int Sizeof() const override { return sizeof(*this); }
 	void OnReset() override;
+	// Drop slot-specific targets and timing while the physical key stays held.
+	void ResetForSlot(int LastFire = 0, int LastHook = 0);
 	void OnRender() override;
 	bool DummyUnfreezeReady();
 	bool ApplyDummyUnfreeze(CNetObj_PlayerInput *pInput);
@@ -49,9 +51,9 @@ public:
 	 * Writes the aim, if there is a reason to.
 	 *
 	 * SurvivalWrote means god mode or fly mode steered this tick, and this stands
-	 * down completely when it did.
+	 * down completely when it did. HookVeto blocks only hook assistance.
 	 */
-	void OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote);
+	void OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool HookVeto = false);
 
 	/** The target it settled on last tick, or -1. Drawn, and nothing else. */
 	int Target() const { return m_Target; }
@@ -156,9 +158,6 @@ private:
 	 */
 	int m_NoShot = 0;
 
-	/** The fire counter as it went out last tick, so one press can be told apart. */
-	int m_LastFire = 0;
- int m_LastHook = 0;
  static bool FireNeedsAim(int Previous,int Current);
  static bool HookNeedsAim(int State,int Previous,int Current);
 

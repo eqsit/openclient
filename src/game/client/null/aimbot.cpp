@@ -52,6 +52,14 @@ constexpr int AIM_HOOK = -1;
 
 void CNullAimbot::OnReset()
 {
+	m_HookHeld = false;
+	ResetForSlot();
+}
+
+// This client reads both edges from the previous outgoing packet.
+void CNullAimbot::ResetForSlot(int /*LastFire*/, int /*LastHook*/)
+{
+	m_AimingWeapon = -1;
 	m_RescueTick = -1;
 	m_RescueSlot = -1;
 	m_RescueFireTick = -1;
@@ -60,8 +68,6 @@ void CNullAimbot::OnReset()
 	m_StickyTarget = -1;
 	m_StickyWeapon = -2;
 	m_Picked = -1;
-	m_LastFire = 0;
- m_LastHook = 0;
 	m_Why = WHY_UNTICKED;
 	m_Seen = 0;
 	m_TooFar = 0;
@@ -973,14 +979,14 @@ bool CNullAimbot::HookNeedsAim(int State,int Previous,int Current)
  return State==HOOK_IDLE || (Current!=0 && Previous==0);
 }
 
-void CNullAimbot::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote)
+void CNullAimbot::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool HookVeto)
 {
-    // Inputs for the other tee must not consume this tee's press/release edges.
-    if(Dummy != (m_IsForDummy ? (1-g_Config.m_ClDummy) : g_Config.m_ClDummy))return;
-	const int WasFire = m_LastFire;
-    const int WasHook = m_LastHook;
-	m_LastFire = pInput->m_Fire;
-    m_LastHook = pInput->m_Hook;
+	if(Dummy != (m_IsForDummy ? (1 - g_Config.m_ClDummy) : g_Config.m_ClDummy))
+		return;
+	// These are edges of the final packet, not of the previous aimbot pass.
+	const auto &Last = m_IsForDummy ? GameClient()->m_LastDummyPacket : GameClient()->m_Controls.m_aLastData[Dummy];
+	const int WasFire = Last.m_Fire;
+	const int WasHook = Last.m_Hook;
 	m_Target = -1;
 	m_AimingWeapon = -1;
 
@@ -1009,7 +1015,8 @@ void CNullAimbot::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 	// The aimbot may be switched off entirely and the hook-hold key still works: it is
 	// an on-demand action bound to a key, not a mode. Only when neither the master
 	// switch nor the held key is asking for anything is there nothing to do.
-	if(!g_Config.m_NullAimbot && !m_HookHeld)
+	const bool HookHeld = m_HookHeld && !HookVeto;
+	if(!g_Config.m_NullAimbot && !HookHeld)
 	{
 		m_Why = WHY_UNTICKED;
 		return;
@@ -1055,7 +1062,7 @@ void CNullAimbot::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 	// the engine's full hook time instead of flickering off the instant the target left the FOV.
 	// When it times out it is let go for a single tick so the next tick re-throws at the same
 	// target. Only while the rope is IDLE (nothing out) do we fall through to pick and throw.
-	if(m_HookHeld && pChar != nullptr)
+	if(HookHeld && pChar != nullptr)
 	{
 		const int HookState = pChar->Core()->m_HookState;
 		if(HookState == HOOK_GRABBED && pChar->Core()->HookedPlayer() >= 0)
@@ -1092,8 +1099,8 @@ void CNullAimbot::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 	const bool HookLive = pInput->m_Hook != 0; // the player's own rope this tick
 	// Aim the hook when the hold key asks for it, or when the toggle is on and the player is
 	// already throwing the rope themselves.
-	const bool NeedsHookAim = HookNeedsAim(CurrentHookState,WasHook,pInput->m_Hook);
-	const bool ForHook = NeedsHookAim && (m_HookHeld || (HookLive && g_Config.m_NullAimbotHook));
+	const bool NeedsHookAim = !HookVeto && HookNeedsAim(CurrentHookState,WasHook,pInput->m_Hook);
+	const bool ForHook = NeedsHookAim && (HookHeld || (HookLive && g_Config.m_NullAimbotHook));
 
 	// A reason to write, and a reason not to, and the second is not the absence of
 	// the first.
@@ -1109,7 +1116,7 @@ void CNullAimbot::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 	// The FireLive check must not cancel the hook aim: when the hook is the reason
 	// we are here, a fire counter change on the same tick is irrelevant - it is the
 	// rope going out that needs pointing, not the shell.
-	const bool Veto = (NeedsHookAim && HookLive && !g_Config.m_NullAimbotHook && !m_HookHeld) || (!ForHook && FireLive && !Wanted(Weapon));
+	const bool Veto = (NeedsHookAim && HookLive && !g_Config.m_NullAimbotHook && !HookHeld) || (!ForHook && FireLive && !Wanted(Weapon));
 	if(!Reason || Veto)
 	{
 		m_Why = Veto ? WHY_VETO : WHY_UNTICKED;
@@ -1153,7 +1160,7 @@ void CNullAimbot::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 	// convenience rope go out. A wall target never reaches this line (Pick's always-on hook LOS
 	// filter drops anyone the rope cannot physically touch), so the held hook only ever grabs
 	// people - and since this sits after the survival guard, it never fights neverdie.
-	if(m_HookHeld && Aiming == AIM_HOOK)
+	if(HookHeld && Aiming == AIM_HOOK)
 		pInput->m_Hook = 1;
 }
 

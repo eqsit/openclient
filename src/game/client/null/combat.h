@@ -1,13 +1,41 @@
 #ifndef GAME_CLIENT_NULL_COMBAT_H
 #define GAME_CLIENT_NULL_COMBAT_H
 
+#include <array>
+#include <functional>
+
+class CNullInputSimulation;
+
 #include <base/vmath.h>
 
+#include <engine/client/enums.h>
 #include <generated/protocol.h>
 
 #include <game/client/component.h>
 
 #include "sim.h"
+
+// A value snapshot of the helpers that actually ran on this packet. No access
+// to the live client, held keys or random state during a boost simulation.
+struct CNullMotion
+{
+	int m_BaseDirection = 0;
+	int m_Balance = -1;
+	int m_Cling = -1;
+	int m_ClingSide = -1;
+	bool m_Stop = false;
+	bool m_GroundOnly = false;
+	int m_AnchorTicks = 0;
+	int m_AnchorPuller = -1;
+	int m_JukeTicks = 0;
+	int m_JukePuller = -1;
+	int m_JukeDirection = 0;
+	int m_JukeFlipLeft = 0;
+	uint32_t m_JukeRng = 0;
+
+	bool Active() const { return m_Balance >= 0 || m_Cling >= 0 || m_Stop || m_JukeDirection || m_AnchorTicks; }
+	void Advance(CGameWorld &World, CCharacter &Self, CNetObj_PlayerInput &Input);
+};
 
 /**
  * The combat conveniences that edit the input on its way out.
@@ -60,15 +88,20 @@ class CNullCombat : public CComponent
 public:
 	int Sizeof() const override { return sizeof(*this); }
 	void OnReset() override;
+	void ResetForSlot();
+	void ManualWeapon(int Tick);
+	void OnNewSnapshot() override;
+	bool BoostReturnPending(int Slot) const { return m_aBoost[Slot].m_BoostReturn >= 0; }
+	bool ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_PlayerInput &Held, int Slot, bool Save, CNullInputSimulation *pSimulation = nullptr,
+		const std::function<bool(const CNetObj_PlayerInput &)> &ValidateSave = {}, int ReleaseAfter = 0);
 
 	/**
 	 * Applies the combat helpers to the input that is about to be sent.
 	 *
-	 * SurvivalWrote says god mode or fly mode steered this tick; SurvivalFired says
-	 * one of them stepped the fire counter. Both are read off the bytes rather than
-	 * asked of the component, so they describe what really happened to this input.
+	 * Apply movement before the boost search, then arbitrate reflex actions on the final packet.
 	 */
-	void OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool SurvivalFired, bool SurvivalAimed = false, bool PlayerHook = false);
+	void OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool PlayerHook);
+	void ApplyActions(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool FireReserved, bool AimReserved);
 
 	/** The Auto hammer HOLD key sets this; auto hammer only acts while it is true (or no key is bound). */
 	void SetHammerHeld(bool Held) { m_HammerHeld = Held; }
@@ -79,6 +112,34 @@ public:
 
 private:
 	friend struct CNullCombatTestAccess;
+	CNullMotion m_Motion;
+	struct CBoostPause
+	{
+		int m_Local = -1;
+		int m_Tick = -1;
+		int m_CrowdUntil = -1;
+		int m_HammerUntil = -1;
+		int m_HookUntil = -1;
+		bool m_Crowded = false;
+		bool m_Hooked = false;
+	};
+	void UpdateBoostPause();
+	bool BoostHammerHit(vec2 Hit) const;
+	struct CBoostSlot
+	{
+		CBoostPause m_BoostPause;
+		int m_BoostSearchTick = -1;
+		int m_TimingStart = -1;
+		int m_TimingSide = 0;
+		int m_TimingClient = -1;
+		int m_TimingLast = -1;
+		float m_TimingAngle = 0;
+		int m_BoostReturn = -1;
+		int m_BoostTick = -1;
+		int m_BoostClientId = -1;
+		unsigned m_ReturnMap = 0;
+	};
+	std::array<CBoostSlot, NUM_DUMMIES> m_aBoost{};
 	void YieldAnchor(CNetObj_PlayerInput *pInput, int Tick, int Hooker, bool AnchorLive);
 	bool m_AnchorUserOverride = false;
 	int m_AnchorReleaseTick = -1;
@@ -178,16 +239,8 @@ private:
 	 */
 	void ApplyHookCling(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote);
 
-	/**
-	 * Whether auto grenade may throw at TargetPos from here without its own blast finishing us.
-	 *
-	 * Fires the shell in an isolated CNullSim copy of the world - so it explodes exactly where it
-	 * really would, on the target or the wall in front of them - and plays a short window forward
-	 * with no input of our own: the conservative case where we do nothing to save ourselves. If our
-	 * tee dies or is knocked into freeze inside that window, the shot is refused. Only ever run on the
-	 * rare tick a shell is due, so the copy and the rollout cost nothing on a normal tick.
-	 */
-	bool AutoGrenadeSelfSafe(int Dummy, vec2 AimDir);
+	// Check the actual response packet and any collateral hits in the blast.
+	bool AutoGrenadeSelfSafe(int Dummy, const CNetObj_PlayerInput &Shot);
 
 	// The isolated world used by AutoGrenadeSelfSafe. A member so its scratch buffers are reused
 	// across shots rather than reallocated; it is snapshotted fresh on every call.

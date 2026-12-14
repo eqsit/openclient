@@ -916,9 +916,7 @@ void CNullSerial::Apply(CNetObj_PlayerInput *pInput, int Dummy)
 	pInput->m_TargetX = m_Wanted.m_TargetX;
 	pInput->m_TargetY = m_Wanted.m_TargetY;
 	pInput->m_WantedWeapon = m_Wanted.m_WantedWeapon;
-	if(!m_IsForDummy || !OpenKrx::NrxProfileActive())
-		pInput->m_Fire = m_Wanted.m_Fire;
-	else if((pInput->m_Fire & INPUT_STATE_MASK) == m_PlannedFireBase)
+	if(!m_IsForDummy || !OpenKrx::NrxProfileActive() || (pInput->m_Fire & INPUT_STATE_MASK) == m_PlannedFireBase)
 		pInput->m_Fire = m_Wanted.m_Fire & INPUT_STATE_MASK;
 }
 
@@ -927,9 +925,10 @@ void CNullSerial::Think()
 	const int Dummy = Slot();
 	const bool HandsOff = !m_IsForDummy && GameClient()->m_FlyMode.HandsOffActive();
 	const auto &Last = GameClient()->m_Controls.m_aLastData[Dummy];
-	const bool NrxDummy = m_IsForDummy && OpenKrx::NrxProfileActive();
-	const int WireFire = NrxDummy ? GameClient()->m_LastDummyPacket.m_Fire : Last.m_Fire;
-	const int WasFire = NrxDummy || HandsOff ? (WireFire + (WireFire & 1)) & INPUT_STATE_MASK : m_Wanted.m_Fire;
+	// Serial may resume after a manual, rescue or boost packet. Its
+	// previous plan is not the previous fire counter of this physical tee.
+	const unsigned WireFire = m_IsForDummy ? GameClient()->m_LastDummyPacket.m_Fire : Last.m_Fire;
+	const int WasFire = (WireFire + (WireFire & 1U)) & INPUT_STATE_MASK;
 	m_PlannedFireBase = WasFire;
 	const bool PreviousJump = (HandsOff ? Last : m_Wanted).m_Jump != 0;
 	m_Driving = false;
@@ -1789,14 +1788,11 @@ void CNullSerial::Think()
 			{
 				CNetObj_PlayerInput m_Input;
 				float m_Score = -std::numeric_limits<float>::infinity();
-				int m_Horizon = COMBAT_HORIZON;
 				int m_WeaponFired = -1;
 				bool m_DropsDrag = false;
 				bool m_IsKite = false;
 				bool m_ReleaseFirst = false;
 				int m_ReleaseAtTick = -1;
-				bool m_SafeA = false;
-				bool m_SafeWorst = false;
 			};
 			CCand aCands[32];
 			int NumCands = 0;
@@ -1811,7 +1807,7 @@ void CNullSerial::Think()
 				if(NewWallHook && WeaponFired >= 0 && Score < 9000.0f)
 					Score -= 6000.0f; // Don't waste a critical wall climb hook on a weak poke.
 				Score += Bonus;
-				aCands[NumCands++] = {Cand, Score, Horizon, WeaponFired, DropsDrag, IsKite, ReleaseFirst, ReleaseAtTick, true, false};
+				aCands[NumCands++] = {Cand, Score, WeaponFired, DropsDrag, IsKite, ReleaseFirst, ReleaseAtTick};
 			};
 
 			// 0. Pure movement / survival baselines (Base, Kite, Drag-whip/delayed-whip, Jump).
@@ -2031,6 +2027,7 @@ void CNullSerial::Think()
 					aOrder[i] = i;
 				std::sort(aOrder, aOrder + NumCands, [&](int A, int B) { return aCands[A].m_Score > aCands[B].m_Score; });
 
+				BestIdx = aOrder[0]; // Fallback if no candidate passes the second check.
 				const bool NeedWorstGuard = HookedByAny || NearbyHostiles >= 2 ||
 					(TheyAreFrozen && NearbyHostiles >= 1) ||
 					(!TheyAreFrozen && (LowPingEnemy || BlindTicks >= 4 || Gap <= 220.0f));
@@ -2039,7 +2036,6 @@ void CNullSerial::Think()
 					const int WorstHorizon = std::clamp(8 + BlindTicks + (LowPingEnemy ? 3 : 0) + (NearbyHostiles >= 2 ? 2 : 0), 10, 18);
 					int Checked = 0;
 					int CheckedKites = 0;
-					int BestWorstIdx = -1;
 					for(int k = 0; k < NumCands; ++k)
 					{
 						const int Idx = aOrder[k];
@@ -2051,16 +2047,13 @@ void CNullSerial::Think()
 							++CheckedKites;
 						if(null_combat_ho::SurvivesWorstCaseAdversary(m_TravelSim, Base, aCands[Idx].m_Input, WorstHorizon, aCands[Idx].m_ReleaseFirst, aCands[Idx].m_ReleaseAtTick))
 						{
-							aCands[Idx].m_SafeWorst = true;
-							if(BestWorstIdx < 0 || aCands[Idx].m_Score > aCands[BestWorstIdx].m_Score)
-								BestWorstIdx = Idx;
+							// Scores are descending, with ties kept in the
+							// existing sort order. The verifier restores adversary
+							// settings and the next use takes a fresh snapshot.
+							BestIdx = Idx;
+							break;
 						}
 					}
-					BestIdx = BestWorstIdx >= 0 ? BestWorstIdx : aOrder[0];
-				}
-				else
-				{
-					BestIdx = aOrder[0];
 				}
 			}
 

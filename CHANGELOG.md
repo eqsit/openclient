@@ -1,5 +1,32 @@
 # Changes
 
+## v2.3
+
+### New
+
+- Grenade Boost is now part of the public build for both NRX and Null. Each profile has its own settings and toggle bind; NRX also accepts modifier binds and inherits the Null value when unset.
+- Grenade Boost affects only trajectories with a free path for the grenade: speed threshold on the ground or in the air, how many contacts slow it down, distance limits, and pauses after hooks, hammer hits or nearby players. The Lite mode keeps only short, simple trajectories. Boosts never take priority over manual input or other helpers, and the previous weapon is restored afterwards.
+- Null shows the boost card as an expandable section under Survival. NRX shows it in the Other tab, next to the regular Rocket boost entry.
+- Null: improved rescue angle checks use the actual shot and predicted flight; the stock Rocket Save and Avoid keep their own rules.
+
+### Optimizations
+
+- Optimized Null prediction and Avoid: forecasts are reused between ticks and rebuilt when a new projectile appears, path lines are cached and invalidated only when the map or tuning changes, simulations take cheap snapshots and checkpoints, and the planner skips unnecessary branches.
+- Optimized parallel searches and input handling when several helpers run at the same time. Idle helpers and a disabled boost skip the heavy work.
+
+### Fixes
+
+- Null named profiles and Reset now keep all ten Grenade Boost settings, including Speed, Lite, Crowd, Radius, Crowd/Hammer/Hook pause, Contacts, Save and Auto.
+- Keep shared dummy tuning edited in NRX after returning to Null, including sessions that started in NRX with a previously saved bank.
+- Reset the physical Fire state after switching the dummy with Fire held, so boost continues to work after swapping back.
+- Fix weapon scrolling binds and boost return when another helper holds the aim; the pending return still selects the weapon without changing hook or aim.
+- Fix priority between helpers: regular boost yields to manual input and prioritized helpers; Null checks the original shot and does not re-aim a rocket save; NRX rechecks the rescue life time including a standing start.
+
+### Interface
+
+- Match KRX and NRX hotkey button height, spacing, contrast and key capture feedback in KRX and NRX. Empty bindings stay blank.
+- Keep the modifier in a hotkey even when you release it before the letter.
+
 ## OpenClient v2.2 hotkey update
 
 - Match KRX hotkey button height, spacing, contrast and key capture feedback in KRX and NRX. Empty bindings stay blank.

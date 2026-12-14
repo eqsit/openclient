@@ -17,10 +17,13 @@
 #include "avoid_modes.h"
 #include "legit_avoid.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 class CCharacter;
+class CCharacterCore;
 
 /**
  * Keeps the local tee alive by steering the input it sends.
@@ -59,13 +62,16 @@ public:
 	void OnReset() override;
 	void OnRender() override;
 	void OnConsoleInit() override;
-	bool HasVisualScene() const { return !m_SavedVisualScene.m_vPaths.empty(); }
+	bool HasVisualScene() const { return m_SavedVisualScene.m_pPaths && !m_SavedVisualScene.m_pPaths->empty(); }
 
 	/**
 	 * Called from CControls::SnapInput() once the input for this tick is final,
 	 * right before the client decides whether to send it.
 	 */
 	void OverrideInput(CNetObj_PlayerInput *pInput, int Dummy);
+	// Called on a real weapon bind edge, even if it selects the same weapon.
+	void ManualWeapon();
+	bool FinalizeRescue(const CNetObj_PlayerInput &Input, int Slot);
 	void FilterAutonomousJump(CNetObj_PlayerInput *pInput) const;
 
 	/** Whether god mode is currently steering rather than watching. */
@@ -113,6 +119,22 @@ public:
 		int m_Veto = 0;
 	};
 
+	// Movement alone is compatible with a boost simulated on that movement.
+	bool ReservesInput() const
+	{
+		return Armed() && (m_RestoreWeapon >= 0 || m_Firing || m_PendingFireWeapon >= 0 ||
+			m_HookCommit > 0 || (m_CutCommit > 0 && (m_CutKeys & CUT_HOOK)) ||
+			(m_HasOutput && m_Output.m_Hook));
+	}
+	bool OwnsMovement() const { return Intervening() && Armed(); }
+	bool VetoesDirection(int Direction) const
+	{
+		return m_HasVeto && !m_HasOutput && Armed() && m_aDirectionFatal[std::clamp(Direction, -1, 1) + 1];
+	}
+	bool VetoesHook() const { return m_HasVeto && !m_HasOutput && m_HookFatal && Armed(); }
+	bool FinishMotion(int Step, const CNetObj_PlayerInput &Held, CNetObj_PlayerInput &Out);
+	bool VetoesFire() const { return Armed() && m_HasVeto && !m_HasOutput && m_FireFatal; }
+	int FinishSafetyTicks() const;
 	CReadout Readout() const
 	{
 		CReadout Out;
@@ -231,7 +253,30 @@ private:
 	 * prediction margin, which is how a few milliseconds of searching turned into
 	 * several times the normal prediction.
 	 */
-	void Think();
+	void Think(bool Refresh = false);
+	// A snapshot can change an already predicted tick before its decision is sent.
+	struct CForecast
+	{
+		int m_Tick = -1;
+		int m_Snap = -1;
+		int m_Id = -1;
+		int m_Slot = -1;
+		vec2 m_Pos{};
+		vec2 m_Vel{};
+		vec2 m_HookPos{};
+		int m_HookState = 0;
+		int m_Hooked = -1;
+		int m_Jumped = 0;
+		bool Changed(const CCharacterCore &Core) const;
+	};
+	CForecast m_Forecast;
+	int m_CorrectionTick = -1000;
+	int m_RescueJumpTick = -1;
+	int m_RescueHookTick = -1;
+	bool m_EarlyRescue = false;
+	bool RefreshNeeded(int Tick);
+	bool TrackForecast(int Tick, int Slot, int Id, bool Refresh);
+	bool LiveAvoid() const;
 	void PrepareAutonomousJump();
 	static bool JumpCutSurvives(CNullSim &Sim, CNetObj_PlayerInput Input);
 	bool m_aAutonomousJumpCut[3][2] = {};
@@ -397,9 +442,7 @@ private:
 	 * ran the deferral down to two or three and then began steering into a wall it
 	 * could no longer avoid. Existing is not the same as being reachable in time.
 	 *
-	 * Leaves the simulation standing a tick ahead of the snapshot, which is why
-	 * the caller has to take a fresh one before planning anything from where the
-	 * tee actually is.
+	 * Only advances the working world. Rewind still starts at the same snapshot.
 	 */
 	bool RescuableAfter(const CNetObj_PlayerInput &Held, const CNullGoal &Goal, bool FailOnFreeze,
 		int Grace, const CNetObj_PlayerInput *pFirst = nullptr);
@@ -528,6 +571,8 @@ private:
 	 * the input that actually carries it out.
 	 */
 	int m_PendingFireWeapon = -1;
+	int m_AnswerTarget = -1;
+	bool CanAnswerRocket(const CNetObj_PlayerInput &Input, int Weapon, int Target);
 
 	/**
 	 * The weapon to switch back to after an auto-weapon rescue, or -1 for none.
@@ -540,6 +585,8 @@ private:
 	 * chooses a weapon themselves.
 	 */
 	int m_RestoreWeapon = -1;
+	int m_AutoWanted = 0;
+	int m_RestoreTick = -1;
 
 	// Whether the plan that won actually fires, for the readout only. The pending
 	// weapon is cleared the instant the shot goes out, so showing that instead
@@ -778,6 +825,10 @@ private:
 		bool m_CanFire = false;
 		int m_WeaponMoves = 0;
 		bool m_Fired = false;
+		bool m_Corrected = false;
+		bool m_Early = false;
+		int m_InputTick = -1;
+		int m_InputKeys = 0;
 		float m_Speed = 0.0f;
 		float m_Shock = 0.0f;
 		// Who else was in the simulation, and whether one of them had hold of us.
@@ -1121,14 +1172,6 @@ private:
 	 */
 	bool m_FireFatal = false;
 
-	/**
-	 * The fire counter as it last really went out.
-	 *
-	 * Needed because fire is a counter and not a key: the server reads the
-	 * difference between consecutive inputs, so refusing a shot means resending a
-	 * value it has already seen, and that value has to be remembered.
-	 */
-	int m_FireOut = 0;
 	bool m_HasVeto = false;
 
 	// Whether the situation is one where firing something is worth searching. It
@@ -1138,7 +1181,13 @@ private:
 	bool m_Urgent = false;
 
 	int m_VisualRevision = 0;
-	struct CVisualFrame { double m_Time; std::vector<CNullPlanner::CVisualPath> m_vPaths; int m_Tick = -1; };
+	using CVisualPaths = std::vector<CNullPlanner::CVisualPath>;
+	struct CVisualFrame
+	{
+		double m_Time = 0;
+		std::shared_ptr<const CVisualPaths> m_pPaths;
+		int m_Tick = -1;
+	};
 	std::vector<CVisualFrame> m_vVisualFrames;
 	CVisualFrame m_SavedVisualScene{};
 	unsigned m_SavedVisualMapCrc = 0;

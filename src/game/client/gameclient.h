@@ -259,7 +259,7 @@ public:
 	const CNullWarlist &NullWarlist() const;
 	bool NrxNullFlyActive() const;
 	bool NrxAimPreservesSafety(const CNetObj_PlayerInput &Base, const CNetObj_PlayerInput &Aimed, int Slot);
-	bool ApplyNullInput(CNetObj_PlayerInput &Input, int Slot);
+	bool ApplyNullInput(CNetObj_PlayerInput &Input, int Slot, bool &Boosted);
 	void ApplyNullDummy(CNetObj_PlayerInput &Input, int Slot, bool LaserReady, bool Hammer, bool &LaserApplied);
 	void ResetNullComponents(bool DummyOnly = false);
 	OpenKrx::CMiscFeatures m_KrxMisc;

@@ -2692,6 +2692,7 @@ if(CLIENT)
     null/friend_rescue.h
     null/godmode.cpp
     null/godmode.h
+    null/grenade_boost.cpp
     null/hands_off.h
     null/hands_off_combat.h
     null/hud.cpp

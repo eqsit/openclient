@@ -16,7 +16,9 @@ class CNullAvoidModes
 {
 public:
 	enum { LEGIT, BOOST, OVERDRIVE, GOD, COUNT };
-	void Sync();
+	// PreferLive lets edits made while another provider was active win over a
+	// bank that was initialized before the edit (e.g. a session started in NRX).
+	void Sync(bool PreferLive = false);
 	void ResetMode();
 	bool ResetField(const char *pName);
 	void SaveConfig(IConfigManager *pConfig);
@@ -24,7 +26,7 @@ public:
 	unsigned Revision() const { return m_Revision; }
 	static int DefaultValue(int Mode, const char *pName);
 private:
-	void Initialize();
+	void Initialize(bool PreferLive = false);
 	void Store();
 	void Apply();
 	bool m_Initialized = false;

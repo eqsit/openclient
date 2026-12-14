@@ -531,7 +531,7 @@ namespace OpenKrx
 		return CWorldRocketProbe(World, ClientId).NoShotLife(Input) == 9999;
 	}
 
-	CNetObj_PlayerInput CRocketSave::AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, bool ManualJump)
+	CNetObj_PlayerInput CRocketSave::AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, bool ManualJump, bool *pDefensiveIntent)
 	{
 		if(NullProfileActive())
 		{
@@ -568,6 +568,8 @@ namespace OpenKrx
 		}
 		bool DefensiveIntent = m_ReleaseModulo != 0;
 		const auto Output = AdjustInputCore(pGameClient, Input, ClientId, ManualJump, DefensiveIntent);
+		if(pDefensiveIntent)
+			*pDefensiveIntent = DefensiveIntent;
 		auto Restored = Output;
 		if(Valid)
 		{
@@ -680,6 +682,27 @@ namespace OpenKrx
 				WeaponOnDirectInput(Source, ClientId, Decision.m_Input) == WEAPON_GRENADE &&
 				WeaponOnDirectInput(pGameClient->KrxGameWorld(), ClientId, Decision.m_Input) == WEAPON_GRENADE;
 			Decision = RequireReadyShot(Decision, Input, Ready);
+		}
+		// Only refine a ready shot. Rocket Save owns the pulse, jump and switch.
+		if(Decision.m_Fired && NrxProfileActive() && g_Config.m_NullGrenadeBoost && g_Config.m_NrxBoostSave &&
+			!pGameClient->NrxNullFlyActive() && !pGameClient->m_Tas.Active() &&
+			!g_Config.m_KrxRecordReplay && !g_Config.m_KrxLoadReplay)
+		{
+			const CWorldRocketProbe Probe(Snapshot, ClientId, ReleaseModulo, ReleaseClock, ImmediateSwitch ? &*ImmediateSwitch : nullptr);
+			// Use the very same pulse duration in the boost world. Holding Fire
+			// through reload would simulate a second, nonexistent explosion.
+			const int ReleaseAfter = ReleaseModulo - ReleaseClock % ReleaseModulo;
+			pGameClient->m_NullCombat.ApplyGrenadeBoost(Decision.m_Input, Input, g_Config.m_ClDummy, true, nullptr,
+				[&](const CNetObj_PlayerInput &Candidate) {
+					// ShotLife applies the immediate switch itself, just like SearchShots.
+					auto Trial = Decision.m_Input;
+					Trial.m_NextWeapon = Input.m_NextWeapon;
+					Trial.m_PrevWeapon = Input.m_PrevWeapon;
+					Trial.m_WantedWeapon = WEAPON_GRENADE + 1;
+					Trial.m_TargetX = Candidate.m_TargetX;
+					Trial.m_TargetY = Candidate.m_TargetY;
+					return Probe.ShotLife(Trial) >= Decision.m_BestLife;
+				}, ReleaseAfter);
 		}
 		DefensiveIntent |= Decision.m_Triggered || Decision.m_Fired || Decision.m_KeptManualJump ||
 				   Decision.m_Input.m_WantedWeapon != Input.m_WantedWeapon;

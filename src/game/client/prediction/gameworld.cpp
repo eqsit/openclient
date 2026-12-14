@@ -22,6 +22,7 @@
 #include <game/mapitems.h>
 
 #include <algorithm>
+#include <atomic>
 #include <utility>
 
 //////////////////////////////////////////////////
@@ -52,6 +53,8 @@ CGameWorld::~CGameWorld()
 
 void CGameWorld::Init(CCollision *pCollision, CTuningParams *pTuningList, const CMapBugs *pMapBugs)
 {
+	m_NullSwitchIndex = false;
+	m_NullSwitchVersion = 0;
 	m_pCollision = pCollision;
 	m_pTuningList = pTuningList;
 	m_pMapBugs = pMapBugs;
@@ -198,6 +201,62 @@ void CGameWorld::RemoveEntities()
 		}
 }
 
+namespace
+{
+bool IsTimedSwitch(int Type)
+{
+	return Type == TILE_SWITCHTIMEDOPEN || Type == TILE_SWITCHTIMEDCLOSE;
+}
+
+bool UpdateSwitch(SSwitchers &Switch, int Team, int Tick)
+{
+	const int Type = Switch.m_aType[Team];
+	if(Switch.m_aEndTick[Team] > Tick || !IsTimedSwitch(Type))
+		return false;
+	const bool Open = Type == TILE_SWITCHTIMEDCLOSE;
+	Switch.m_aStatus[Team] = Open;
+	Switch.m_aEndTick[Team] = 0;
+	Switch.m_aType[Team] = Open ? TILE_SWITCHOPEN : TILE_SWITCHCLOSE;
+	return true;
+}
+
+uint64_t NextNullSwitchVersion()
+{
+	static std::atomic<uint64_t> s_Version{1};
+	return s_Version.fetch_add(1, std::memory_order_relaxed);
+}
+}
+
+void CGameWorld::IndexNullTimers()
+{
+	m_vNullTimers.clear();
+	const auto &Switches = ReadSwitchers();
+	for(int i = 0; i < (int)Switches.size(); ++i)
+		for(int Team = 0; Team < NUM_DDRACE_TEAMS; ++Team)
+			if(IsTimedSwitch(Switches[i].m_aType[Team]))
+				m_vNullTimers.push_back(i * NUM_DDRACE_TEAMS + Team);
+	m_NullSwitchVersion = NextNullSwitchVersion();
+}
+
+void CGameWorld::TickNullTimers()
+{
+	if(!m_NullSwitchVersion)
+		IndexNullTimers();
+	const size_t Before = m_vNullTimers.size();
+	size_t Kept = 0;
+	for(int Key : m_vNullTimers)
+	{
+		auto &Switch = m_Core.m_vSwitchers[Key / NUM_DDRACE_TEAMS];
+		if(!UpdateSwitch(Switch, Key % NUM_DDRACE_TEAMS, GameTick()))
+			m_vNullTimers[Kept++] = Key;
+	}
+	if(Kept != Before)
+	{
+		m_vNullTimers.resize(Kept);
+		m_NullSwitchVersion = NextNullSwitchVersion();
+	}
+}
+
 void CGameWorld::Tick()
 {
 	m_Core.m_IsNullPrediction = m_WorldConfig.m_NullPrediction;
@@ -237,24 +296,13 @@ void CGameWorld::Tick()
 
 	RemoveEntities();
 
-	// update switch state
-	for(auto &Switcher : Switchers())
+	if(m_NullSwitchIndex)
+		TickNullTimers();
+	else
 	{
-		for(int j = 0; j < NUM_DDRACE_TEAMS; ++j)
-		{
-			if(Switcher.m_aEndTick[j] <= GameTick() && Switcher.m_aType[j] == TILE_SWITCHTIMEDOPEN)
-			{
-				Switcher.m_aStatus[j] = false;
-				Switcher.m_aEndTick[j] = 0;
-				Switcher.m_aType[j] = TILE_SWITCHCLOSE;
-			}
-			else if(Switcher.m_aEndTick[j] <= GameTick() && Switcher.m_aType[j] == TILE_SWITCHTIMEDCLOSE)
-			{
-				Switcher.m_aStatus[j] = true;
-				Switcher.m_aEndTick[j] = 0;
-				Switcher.m_aType[j] = TILE_SWITCHOPEN;
-			}
-		}
+		for(auto &Switcher : m_Core.m_vSwitchers)
+			for(int Team = 0; Team < NUM_DDRACE_TEAMS; ++Team)
+				UpdateSwitch(Switcher, Team, GameTick());
 	}
 
 	OnModified();
@@ -349,6 +397,14 @@ void CGameWorld::CreateExplosion(vec2 Pos, int Owner, int Weapon, bool NoDamage,
 	if(Owner < 0 && m_WorldConfig.m_IsSolo && !(Weapon == WEAPON_SHOTGUN && m_WorldConfig.m_IsDDRace))
 		return;
 
+	if(m_pWeaponHitProbe && m_pWeaponHitProbe->m_Owner == Owner &&
+		m_pWeaponHitProbe->m_Weapon == Weapon && m_pWeaponHitProbe->m_AttackTick == Id)
+	{
+		if(!m_pWeaponHitProbe->m_Detonated)
+			m_pWeaponHitProbe->m_DetonationPos = Pos;
+		m_pWeaponHitProbe->m_Detonated = true;
+	}
+
 	if(m_WorldConfig.m_IsDDRace && m_WorldConfig.m_PredictDDRace)
 	{
 		// vanilla has different projectile physics
@@ -387,6 +443,7 @@ void CGameWorld::CreateExplosion(vec2 Pos, int Owner, int Weapon, bool NoDamage,
 				if(Owner == -1 && ActivatedTeam != -1 && pChar->Team() != ActivatedTeam)
 					continue;
 				pChar->TakeDamage(ForceDir * Dmg * 2, (int)Dmg, Owner, Weapon);
+				RecordWeaponHit(Owner, Weapon, Id, pChar->GetCid());
 				if(pOwnerChar)
 				{
 					pOwnerChar->AntiPingInterference(pChar->GetCid());
@@ -685,6 +742,8 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom)
 	m_pTuningList = pFrom->m_pTuningList;
 	m_pMapBugs = pFrom->m_pMapBugs;
 	m_Teams = pFrom->m_Teams;
+	m_NullSwitchIndex = false;
+	m_NullSwitchVersion = 0;
 	m_Core.m_vSwitchers = pFrom->m_Core.m_vSwitchers;
 	m_PredictedEvents = pFrom->m_PredictedEvents;
 	// delete the previous entities
@@ -752,7 +811,7 @@ void CGameWorld::RebindCollision(CCollision *pCollision)
 			pCharacter->SetCoreWorld(this);
 }
 
-void CGameWorld::CopyWorldIsolated(const CGameWorld *pFrom)
+void CGameWorld::CopyWorldIsolated(const CGameWorld *pFrom, bool NullSimulation)
 {
 	if(!pFrom || pFrom == this)
 		return;
@@ -768,7 +827,22 @@ void CGameWorld::CopyWorldIsolated(const CGameWorld *pFrom)
 	m_pTuningList = pSource->m_pTuningList;
 	m_pMapBugs = pSource->m_pMapBugs;
 	m_Teams = pSource->m_Teams;
-	m_Core.m_vSwitchers = pSource->m_Core.m_vSwitchers;
+	m_NullSwitchIndex = NullSimulation && !pSource->ReadSwitchers().empty();
+	if(!m_NullSwitchIndex || !pSource->m_NullSwitchVersion || m_NullSwitchVersion != pSource->m_NullSwitchVersion)
+	{
+		m_Core.m_vSwitchers = pSource->ReadSwitchers();
+		m_NullSwitchVersion = 0;
+		if(m_NullSwitchIndex)
+		{
+			if(pSource->m_NullSwitchIndex && pSource->m_NullSwitchVersion)
+			{
+				m_vNullTimers = pSource->m_vNullTimers;
+				m_NullSwitchVersion = pSource->m_NullSwitchVersion;
+			}
+			else
+				IndexNullTimers();
+		}
+	}
 	m_PredictedEvents = pSource->m_PredictedEvents;
 	m_LocalClientId = pSource->m_LocalClientId;
 

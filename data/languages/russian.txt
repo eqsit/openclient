@@ -2817,6 +2817,120 @@ Expand this group
 Fight harder in crowds
 == Активнее действовать в толпе
 
+Toggle key
+== Клавиша переключения
+
+Mode
+== Режим
+
+Key
+== Клавиша
+
+Grenade boost
+== Ракетный буст
+
+Surfaces only
+== Только поверхности
+
+Surfaces + slow tees
+== Поверхности и медленные тии
+
+Any object
+== Любой объект
+
+Surfaces include floors, walls, ceilings and platforms. Any object also includes tees you can hit.
+== Поверхности — пол, стены, потолок и платформы. «Любой объект» — ещё и тии, в которых можно попасть.
+
+Push off
+== Опора
+
+A hit may move the other tee too.
+== Взрыв может сдвинуть и другого игрока.
+
+Adjusts a rescue shot without firing again.
+== Меняет угол сейва без лишнего выстрела.
+
+Hold left or right to choose the boost direction.
+== Для буста удерживай влево или вправо.
+
+Surfaces
+== Поверхности
+
++ Slow tees
+== + Медленные тии
+
+Lightweight search (CPU)
+== Упрощённый поиск для слабых ПК
+
+Checks fewer angles on simple paths. Does not change Rocket Save.
+== Снижает нагрузку на процессор: на простых участках проверяет меньше углов. Не влияет на Rocket Save.
+
+May miss boosts or give less speed.
+== Может пропускать бусты или слабее разгонять.
+
+Tee speed from
+== Скорость тии от
+
+Your speed before firing, including falls. Does not affect Rocket Save.
+== Скорость тии до выстрела, включая падение. На Rocket Save не влияет.
+
+Boost when your tee reaches this speed. 0 = from rest.
+== Буст с этой скорости и выше. 0 — с места.
+
+Switch to grenades and back
+== Брать гранату и возвращать оружие
+
+Off: boost only with grenades already selected.
+== Если выключить, для разгона надо самому взять гранату.
+
+Improve rescue angles
+== Улучшать угол при сейве
+
+Off: Rocket Save keeps its own aim. It still works.
+== Если выключить, Rocket Save продолжит работать со своим прицелом.
+
+Crowd size
+== Игроков рядом
+
+Pause near this many other tees. 0 disables the crowd check.
+== При таком числе игроков рядом буст на паузе. 0 — не учитывать толпу.
+
+Radius (tiles)
+== Радиус (тайлы)
+
+Count nearby tees within this distance.
+== В каком радиусе считать игроков вокруг тебя.
+
+After crowd (ms)
+== После толпы (мс)
+
+Wait after leaving a group. 1000 ms = 1 second.
+== Сколько ждать после выхода из толпы. 1000 мс — секунда.
+
+After hook (ms)
+== После хука (мс)
+
+Starts when another tee lets go. While held, boosts stay paused.
+== Пауза после того, как тебя отпустили. Пока держат, буста нет.
+
+After hit (ms)
+== После удара (мс)
+
+Wait after a hammer hit, not a swing. 0 disables the wait.
+== После попадания молотком, а не замаха. 0 — без паузы.
+
+Reset this section
+== Сбросить этот раздел
+
+Saves only
+== Только сейвы
+
+Whenever safe
+== При возможности
+
+Hold left or right. Boosts pause while hooked.
+== Удерживай влево или вправо. Пока тебя держат хуком, буст на паузе.
+
 Fire your grenade to save yourself
 == Стрелять гранатой ради спасения
 

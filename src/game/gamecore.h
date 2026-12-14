@@ -175,6 +175,8 @@ public:
 	// Set by client prediction worlds. Server physics always uses its own rules.
 	bool m_IsClientPrediction = false;
 	bool m_IsNullPrediction = false;
+	// Only set for isolated Null rollouts with a fixed, non-super roster.
+	bool m_NullNoSuper = false;
 
 	void InitSwitchers(int HighestSwitchNumber);
 	std::vector<SSwitchers> m_vSwitchers;

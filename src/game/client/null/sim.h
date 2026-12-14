@@ -12,11 +12,29 @@
 
 #include <game/client/prediction/gameworld.h>
 
+#include <array>
+#include <memory>
 #include <vector>
 
 class CCharacter;
 class CCollision;
 class CGameClient;
+class CProjectile;
+
+// Lifetime is one active input. All searches join before the next stage,
+// so a lane can reuse its clean collision journal, never another lane's writes.
+class CNullInputSimulation
+{
+	std::unique_ptr<CGameWorld> m_pSeed;
+	std::array<std::unique_ptr<CCollision>, 6> m_apMaps;
+	const CGameWorld *m_pSource = nullptr;
+
+public:
+	CNullInputSimulation();
+	~CNullInputSimulation();
+	CGameWorld &Prepare(CGameWorld &Source);
+	CCollision &Map(int Lane);
+};
 
 /**
  * The input the player is holding right now for the given connection.
@@ -139,7 +157,7 @@ public:
 	 */
 	void Rebase();
 
-	void Checkpoint(int Slot);
+	void Checkpoint(int Slot, bool RestartClock = false);
 	void Restore(int Slot);
 	// Preparation only: CopyWorld temporarily touches the source's copy links.
 	void RestoreFrom(CNullSim &Source, int Slot);
@@ -378,7 +396,7 @@ public:
 	int TicksToRocketContact(int Max);
 
 	/** Where the closest of them is, for a hammer to be aimed at. */
-	bool NearestRocketThreatPos(vec2 *pAt);
+	int NearestCommittedRocketThreat(vec2 *pAt);
 
 	/**
 	 * Whether our tee is standing inside one of those reaches, right now in the
@@ -488,6 +506,7 @@ public:
 	 * decide what the shot will do - that is what simulating it is for.
 	 */
 	bool HasWeaponEntities();
+	bool HasProjectile(CProjectile *pShot);
 
 	/**
 	 * True when the world holds nothing but our own tee.
@@ -553,6 +572,8 @@ public:
 	const CCollision *Collision() const { return m_pCollision; }
 
 private:
+	// Detached collision for laser bounces in speculative branches.
+	std::shared_ptr<CCollision> m_pBranchMap;
 	CGameWorld m_Base; // pristine copy, never ticked
 	CGameWorld m_aCheckpoints[NUM_CHECKPOINTS]; // branch points of the current search
 	CGameWorld m_Work; // the one being ticked

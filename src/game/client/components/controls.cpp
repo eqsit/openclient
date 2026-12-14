@@ -103,6 +103,10 @@ void CControls::ResetInput(int Dummy)
 
 void CControls::OnPlayerDeath()
 {
+	if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
+	if(OpenKrx::NullProfileActive())
+		GameClient()->m_GodMode.ManualWeapon();
+		GameClient()->m_NullCombat.ManualWeapon(Client()->PredGameTick(g_Config.m_ClDummy));
 	// Keep a generated fire release alive through death, like the reference's
 	// process-wide release state. OnReset would drop the timer but leave the
 	// live input odd. A reconnect still resets both controls and Rocket.
@@ -166,6 +170,7 @@ class CScopedInputRestore
 {
 	CNetObj_PlayerInput *m_pInput = nullptr;
 	CNetObj_PlayerInput m_Before{};
+	bool m_RestoreWeapon = false;
 
 public:
 	CScopedInputRestore() = default;
@@ -176,7 +181,16 @@ public:
 	{
 		m_pInput = &Input;
 		m_Before = Input;
+		m_RestoreWeapon = false;
 	}
+
+	void CaptureIfEmpty(CNetObj_PlayerInput &Input)
+	{
+		if(!m_pInput)
+			Capture(Input);
+	}
+
+	void PreserveWeapon() { m_RestoreWeapon = true; }
 
 	~CScopedInputRestore()
 	{
@@ -188,6 +202,8 @@ public:
 		m_pInput->m_TargetX = m_Before.m_TargetX;
 		m_pInput->m_TargetY = m_Before.m_TargetY;
 		m_pInput->m_PlayerFlags = m_Before.m_PlayerFlags;
+		if(m_RestoreWeapon)
+			m_pInput->m_WantedWeapon = m_Before.m_WantedWeapon;
 	}
 };
 }
@@ -205,16 +221,24 @@ void CControls::ConKeyInputSet(IConsole::IResult *pResult, void *pUserData)
 	if(pResult->GetInteger(0))
 	{
 		pSet->m_pControls->GameClient()->m_RocketSave.CancelWeaponRestore();
+		if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
+		if(OpenKrx::NullProfileActive())
+			pSet->m_pControls->GameClient()->m_GodMode.ManualWeapon();
+			pSet->m_pControls->GameClient()->m_NullCombat.ManualWeapon(pSet->m_pControls->Client()->PredGameTick(g_Config.m_ClDummy));
 		*pSet->m_apVariables[g_Config.m_ClDummy] = pSet->m_Value;
 	}
 }
 
 void CControls::ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUserData)
 {
-	CInputSet *pSet = (CInputSet *)pUserData;
+	auto *pSet = static_cast<CInputState *>(pUserData);
 	if(pResult->GetInteger(0))
 	{
 		pSet->m_pControls->GameClient()->m_RocketSave.CancelWeaponRestore();
+		if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
+		if(OpenKrx::NullProfileActive())
+			pSet->m_pControls->GameClient()->m_GodMode.ManualWeapon();
+			pSet->m_pControls->GameClient()->m_NullCombat.ManualWeapon(pSet->m_pControls->Client()->PredGameTick(g_Config.m_ClDummy));
 	}
 	ConKeyInputCounter(pResult, pSet);
 	pSet->m_pControls->m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = 0;
@@ -270,11 +294,11 @@ void CControls::OnConsoleInit()
 	}
 
 	{
-		static CInputSet s_Set = {this, {&m_aInputData[0].m_NextWeapon, &m_aInputData[1].m_NextWeapon}, 0};
+		static CInputState s_Set = {this, {&m_aInputData[0].m_NextWeapon, &m_aInputData[1].m_NextWeapon}, false};
 		Console()->Register("+nextweapon", "", CFGFLAG_CLIENT, ConKeyInputNextPrevWeapon, &s_Set, "Switch to next weapon");
 	}
 	{
-		static CInputSet s_Set = {this, {&m_aInputData[0].m_PrevWeapon, &m_aInputData[1].m_PrevWeapon}, 0};
+		static CInputState s_Set = {this, {&m_aInputData[0].m_PrevWeapon, &m_aInputData[1].m_PrevWeapon}, false};
 		Console()->Register("+prevweapon", "", CFGFLAG_CLIENT, ConKeyInputNextPrevWeapon, &s_Set, "Switch to previous weapon");
 	}
 
@@ -329,7 +353,11 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 	{
 		CNetMsg_Sv_WeaponPickup *pMsg = (CNetMsg_Sv_WeaponPickup *)pRawMsg;
 		if(g_Config.m_ClAutoswitchWeapons)
+		{
+			if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
+				GameClient()->m_NullCombat.ManualWeapon(Client()->PredGameTick(g_Config.m_ClDummy));
 			m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = pMsg->m_Weapon + 1;
+		}
 		// We don't really know ammo count, until we'll switch to that weapon, but any non-zero count will suffice here
 		m_aAmmoCount[std::max(0, pMsg->m_Weapon % NUM_WEAPONS)] = 10;
 	}
@@ -649,9 +677,10 @@ int CControls::SnapInput(int *pData)
 
 			// KRX's pipeline evaluates the grenade saver after Avoid and before
 			// packet change detection, so a rescue shot cannot be dropped.
+			bool RocketBusy = false;
 			m_aInputData[g_Config.m_ClDummy] = GameClient()->m_RocketSave.AdjustInput(
-				GameClient(), m_aInputData[g_Config.m_ClDummy], GameClient()->m_aLocalIds[g_Config.m_ClDummy], m_PhysicalJump && !m_ManualJumpConsumed);
-			if(Nrx && !Fly && !GameClient()->m_Tas.Active() && !g_Config.m_KrxRecordReplay)
+				GameClient(), m_aInputData[g_Config.m_ClDummy], GameClient()->m_aLocalIds[g_Config.m_ClDummy], m_PhysicalJump && !m_ManualJumpConsumed, &RocketBusy);
+			if(Nrx && !Fly && !GameClient()->m_Tas.Active() && !g_Config.m_KrxRecordReplay && !g_Config.m_KrxLoadReplay)
 			{
 				const bool PlannerHook = GameClient()->m_Avoid.Diagnostic().m_OwnedHookAfter;
 				// A rehook supplies the button press. NRX can still aim that hook.
@@ -660,6 +689,12 @@ int CControls::SnapInput(int *pData)
 					ManualInput.m_TargetY != BeforeRocket.m_TargetY || ExpectedHook != BeforeRocket.m_Hook ||
 					ManualInput.m_WantedWeapon != BeforeRocket.m_WantedWeapon || !SharesAim(BeforeRocket, KrxInput) ||
 					GameClient()->m_RocketSave.OwnsPendingFire(KrxInput.m_Fire, KrxClientId, KrxSlot);
+				const bool FireReserved = ManualInput.m_Fire != BeforeRocket.m_Fire ||
+					CountInput(m_aLastData[KrxSlot].m_Fire, ManualInput.m_Fire).m_Presses > 0;
+				const bool RocketReturning = GameClient()->m_RocketSave.HasPendingWeaponRestore();
+				const bool CanBoost = g_Config.m_NullGrenadeBoost == 2 && !RocketBusy && !RocketReturning &&
+					!Reserved && !FireReserved && !RehookStarted;
+				bool DeferredFakeAim = false;
 				auto Aimed = KrxInput;
 				GameClient()->m_NullAimbot.OverrideInput(&Aimed, KrxSlot, Reserved);
 				if(!SharesAim(KrxInput, Aimed) && GameClient()->NrxAimPreservesSafety(KrxInput, Aimed, KrxSlot))
@@ -671,16 +706,42 @@ int CControls::SnapInput(int *pData)
 				{
 					if(!SharesAim(KrxInput, Aimed))
 						GameClient()->m_NullAimbot.ClearTarget();
-					if(!Reserved)
+					DeferredFakeAim = CanBoost;
+					if(!Reserved && !DeferredFakeAim)
 						KrxInput = GameClient()->m_MediumBots.FakeAim(GameClient(), KrxInput);
 				}
+
+				// A pending return only selects a weapon, so a hook correction can still own aim.
+				auto &Combat = GameClient()->m_NullCombat;
+				const bool FreeToReturn = Combat.BoostReturnPending(KrxSlot) && !RocketBusy && !RocketReturning && !FireReserved &&
+					ManualInput.m_WantedWeapon == KrxInput.m_WantedWeapon && ManualInput.m_Fire == KrxInput.m_Fire &&
+					!GameClient()->m_RocketSave.OwnsPendingFire(KrxInput.m_Fire, KrxClientId, KrxSlot);
+				if((FreeToReturn || (CanBoost && SharesAim(ManualInput, KrxInput))) &&
+					ManualInput.m_NextWeapon == KrxInput.m_NextWeapon && ManualInput.m_PrevWeapon == KrxInput.m_PrevWeapon)
+				{
+					auto Boosted = KrxInput;
+					if(Combat.ApplyGrenadeBoost(Boosted, ManualInput, KrxSlot, false))
+					{
+						InputRestore.CaptureIfEmpty(KrxInput);
+						InputRestore.PreserveWeapon();
+						DeferredFakeAim = false;
+						GameClient()->m_NullAimbot.ClearTarget();
+					}
+					// A return without a shot is a persistent selection.
+					KrxInput = Boosted;
+				}
+				if(DeferredFakeAim)
+					KrxInput = GameClient()->m_MediumBots.FakeAim(GameClient(), KrxInput);
 			}
 		}
 		if(OpenKrx::NullProfileActive() && !GameClient()->m_Snap.m_SpecInfo.m_Active)
 		{
 			auto &Input = m_aInputData[g_Config.m_ClDummy];
 			InputRestore.Capture(Input);
-			NullFakeAimSend = GameClient()->ApplyNullInput(Input, g_Config.m_ClDummy);
+			bool Boosted = false;
+			NullFakeAimSend = GameClient()->ApplyNullInput(Input, g_Config.m_ClDummy, Boosted);
+			if(Boosted)
+				InputRestore.PreserveWeapon();
 		}
 		// One real key press permits one jump. If Avoid later releases Jump,
 		// holding the key must not create another air jump automatically.
@@ -761,7 +822,11 @@ void CControls::OnRender()
 					break;
 			}
 			if(Weapon != GameClient()->m_Snap.m_pLocalCharacter->m_Weapon)
+			{
+				if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
+					GameClient()->m_NullCombat.ManualWeapon(Client()->PredGameTick(g_Config.m_ClDummy));
 				m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = Weapon + 1;
+			}
 		}
 	}
 

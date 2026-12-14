@@ -6,6 +6,7 @@
 #include <game/gamecore.h>
 #include <game/teamscore.h>
 
+#include <cstdint>
 #include <list>
 #include <vector>
 
@@ -61,12 +62,34 @@ public:
 	const CCollision *Collision() const { return m_pCollision; }
 	CCollision *Collision() { return m_pCollision; }
 	CTeamsCore *Teams() { return &m_Teams; }
-	std::vector<SSwitchers> &Switchers() { return m_Core.m_vSwitchers; }
+	std::vector<SSwitchers> &Switchers()
+	{
+		m_NullSwitchVersion = 0;
+		return m_Core.m_vSwitchers;
+	}
 	CEntity *GetEntity(int Id, int EntityType);
 	CCharacter *GetCharacterById(int Id) { return (Id >= 0 && Id < MAX_CLIENTS) ? m_apCharacters[Id] : nullptr; }
 
 	// from gamecontext
 	void CreateExplosion(vec2 Pos, int Owner, int Weapon, bool NoDamage, int ActivatedTeam, CClientMask Mask, int Id = -1);
+	struct CWeaponHitProbe
+	{
+		int m_Owner;
+		int m_Weapon;
+		int m_AttackTick = -1;
+		CClientMask m_Hits;
+		bool m_Detonated = false;
+		vec2 m_DetonationPos{};
+		int m_DirectTee = -1;
+	};
+	// Optional measurement for isolated shot simulations.
+	CWeaponHitProbe *m_pWeaponHitProbe = nullptr;
+	void RecordWeaponHit(int Owner, int Weapon, int AttackTick, int Target)
+	{
+		if(m_pWeaponHitProbe && m_pWeaponHitProbe->m_Owner == Owner &&
+			m_pWeaponHitProbe->m_Weapon == Weapon && m_pWeaponHitProbe->m_AttackTick == AttackTick)
+			m_pWeaponHitProbe->m_Hits.set(Target);
+	}
 
 	// for client side prediction
 	struct
@@ -113,7 +136,8 @@ public:
 	// OpenKRX: copy used for speculative simulation. Unlike CopyWorld it does not
 	// link parent/child (neither worlds nor entities), so destroying entities in
 	// the copy never marks or mutates the source world.
-	void CopyWorldIsolated(const CGameWorld *pFrom);
+	void CopyWorldIsolated(const CGameWorld *pFrom, bool NullSimulation = false);
+	bool NullSwitchIndexActive() const { return m_NullSwitchIndex; }
 	void RebindCollision(CCollision *pCollision);
 	void RebindTuning(CTuningParams *pTuningList) { m_pTuningList = pTuningList; }
 	CEntity *FindMatch(int ObjId, int ObjType, const void *pObjData);
@@ -160,6 +184,14 @@ public:
 
 private:
 	void RemoveEntities();
+
+	// Only detached Null branches opt in. Each world owns its vector. A
+	// matching generation proves an unchanged rewind can skip copying it.
+	bool m_NullSwitchIndex = false;
+	uint64_t m_NullSwitchVersion = 0;
+	std::vector<int> m_vNullTimers;
+	void IndexNullTimers();
+	void TickNullTimers();
 
 	CEntity *m_pNextTraverseEntity = nullptr;
 	CEntity *m_apFirstEntityTypes[NUM_ENTTYPES];
