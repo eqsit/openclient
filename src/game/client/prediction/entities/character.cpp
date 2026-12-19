@@ -1,6 +1,7 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "character.h"
+#include <game/client/null/search_scope.h>
 
 #include "laser.h"
 #include "projectile.h"
@@ -1335,16 +1336,19 @@ void CCharacter::DDRacePostCoreTick()
 	int CurrentIndex = Collision()->GetMapIndex(m_Pos);
 	HandleSkippableTiles(CurrentIndex);
 
-	// handle Anti-Skip tiles
-	std::vector<int> vIndices = Collision()->GetMapIndices(m_PrevPos, m_Pos);
-	if(!vIndices.empty())
-	{
-		for(int Index : vIndices)
-			HandleTiles(Index);
-	}
+	// GetMapIndices uses truncation (not the rounded GetPureMapIndex).
+	// A straight segment confined to one cell can only handle CurrentIndex.
+	if(CSearchScope::Map(&GameWorld()->m_Core) && int(m_PrevPos.x) / 32 == int(m_Pos.x) / 32 &&
+		int(m_PrevPos.y) / 32 == int(m_Pos.y) / 32)
+		HandleTiles(CurrentIndex);
 	else
 	{
-		HandleTiles(CurrentIndex);
+		const auto vIndices = Collision()->GetMapIndices(m_PrevPos, m_Pos);
+		if(vIndices.empty())
+			HandleTiles(CurrentIndex);
+		else
+			for(int Index : vIndices)
+				HandleTiles(Index);
 	}
 	// 2397c0/216ee0 consume projectile teleport after tile handling, before
 	// TickDeferred's Move/Quantize. Blue permissions preserve velocity.

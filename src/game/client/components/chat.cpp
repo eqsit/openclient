@@ -1077,6 +1077,8 @@ void CChat::OnPrepareLines(float y)
 			NameColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClMessageSystemColor));
 		else if(Line.m_ClientId == CLIENT_MSG)
 			NameColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClMessageClientColor));
+		else if(Line.m_ClientId >= 0 && Line.m_ClientId < MAX_CLIENTS && g_Config.m_TcWarList && g_Config.m_TcWarListChat && GameClient()->m_WarList.GetAnyWar(Line.m_ClientId))
+			NameColor = GameClient()->m_WarList.GetPriorityColor(Line.m_ClientId);
 		else if(Line.m_Team)
 			NameColor = CalculateNameColor(ColorHSLA(g_Config.m_ClMessageTeamColor));
 		else if(Line.m_NameColor == TEAM_RED)
@@ -1423,7 +1425,7 @@ bool CChat::HandleKrxLocalCommand(const char *pLine)
 	};
 	if(Match("!help"))
 	{
-		Echo("Local commands: !skin <player>, !mute <player>, !help");
+		Echo("Local commands: !skin <player>, !mute <player>, !warhelp, !help");
 		return true;
 	}
 	const char *pName = Match("!skin");
@@ -1486,7 +1488,7 @@ void CChat::SendChat(int Team, const char *pLine)
 {
 	if(OpenKrx::KrxProfileActive() && HandleKrxLocalCommand(pLine))
 		return;
-	if((OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive()) && GameClient()->NullWarlist().OnChatCommand(pLine))
+	if(GameClient()->m_WarList.OnChatCommand(pLine))
 		return;
 	// don't send empty messages
 	if(*str_utf8_skip_whitespaces(pLine) == '\0')

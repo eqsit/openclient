@@ -2,6 +2,7 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 
 #include "gameworld.h"
+#include <game/client/null/search_scope.h>
 
 #include "entities/character.h"
 #include "entities/door.h"
@@ -821,7 +822,8 @@ void CGameWorld::CopyWorldIsolated(const CGameWorld *pFrom, bool NullSimulation)
 	m_pChild = nullptr;
 
 	m_GameTick = pSource->m_GameTick;
-	m_pCollision = pSource->m_pCollision;
+	auto *pTrialMap = CSearchScope::Map(&m_Core);
+	m_pCollision = pTrialMap ? pTrialMap : pSource->m_pCollision;
 	m_WorldConfig = pSource->m_WorldConfig;
 	m_Core.m_IsNullPrediction = m_WorldConfig.m_NullPrediction;
 	m_pTuningList = pSource->m_pTuningList;
@@ -843,7 +845,10 @@ void CGameWorld::CopyWorldIsolated(const CGameWorld *pFrom, bool NullSimulation)
 				IndexNullTimers();
 		}
 	}
-	m_PredictedEvents = pSource->m_PredictedEvents;
+	if(pTrialMap)
+		m_PredictedEvents.clear();
+	else
+		m_PredictedEvents = pSource->m_PredictedEvents;
 	m_LocalClientId = pSource->m_LocalClientId;
 
 	// delete the previous entities
@@ -888,6 +893,12 @@ void CGameWorld::CopyWorldIsolated(const CGameWorld *pFrom, bool NullSimulation)
 				this->InsertEntity(pCopy);
 			}
 		}
+	}
+	// InsertEntity already bound every character to the trial map and core.
+	if(pTrialMap)
+	{
+		m_IsValidCopy = true;
+		return;
 	}
 	// Keep the isolated copy's indexed character pointers and core bindings aligned
 	// with its own entity list. This is also needed after replacing an existing

@@ -1,6 +1,7 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "gamecore.h"
+#include <game/client/null/search_scope.h>
 
 #include "collision.h"
 #include "mapitems.h"
@@ -481,6 +482,7 @@ void CCharacterCore::TickDeferred()
 		// Keep the regular checks for that target, including teams and solo.
 		const bool HookOnly = m_pWorld->m_IsNullPrediction && m_pWorld->m_NullNoSuper &&
 			(m_CollisionDisabled || !m_Tuning.m_PlayerCollision || m_Solo);
+		const bool Trial = CSearchScope::Map(m_pWorld) != nullptr;
 		const int First = HookOnly ? (m_HookedPlayer >= 0 ? m_HookedPlayer : MAX_CLIENTS) : 0;
 		const int End = HookOnly ? std::min(First + 1, (int)MAX_CLIENTS) : MAX_CLIENTS;
 		for(int i = First; i < End; i++)
@@ -489,6 +491,10 @@ void CCharacterCore::TickDeferred()
 			if(!pCharCore)
 				continue;
 
+			// Beyond the body radius only the actual hook target can exert force.
+			if(Trial && m_HookedPlayer != i && (std::abs(m_Pos.x - pCharCore->m_Pos.x) > PhysicalSize() * 1.25f ||
+				std::abs(m_Pos.y - pCharCore->m_Pos.y) > PhysicalSize() * 1.25f))
+				continue;
 			if(pCharCore == this || (m_Id != -1 && !m_pTeams->CanCollide(m_Id, i)))
 				continue; // make sure that we don't nudge our self
 
@@ -594,17 +600,26 @@ void CCharacterCore::Move()
 		{
 			const CCharacterCore *apColliders[MAX_CLIENTS];
 			int NumColliders = 0;
+			const bool Trial = CSearchScope::Map(m_pWorld) != nullptr;
+			// Conservative swept box; retain the exact ordered sweep for every
+			// possible contact. One extra unit for interpolation rounding.
+			const vec2 Extent = PhysicalSizeVec2() + vec2(1.f, 1.f);
+			const vec2 Low = vec2(std::min(m_Pos.x, NewPos.x), std::min(m_Pos.y, NewPos.y)) - Extent;
+			const vec2 High = vec2(std::max(m_Pos.x, NewPos.x), std::max(m_Pos.y, NewPos.y)) + Extent;
 			for(int ClientId = 0; ClientId < MAX_CLIENTS; ClientId++)
 			{
 				const CCharacterCore *pCharCore = m_pWorld->m_apCharacters[ClientId];
 				if(!pCharCore || pCharCore == this)
+					continue;
+				if(Trial && (pCharCore->m_Pos.x < Low.x || pCharCore->m_Pos.x > High.x ||
+					pCharCore->m_Pos.y < Low.y || pCharCore->m_Pos.y > High.y))
 					continue;
 				if((!(pCharCore->m_Super || m_Super) && (m_Solo || pCharCore->m_Solo || pCharCore->m_CollisionDisabled || (m_Id != -1 && !m_pTeams->CanCollide(m_Id, ClientId)))))
 					continue;
 				apColliders[NumColliders++] = pCharCore;
 			}
 
-			int End = Distance + 1;
+			int End = !Trial || NumColliders ? int(Distance + 1) : 0;
 			vec2 LastPos = m_Pos;
 			for(int i = 0; i < End; i++)
 			{

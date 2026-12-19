@@ -103,9 +103,9 @@ void CControls::ResetInput(int Dummy)
 
 void CControls::OnPlayerDeath()
 {
-	if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
 	if(OpenKrx::NullProfileActive())
 		GameClient()->m_GodMode.ManualWeapon();
+	if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
 		GameClient()->m_NullCombat.ManualWeapon(Client()->PredGameTick(g_Config.m_ClDummy));
 	// Keep a generated fire release alive through death, like the reference's
 	// process-wide release state. OnReset would drop the timer but leave the
@@ -221,9 +221,9 @@ void CControls::ConKeyInputSet(IConsole::IResult *pResult, void *pUserData)
 	if(pResult->GetInteger(0))
 	{
 		pSet->m_pControls->GameClient()->m_RocketSave.CancelWeaponRestore();
-		if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
 		if(OpenKrx::NullProfileActive())
 			pSet->m_pControls->GameClient()->m_GodMode.ManualWeapon();
+		if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
 			pSet->m_pControls->GameClient()->m_NullCombat.ManualWeapon(pSet->m_pControls->Client()->PredGameTick(g_Config.m_ClDummy));
 		*pSet->m_apVariables[g_Config.m_ClDummy] = pSet->m_Value;
 	}
@@ -235,9 +235,9 @@ void CControls::ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUse
 	if(pResult->GetInteger(0))
 	{
 		pSet->m_pControls->GameClient()->m_RocketSave.CancelWeaponRestore();
-		if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
 		if(OpenKrx::NullProfileActive())
 			pSet->m_pControls->GameClient()->m_GodMode.ManualWeapon();
+		if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
 			pSet->m_pControls->GameClient()->m_NullCombat.ManualWeapon(pSet->m_pControls->Client()->PredGameTick(g_Config.m_ClDummy));
 	}
 	ConKeyInputCounter(pResult, pSet);
@@ -400,10 +400,6 @@ int CControls::SnapInput(int *pData)
 	// Original 23e670 runs AutoTeam before rebuilding player flags.
 	if(OpenKrx::KrxProfileActive())
 		GameClient()->m_KrxMisc.AutoTeam(GameClient());
-	CNetObj_PlayerInput TraceRaw = {};
-	CNetObj_PlayerInput TraceAvoid = {};
-	bool TraceEvaluated = false;
-	int64_t TracePipelineStart = 0;
 	int &PlayerFlags = m_aInputData[g_Config.m_ClDummy].m_PlayerFlags;
 	if(OpenKrx::NullProfileActive() && ((GameClient()->m_Chat.IsActive() && g_Config.m_NullHideChatBubble) ||
 		(GameClient()->m_Menus.IsActive() && g_Config.m_NullPlayInMenu)))
@@ -630,13 +626,9 @@ int CControls::SnapInput(int *pData)
 				// AutoDrag uses current settings and the current Avoid snapshot.
 				auto AimbotSettings = CurrentKrxAimbotSettings();
 				GameClient()->m_Aimbot.SetSettings(AimbotSettings);
-				TracePipelineStart = g_Config.m_AvoidDebug ? time_get_nanoseconds().count() : 0;
-				TraceRaw = m_aInputData[g_Config.m_ClDummy];
-				TraceEvaluated = true;
 				m_aInputData[g_Config.m_ClDummy] = GameClient()->m_Avoid.AdjustInput(
 					GameClient(), m_aInputData[g_Config.m_ClDummy],
 					GameClient()->m_aLocalIds[g_Config.m_ClDummy], m_aMousePos[g_Config.m_ClDummy], m_aPhysicalHook[g_Config.m_ClDummy] != 0);
-				TraceAvoid = m_aInputData[g_Config.m_ClDummy];
 				if(OpenKrx::KrxAvoidAgentsActive())
 				{
 					KrxInput = GameClient()->m_PilotBot.AdjustInput(GameClient(), KrxInput, KrxClientId);
@@ -692,7 +684,7 @@ int CControls::SnapInput(int *pData)
 				const bool FireReserved = ManualInput.m_Fire != BeforeRocket.m_Fire ||
 					CountInput(m_aLastData[KrxSlot].m_Fire, ManualInput.m_Fire).m_Presses > 0;
 				const bool RocketReturning = GameClient()->m_RocketSave.HasPendingWeaponRestore();
-				const bool CanBoost = g_Config.m_NullGrenadeBoost == 2 && !RocketBusy && !RocketReturning &&
+				const bool CanBoost = g_Config.m_NullGrenadeBoost != 0 && !RocketBusy && !RocketReturning &&
 					!Reserved && !FireReserved && !RehookStarted;
 				bool DeferredFakeAim = false;
 				auto Aimed = KrxInput;
@@ -763,18 +755,6 @@ int CControls::SnapInput(int *pData)
 		Send = Send || time_get() > m_LastSendTime + time_freq() / 25; // send at least 25 Hz
 		Send = Send || (GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_NINJA && (m_aInputData[g_Config.m_ClDummy].m_Direction || m_aInputData[g_Config.m_ClDummy].m_Jump || m_aInputData[g_Config.m_ClDummy].m_Hook));
 	}
-
-	if(OpenKrx::KrxProfileActive() && g_Config.m_AvoidDebug)
-	{
-		if(TraceEvaluated)
-			GameClient()->m_Avoid.m_Trace.Record(GameClient(), GameClient()->m_Avoid, TraceRaw,
-				TraceAvoid, m_aInputData[g_Config.m_ClDummy], Send, true, (int)((time_get_nanoseconds().count() - TracePipelineStart) / 1000));
-		else
-			GameClient()->m_Avoid.m_Trace.Record(GameClient(), GameClient()->m_Avoid,
-				m_aInputData[g_Config.m_ClDummy], m_aInputData[g_Config.m_ClDummy], m_aInputData[g_Config.m_ClDummy], Send, false);
-	}
-	else
-		GameClient()->m_Avoid.m_Trace.Reset();
 
 	// GoodCrack 23e670 -> 2f7750: TAS update precedes final packet copy.
 	if(OpenKrx::KrxProfileActive())

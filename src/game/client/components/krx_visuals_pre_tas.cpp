@@ -5,6 +5,7 @@
 
 #include <engine/graphics.h>
 #include <engine/map.h>
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 #include <engine/textrender.h>
 
@@ -364,6 +365,7 @@ namespace OpenKrx
 			return;
 		const auto &Local = pGame->m_aClients[LocalId];
 		const CScreenRect Screen = Graphics()->GetScreen();
+		const bool WarIndicator = g_Config.m_TcWarList && g_Config.m_TcWarListIndicator;
 		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
 		{
 			const auto &Other = pGame->m_aClients[Id];
@@ -374,6 +376,20 @@ namespace OpenKrx
 			const vec2 Pos = Other.m_RenderPos;
 			if(g_Config.m_ClIndicatorHideVisibleTees && Screen.Inside(Pos))
 				continue;
+			ColorRGBA WarColor;
+			if(WarIndicator)
+			{
+				auto &WarList = GameClient()->m_WarList;
+				const auto &Matches = WarList.GetWarData(Id).m_WarGroupMatches;
+				if(g_Config.m_TcWarListIndicatorEnemy && Matches.size() > 1 && Matches[1] && WarList.m_WarTypes.size() > 1)
+					WarColor = WarList.m_WarTypes[1]->m_Color;
+				else if(g_Config.m_TcWarListIndicatorTeam && Matches.size() > 2 && Matches[2] && WarList.m_WarTypes.size() > 2)
+					WarColor = WarList.m_WarTypes[2]->m_Color;
+				else if(g_Config.m_TcWarListIndicatorAll && WarList.GetAnyWar(Id))
+					WarColor = WarList.GetPriorityColor(Id);
+				else
+					continue;
+			}
 			const vec2 Delta = Pos - Local.m_RenderPos;
 			const float Distance = length(Delta);
 			float Offset = g_Config.m_ClIndicatorOffset;
@@ -399,8 +415,14 @@ namespace OpenKrx
 			}
 			else
 			{
-				const unsigned Packed = !Frozen ? g_Config.m_ClIndicatorAlive : Other.m_Predicted.m_IsInFreeze ? g_Config.m_ClIndicatorFreeze : g_Config.m_ClIndicatorDead;
-				ColorRGBA Color = color_cast<ColorRGBA>(ColorHSLA(Packed));
+				ColorRGBA Color;
+				if(WarIndicator && g_Config.m_TcWarListIndicatorColors)
+					Color = WarColor;
+				else
+				{
+					const unsigned Packed = !Frozen ? g_Config.m_ClIndicatorAlive : Other.m_Predicted.m_IsInFreeze ? g_Config.m_ClIndicatorFreeze : g_Config.m_ClIndicatorDead;
+					Color = color_cast<ColorRGBA>(ColorHSLA(Packed));
+				}
 				Color.a = Alpha;
 				Graphics()->TextureClear();
 				Graphics()->QuadsBegin();
@@ -508,13 +530,20 @@ namespace OpenKrx
 	{
 		if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 			return;
+		const bool KrxVisuals = KrxProfileActive();
+		if(!KrxVisuals && !(g_Config.m_ClPlayerIndicator && g_Config.m_TcWarList && g_Config.m_TcWarListIndicator))
+			return;
 		const CScreenRect Old = Graphics()->GetScreen();
 		const auto &Camera = GameClient()->m_Camera;
 		Graphics()->MapScreen(Graphics()->MapScreenToWorld(Camera.m_Center.x, Camera.m_Center.y, 100, 100, 100, 0, 0, Graphics()->ScreenAspect(), Camera.m_Zoom));
-		RenderTileOutlines();
-		RenderTrajectory();
+		if(KrxVisuals)
+		{
+			RenderTileOutlines();
+			RenderTrajectory();
+		}
 		RenderPlayerIndicator();
-		RenderFrozenHud();
+		if(KrxVisuals)
+			RenderFrozenHud();
 		Graphics()->MapScreen(Old);
 	}
 }

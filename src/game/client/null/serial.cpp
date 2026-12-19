@@ -213,9 +213,9 @@ int CNullSerial::Pick(int ClientId, vec2 From, vec2 Crosshair, int Mode) const
 	// once; -1 means "everyone", which the two positional modes want.
 	int Category = -1;
 	if(Mode == PICK_WARLIST)
-		Category = pClient->NullWarlist().WarIndex();
+		Category = CWarList::ENEMY;
 	else if(Mode == PICK_ATTACKLIST)
-		Category = pClient->NullWarlist().AttackIndex();
+		Category = CWarList::ATTACK;
 
 	int Best = -1;
 	float BestScore = 0.0f;
@@ -231,8 +231,8 @@ int CNullSerial::Pick(int ClientId, vec2 From, vec2 Crosshair, int Mode) const
 			continue;
 		if(g_Config.m_NullSerialIgnoreFriends && pClient->m_aClients[i].m_Friend)
 			continue;
-		// A list mode hunts only names on that list; everyone else is invisible to it.
-		if(Category >= 0 && !pClient->NullWarlist().IsMember(Category, pClient->m_aClients[i].m_aName))
+		// Visual preferences must not affect membership by name or clan.
+		if(Category >= 0 && !pClient->m_WarList.Matches(Category, pClient->m_aClients[i].m_aName, pClient->m_aClients[i].m_aClan))
 			continue;
 
 		const vec2 At = pClient->m_aClients[i].m_RenderPos;

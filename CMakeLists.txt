@@ -2663,8 +2663,6 @@ if(CLIENT)
     avoid/rocket_save.h
     avoid/simulation.cpp
     avoid/simulation.h
-    avoid/trace.cpp
-    avoid/trace.h
     null/afk.cpp
     null/afk.h
     null/aim_geometry.h
@@ -2713,6 +2711,7 @@ if(CLIENT)
     null/plan.h
     null/profiles.cpp
     null/profiles.h
+    null/search_scope.h
     null/serial.cpp
     null/serial.h
     null/sim.cpp
@@ -2724,8 +2723,6 @@ if(CLIENT)
     null/threat.cpp
     null/threat.h
     null/tier.h
-    null/warlist.cpp
-    null/warlist.h
     null/weaponlines.cpp
     null/weaponlines.h
     component.cpp
@@ -2818,6 +2815,9 @@ if(CLIENT)
     components/menus_settings_general.cpp
     components/menus_settings_graphics.cpp
     components/menus_settings_krx.cpp
+    components/menus_warlist.cpp
+    components/warlist.cpp
+    components/warlist.h
     components/menus_settings_language.cpp
     components/menus_settings_player.cpp
     components/menus_settings_sound.cpp

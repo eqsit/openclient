@@ -98,6 +98,8 @@ void CGameClient::PrepareServerIdentity(unsigned Seed)
 {
 	m_ServerIdentityProfile = OpenKrx::NullProfileActive() && !Client()->IsSixup() ?
 		g_Config.m_NullIdentityProfile : NullIdentity::CURRENT;
+	m_SendTClientIdentity = OpenKrx::NullProfileActive() && !Client()->IsSixup() &&
+		m_ServerIdentityProfile == NullIdentity::CURRENT && g_Config.m_NullTClientIdentity;
 	if(m_ServerIdentityProfile == NullIdentity::ROTATE)
 	{
 		m_LastRotatingIdentity = NullIdentity::Rotate(m_LastRotatingIdentity, Seed);
@@ -160,7 +162,6 @@ void CGameClient::OnConsoleInit()
 		else
 			pfnCallback(pResult, pCallbackUser);
 	}, this);
-	m_pConsole->Register("openkrx_avoid_dump", "", CFGFLAG_CLIENT, [](IConsole::IResult *, void *pUser) { static_cast<CGameClient *>(pUser)->m_Avoid.m_Trace.Dump(); }, this, "Save recent Avoid decisions to dumps/openkrx-avoid (requires openkrx_avoid_debug 1)");
 	m_pDemoPlayer = Kernel()->RequestInterface<IDemoPlayer>();
 	m_pServerBrowser = Kernel()->RequestInterface<IServerBrowser>();
 	m_pEditor = Kernel()->RequestInterface<IEditor>();
@@ -213,8 +214,7 @@ void CGameClient::OnConsoleInit()
 					      &m_Tas,
 					      &m_Fent,
 					      &m_NullProfiles,
-					      &m_NullWarlist,
-					      &m_NrxWarlist,
+					      &m_WarList,
 					      &m_NullAfk,
 					      &m_NullSerial,
 					      &m_NullSerialDummy,
@@ -249,7 +249,6 @@ void CGameClient::OnConsoleInit()
 					      &m_GameConsole,
 					      &m_MenuBackground});
 
-	m_NrxWarlist.SetFilename("nlrx_warlist.cfg");
 	m_GodModeDummy.m_IsForDummy = true;
 	m_NullSerialDummy.m_IsForDummy = true;
 	m_NullAutopsyDummy.m_IsForDummy = true;
@@ -537,16 +536,6 @@ void CGameClient::OnInit()
 	log_trace("gameclient", "initialization finished after %.2fms", (time_get() - OnInitStart) * 1000.0f / (float)time_freq());
 }
 
-CNullWarlist &CGameClient::NullWarlist()
-{
-	return OpenKrx::NrxProfileActive() ? m_NrxWarlist : m_NullWarlist;
-}
-
-const CNullWarlist &CGameClient::NullWarlist() const
-{
-	return OpenKrx::NrxProfileActive() ? m_NrxWarlist : m_NullWarlist;
-}
-
 bool CGameClient::NrxNullFlyActive() const
 {
 	return OpenKrx::NrxFlySelected() && (m_FlyMode.IsActive() || m_FlyMode.HandsOffActive()) &&
@@ -705,7 +694,7 @@ bool CGameClient::FeatureComponentActive(const CComponent *pComponent) const
 		pComponent == &m_NullAutopsyDummy || pComponent == &m_NullHud)
 		return OpenKrx::NullProfileActive();
 	if(pComponent == &m_MediumVisuals || pComponent == &m_KrxMovementPreTas ||
-		pComponent == &m_KrxMiscPreTas || pComponent == &m_PreTasVisuals ||
+		pComponent == &m_KrxMiscPreTas ||
 		pComponent == &m_Fent || pComponent == &m_KrxAutoEdgeNew)
 		return OpenKrx::KrxProfileActive();
 	return true;
@@ -1186,7 +1175,6 @@ void CGameClient::OnReset()
 	m_Fent.OnReset();
 	InvalidateSnapshot();
 
-	m_Avoid.m_Trace.Reset();
 	m_Avoid.OnReset();
 	m_PilotBot.OnReset();
 	m_RocketSave.OnReset();

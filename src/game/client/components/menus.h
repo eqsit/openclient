@@ -52,6 +52,8 @@ public:
 	int DoButton_Menu(CButtonContainer *pButtonContainer, const char *pText, int Checked, const CUIRect *pRect, unsigned Flags = BUTTONFLAG_LEFT, const char *pImageName = nullptr, int Corners = IGraphics::CORNER_ALL, float Rounding = 5.0f, float FontFactor = 0.0f, ColorRGBA Color = ColorRGBA(1.0f, 1.0f, 1.0f, 0.5f), const void *pImageHotId = nullptr);
 	int DoButton_MenuTab(CButtonContainer *pButtonContainer, const char *pText, int Checked, const CUIRect *pRect, int Corners, SUIAnimator *pAnimator = nullptr, const ColorRGBA *pDefaultColor = nullptr, const ColorRGBA *pActiveColor = nullptr, const ColorRGBA *pHoverColor = nullptr, float EdgeRounding = 10.0f, const CCommunityIcon *pCommunityIcon = nullptr);
 
+	void RenderBoostWeapons(const CUIRect &Row, int &Shotgun);
+	void RenderBoostSlider(CUIRect Row, int &Value, bool Lead);
 	int DoButton_CheckBox_Common(const void *pId, const char *pText, const char *pBoxText, const CUIRect *pRect, unsigned Flags);
 	int DoButton_CheckBox(const void *pId, const char *pText, int Checked, const CUIRect *pRect);
 	int DoButton_CheckBoxAutoVMarginAndSet(const void *pId, const char *pText, int *pValue, CUIRect *pRect, float VMargin);
@@ -575,28 +577,10 @@ protected:
 	// found in menus_settings_avoid.cpp
 	void RenderSettingsAvoid(CUIRect MainView);
 	void RenderSettingsNull(CUIRect MainView);
-	void RenderSettingsNullWarlist(CUIRect MainView);
+	void RenderSettingsWarList(CUIRect MainView);
 	void RenderSettingsTas(CUIRect MainView);
 	void ResetSettingsNull();
-	struct CTeeProfile
-	{
-		int m_Body = -1;
-		int m_Feet = -1;
-		int m_Flag = -1;
-		int m_Emote = 0;
-		std::string m_Skin;
-		std::string m_Name;
-		std::string m_Clan;
-	};
-	std::vector<CTeeProfile> m_vTeeProfiles;
-	int m_SelectedTeeProfile = -1;
-	bool m_TeeProfilesLoaded = false;
-	bool m_TeeProfilesWritable = true;
-	bool m_TeeProfileDummy = false;
-	const char *m_pTeeProfileStatus = nullptr;
-	void LoadTeeProfiles();
-	bool SaveTeeProfiles(std::vector<CTeeProfile> vProfiles);
-	void RenderSettingsProfiles(CUIRect MainView);
+	void RenderSettingsOther(CUIRect MainView);
 	void RenderSettingsKrx(CUIRect MainView);
 
 	// found in menus_settings_controls.cpp
@@ -700,7 +684,6 @@ public:
 	void SetActive(bool Active);
 
 	void OnInterfacesInit(CGameClient *pClient) override;
-	void OnConsoleInit() override;
 	void OnInit() override;
 
 	void OnStateChange(int NewState, int OldState) override;
@@ -748,7 +731,6 @@ public:
 		SETTINGS_KRX,
 		SETTINGS_CREDITS,
 		SETTINGS_OTHER,
-		SETTINGS_PROFILES,
 
 		SETTINGS_LENGTH,
 	};

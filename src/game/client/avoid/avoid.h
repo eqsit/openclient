@@ -2,7 +2,6 @@
 #define GAME_CLIENT_AVOID_AVOID_H
 
 #include "blatant.h"
-#include "trace.h"
 
 #include <generated/protocol.h>
 
@@ -30,7 +29,6 @@ namespace OpenKrx
 		};
 		void OnReset();
 		void Render(CGameClient *pGameClient);
-		CAvoidTrace m_Trace;
 		const CDiagnostic &Diagnostic() const { return m_Diagnostic; }
 		// Called inside CControls::SnapInput after preparing player input and before
 		// send detection/last-input bookkeeping, matching KRX's overridden SnapInput.
@@ -46,7 +44,6 @@ namespace OpenKrx
 		bool m_WasActive = false;
 		int m_LastClientId = -1;
 		int m_LastSlot = -1;
-		int m_DebugCounter = 0;
 		bool m_OwnsHook = false;
 	};
 

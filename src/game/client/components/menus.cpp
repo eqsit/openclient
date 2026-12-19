@@ -282,6 +282,40 @@ int CMenus::DoButton_Favorite(const void *pButtonId, const void *pParentId, bool
 	return Ui()->DoButtonLogic(pButtonId, 0, pRect, BUTTONFLAG_LEFT);
 }
 
+void CMenus::RenderBoostSlider(CUIRect Row, int &Value, bool Lead)
+{
+	char aText[192];
+	if(Lead)
+	{
+		const char *pFormat = Value == 1 ? Localize("Fire grenade %d tick earlier") :
+			Value <= 4 ? Localize("Fire grenade %d ticks earlier", "2-4") : Localize("Fire grenade %d ticks earlier");
+		str_format(aText, sizeof(aText), pFormat, Value);
+	}
+	else
+		str_format(aText, sizeof(aText), Localize("Minimum speed to trigger: %d"), Value);
+	CUIRect Label;
+	Row.VSplitLeft(Row.w * 0.65f, &Label, &Row);
+	Label.VSplitRight(4.0f, &Label, nullptr);
+	Ui()->DoLabel(&Label, aText, 13.0f, TEXTALIGN_ML);
+	const int Min = Lead ? 1 : 0;
+	const int Max = Lead ? 8 : 30;
+	Value = Min + round_to_int(Ui()->DoScrollbarH(&Value, &Row, (Value - Min) / (float)(Max - Min)) * (Max - Min));
+	Ui()->DoToolTip(&Value, &Row, Lead ? Localize("Maximum flight time for a boost. Longer shots require steady movement.") :
+		Localize("Boost when your tee reaches this speed. 0 = from rest."));
+}
+
+void CMenus::RenderBoostWeapons(const CUIRect &Row, int &Shotgun)
+{
+	CUIRect Grenade, Optional;
+	Row.VSplitMid(&Grenade, &Optional, 6.0f);
+	static CButtonContainer s_Grenade;
+	DoButton_CheckBox_Common(&s_Grenade, Localize("Grenade"), "X", &Grenade, 0);
+	Ui()->DoToolTip(&s_Grenade, &Grenade, Localize("Grenade is always enabled for weapon boosts."));
+	if(DoButton_CheckBox(&Shotgun, Localize("Shotgun"), Shotgun, &Optional))
+		Shotgun ^= 1;
+	Ui()->DoToolTip(&Shotgun, &Optional, Localize("Allow shotgun ricochets for boosts."));
+}
+
 int CMenus::DoButton_CheckBox_Common(const void *pId, const char *pText, const char *pBoxText, const CUIRect *pRect, const unsigned Flags)
 {
 	CUIRect Box, Label;
@@ -289,7 +323,11 @@ int CMenus::DoButton_CheckBox_Common(const void *pId, const char *pText, const c
 	Label.VSplitLeft(5.0f, nullptr, &Label);
 
 	Box.Margin(2.0f, &Box);
-	Box.Draw(ColorRGBA(1, 1, 1, 0.25f * Ui()->ButtonColorMul(pId)), IGraphics::CORNER_ALL, 3.0f);
+	const bool Enabled = Flags != 0;
+	const ColorRGBA OldColor = TextRender()->GetTextColor();
+	if(!Enabled)
+		TextRender()->TextColor(ColorRGBA(0.82f, 0.84f, 0.87f, OldColor.a * 0.78f));
+	Box.Draw(ColorRGBA(1, 1, 1, Enabled ? 0.25f * Ui()->ButtonColorMul(pId) : 0.13f), IGraphics::CORNER_ALL, 3.0f);
 
 	const bool Checkable = *pBoxText == 'X';
 	if(Checkable)
@@ -307,6 +345,11 @@ int CMenus::DoButton_CheckBox_Common(const void *pId, const char *pText, const c
 	TextRender()->SetRenderFlags(0);
 	Ui()->DoLabel(&Label, pText, Box.h * CUi::ms_FontmodHeight, TEXTALIGN_ML);
 
+	if(!Enabled)
+	{
+		TextRender()->TextColor(OldColor);
+		return 0;
+	}
 	return Ui()->DoButtonLogic(pId, 0, pRect, Flags);
 }
 

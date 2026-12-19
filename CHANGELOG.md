@@ -1,5 +1,19 @@
 # Changes
 
+## v2.3.1
+
+### Auto weapon boost · NullClient and NRX
+
+- Grenades are always available when boost is on. Shotgun ricochets are enabled by default and can be switched off separately. Hold left or right to choose the direction.
+- Set the minimum speed (0–30) and grenade lead (1–8 ticks). Longer shots require steady movement. The search now checks ceiling edges and steps when the usual angles fail, and weighs travel distance and speed after impact.
+- Turn on **Disable in combat/crowds** to adjust the crowd threshold, radius and delays after a hook, hammer hit or crowd. Turning it off hides those controls without disabling trajectory checks.
+- NullClient uses the card switch. NRX has **Off / Always** and a key binding. Existing boost bindings still work. Manual weapon selection cancels a pending weapon return.
+
+### Shared settings and interface
+
+- **Other** now holds the shared War List and chat promotion settings for KRX, NullClient and NRX. Switching profiles no longer requires switching lists. NullClient also shows the shared War List indicator.
+- Updated Russian translations and simplified the profile menus. Removed the separate tee preset controls and Avoid decision recorder.
+
 ## v2.3
 
 ### New

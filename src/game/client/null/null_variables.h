@@ -189,7 +189,7 @@ MACRO_CONFIG_INT(NullGodModeWeapons, null_godmode_weapons, 1, 0, 1, CFGFLAG_CLIE
 MACRO_CONFIG_INT(NullGodModeWeaponRadius, null_godmode_weapon_radius, 1600, 0, 6000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "How far away a shot is kept in the simulation, in world units")
 MACRO_CONFIG_INT(NullGodModeShotPath, null_godmode_shot_path, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Draw where the shells in the air are going and where each goes off")
 MACRO_CONFIG_INT(NullGodModeShotPathTicks, null_godmode_shot_path_ticks, 40, 5, 200, CFGFLAG_CLIENT | CFGFLAG_SAVE, "How far ahead a shell is drawn, in ticks (50 ticks = 1 second)")
-MACRO_CONFIG_INT(NullGrenadeBoost, null_grenade_boost, 0, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Boost toward held left/right (0 off, 1 improve grenade saves, 2 also boost whenever safe)")
+MACRO_CONFIG_INT(NullGrenadeBoost, null_grenade_boost, 0, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Auto weapon boost: 0 off, 2 always (legacy 1 also enables boost)")
 MACRO_CONFIG_INT(NullGodModeGrenade, null_godmode_grenade, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Let it fire your grenade to save you when moving cannot")
 MACRO_CONFIG_INT(NullGodModeHammer, null_godmode_hammer, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Let it hammer back at someone on top of you")
 MACRO_CONFIG_INT(NullGodModeAutoWeapon, null_godmode_auto_weapon, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Let it switch to a better weapon to save you")
@@ -313,6 +313,9 @@ MACRO_CONFIG_INT(NullBindAutoGrenadeToggle, null_bind_auto_grenade_toggle, 0, 0,
 MACRO_CONFIG_INT(NullBindGrenadeBoost, null_bind_grenade_boost, 0, 0, 2048, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Key that toggles grenade boost (0 = unbound)")
 MACRO_CONFIG_INT(NullGrenadeBoostResume, null_grenade_boost_resume, 2, 1, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Last grenade boost mode to restore with the toggle key")
 MACRO_CONFIG_INT(NullBoostSpeed, null_boost_speed, 10, 0, 30, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Minimum speed for regular boosts")
+MACRO_CONFIG_INT(NullBoostLead, null_boost_lead, 5, 1, 8, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Maximum flight time in ticks for regular boosts")
+MACRO_CONFIG_INT(NullBoostShotgun, null_boost_shotgun, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Allow shotgun ricochets for automatic boosts")
+MACRO_CONFIG_INT(NullBoostPause, null_boost_pause, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Pause automatic weapon boosts in combat or crowds")
 MACRO_CONFIG_INT(NullBoostLite, null_boost_lite, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Reduce ordinary boost search on simple paths; may miss boosts")
 MACRO_CONFIG_INT(NullBoostCrowd, null_boost_crowd, 3, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Nearby tees that pause boosts (0 off)")
 MACRO_CONFIG_INT(NullBoostRadius, null_boost_radius, 5, 1, 12, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Crowd radius in tiles")
@@ -516,6 +519,7 @@ MACRO_CONFIG_INT(NullHudShowOff, null_hud_show_off, 0, 0, 1, CFGFLAG_CLIENT | CF
 // handshake (GAME_NETVERSION) is deliberately absent: it is the question "do we
 // agree on what the bytes mean", so changing it does not disguise a client, it
 // refuses a connection.
+MACRO_CONFIG_INT(NullTClientIdentity, null_tclient_identity, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Send a TClient announcement with Current identity on the next 0.6 connection")
 MACRO_CONFIG_INT(NullIdentityProfile, null_identity_profile, 0, 0, 4, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Advertised 0.6 client: 0 Current, 1 DDNet, 2 TClient, 3 BestClient, 4 rotate on reconnect")
 MACRO_CONFIG_INT(NullVersionSpoof, null_version_spoof, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Send the configured DDNet version")
 MACRO_CONFIG_STR(NullVersionStr, null_version_str, 96, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "The name sent with it; empty sends hashless DDNet")

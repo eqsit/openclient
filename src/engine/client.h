@@ -443,6 +443,7 @@ public:
 	virtual const char *DDNetVersionStr() const = 0;
 	virtual void PrepareServerIdentity(unsigned Seed) = 0;
 	virtual int ServerIdentityProfile() const = 0;
+	virtual bool SendTClientIdentity() const { return false; }
 
 	virtual void OnDummyDisconnect() = 0;
 	virtual void DummyResetInput() = 0;

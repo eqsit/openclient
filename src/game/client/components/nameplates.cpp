@@ -39,6 +39,7 @@ public:
 	bool m_ShowClan;
 	char m_aClan[std::max((size_t)MAX_CLAN_LENGTH, (size_t)protocol7::MAX_CLAN_ARRAY_SIZE)];
 	float m_FontSizeClan;
+	const char *m_pWarReason = "";
 	bool m_ShowDirection;
 	bool m_DirLeft;
 	bool m_DirJump;
@@ -350,6 +351,8 @@ protected:
 		if(!m_Visible)
 			return false;
 		m_Color = Data.m_Color;
+		if(Data.m_InGame && g_Config.m_TcWarList && This.m_WarList.GetAnyWar(Data.m_ClientId))
+			m_Color = This.m_WarList.GetPriorityColor(Data.m_ClientId).WithAlpha(Data.m_Color.a);
 		return m_FontSize != Data.m_FontSize || str_comp(m_aText, Data.m_aName) != 0;
 	}
 	void UpdateText(CGameClient &This, const CNamePlateData &Data) override
@@ -379,6 +382,8 @@ protected:
 		if(!m_Visible && Data.m_aClan[0] != '\0')
 			return false;
 		m_Color = Data.m_Color;
+		if(Data.m_InGame && g_Config.m_TcWarList && This.m_WarList.GetClanWar(Data.m_ClientId))
+			m_Color = This.m_WarList.GetClanColor(Data.m_ClientId).WithAlpha(Data.m_Color.a);
 		return m_FontSize != Data.m_FontSizeClan || str_comp(m_aText, Data.m_aClan) != 0;
 	}
 	void UpdateText(CGameClient &This, const CNamePlateData &Data) override
@@ -392,6 +397,34 @@ protected:
 
 public:
 	CNamePlatePartClan(CGameClient &This) :
+		CNamePlatePartText(This) {}
+};
+
+class CNamePlatePartReason : public CNamePlatePartText
+{
+	char m_aText[MAX_WARLIST_REASON_LENGTH] = "";
+	float m_FontSize = -INFINITY;
+
+protected:
+	bool UpdateNeeded(CGameClient &This, const CNamePlateData &Data) override
+	{
+		m_Visible = Data.m_pWarReason[0] != '\0';
+		m_Color = ColorRGBA(0.7f, 0.7f, 0.7f, Data.m_Color.a);
+		return m_Visible && (m_FontSize != Data.m_FontSizeClan || str_comp(m_aText, Data.m_pWarReason) != 0);
+	}
+	void UpdateText(CGameClient &This, const CNamePlateData &Data) override
+	{
+		if(!m_Visible)
+			return;
+		m_FontSize = Data.m_FontSizeClan;
+		str_copy(m_aText, Data.m_pWarReason);
+		CTextCursor Cursor;
+		Cursor.m_FontSize = m_FontSize;
+		This.TextRender()->CreateOrAppendTextContainer(m_TextContainerIndex, &Cursor, m_aText);
+	}
+
+public:
+	CNamePlatePartReason(CGameClient &This) :
 		CNamePlatePartText(This) {}
 };
 
@@ -525,6 +558,9 @@ private:
 		AddPart<CNamePlatePartClan>(This);
 		AddPart<CNamePlatePartNewLine>(This);
 
+		AddPart<CNamePlatePartReason>(This);
+		AddPart<CNamePlatePartNewLine>(This);
+
 		AddPart<CNamePlatePartClientId>(This, true);
 		AddPart<CNamePlatePartNewLine>(This);
 
@@ -652,7 +688,10 @@ void CNamePlates::RenderNamePlateGame(vec2 Position, const CNetObj_PlayerInfo *p
 	Data.m_ClientIdSeparateLine = g_Config.m_ClNamePlatesIdsSeparateLine;
 	Data.m_FontSizeClientId = Data.m_ClientIdSeparateLine ? (18.0f + 20.0f * g_Config.m_ClNamePlatesIdsSize / 100.0f) : Data.m_FontSize;
 
-	Data.m_ShowClan = Data.m_ShowName && g_Config.m_ClNamePlatesClan;
+	Data.m_ShowClan = (Data.m_ShowName && g_Config.m_ClNamePlatesClan) ||
+		(g_Config.m_TcWarList && g_Config.m_TcWarListShowClan && GameClient()->m_WarList.GetClanWar(Data.m_ClientId));
+	if(!pPlayerInfo->m_Local && g_Config.m_TcWarList && g_Config.m_TcWarListReason)
+		Data.m_pWarReason = GameClient()->m_WarList.GetWarData(Data.m_ClientId).m_aReason;
 	str_copy(Data.m_aClan, GameClient()->m_aClients[pPlayerInfo->m_ClientId].m_aClan);
 	Data.m_FontSizeClan = 18.0f + 20.0f * g_Config.m_ClNamePlatesClanSize / 100.0f;
 

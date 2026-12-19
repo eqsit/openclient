@@ -503,6 +503,6 @@ namespace OpenKrx
 				      pClient->Collision()->CheckPoint(round_to_int(PredictedPos.x - 14), round_to_int(PredictedPos.y + 19)) ||
 				      (pClient->Collision()->GetMoveRestrictions(PredictedPos + vec2(0, 18), 0.f) & CANTMOVE_DOWN);
 		const int Horizon = CClassicPlanner::HookHorizon(pClient->m_PredictedChar.m_Vel, pTune->m_Gravity, pTune->m_GroundControlAccel, pTune->m_AirControlAccel, Grounded);
-		return CClassicPlanner::Legit(*Simulation, Input, PhysicalDirection, Horizon, Settings, [] { return CKrxMiscPreTas::ReferenceRand(); }, g_Config.m_AvoidDebug ? &m_Diagnostic : nullptr).value_or(Input);
+		return CClassicPlanner::Legit(*Simulation, Input, PhysicalDirection, Horizon, Settings, [] { return CKrxMiscPreTas::ReferenceRand(); }, nullptr).value_or(Input);
 	}
 }

@@ -164,19 +164,11 @@ namespace OpenKrx
 		auto pSimulation = CreateSimulation(pGameClient, ClientId, Settings.m_PlayerPrediction);
 		if(!pSimulation->Valid() || AuthoritativeFrozen)
 		{
-			if(g_Config.m_AvoidDebug && pSimulation->Valid() && (m_DebugCounter++ % 20) == 0)
-			{
-				const vec2 Pos = pSimulation->Position();
-				dbg_msg("avoid", "cid=%d pos=%.0f,%.0f frozen=1 decision=0 before_dir=%d", ClientId, Pos.x, Pos.y, Input.m_Direction);
-			}
 			m_Diagnostic.m_pGate = AuthoritativeFrozen ? "authoritative_frozen_gate" : "invalid_simulation";
 			m_OwnsHook = false;
 			return Input;
 		}
-		m_Planner.SetTracing(g_Config.m_AvoidDebug != 0);
 		m_Diagnostic.m_pGate = "evaluated";
-		const bool WasFrozen = pSimulation->Frozen();
-		const vec2 Pos = pSimulation->Position();
 		const auto Start = std::chrono::steady_clock::now();
 		// Rocket releases after Avoid. A later NSIF reuse must simulate and emit
 		// the current fire counter, otherwise the old odd counter can latch fire
@@ -191,26 +183,6 @@ namespace OpenKrx
 		m_Diagnostic.m_OwnedHookAfter = m_OwnsHook;
 		m_Diagnostic.m_Life = DecisionLife;
 		m_Diagnostic.m_ElapsedUs = (int)Elapsed;
-		const bool Changed = Decision && (Decision->m_Direction != Input.m_Direction || Decision->m_Hook != Input.m_Hook || Decision->m_Jump != Input.m_Jump ||
-							 Decision->m_TargetX != Input.m_TargetX || Decision->m_TargetY != Input.m_TargetY);
-		if(g_Config.m_AvoidDebug && (Changed || (m_DebugCounter++ % 20) == 0))
-		{
-			const auto *pLocal = pGameClient->KrxPredictedWorld().GetCharacterById(ClientId);
-			if(!pLocal)
-				pLocal = pGameClient->KrxGameWorld().GetCharacterById(ClientId);
-			const vec2 Velocity = pLocal ? pLocal->Core()->m_Vel : vec2(0, 0);
-			const vec2 HookPos = pLocal ? pLocal->Core()->m_HookPos : vec2(0, 0);
-			const int HookState = pLocal ? pLocal->Core()->m_HookState : -1;
-			dbg_msg("avoid", "cid=%d pos=%.0f,%.0f frozen=%d decision=%d dir=%d hook=%d jump=%d before_dir=%d before_hook=%d manual_hook=%d plan=%d took=%lldus life=%d tick=%d vel=%.2f,%.2f hook_state=%d hook_pos=%.1f,%.1f aim=%d,%d->%d,%d check=%d kick=%d before_jump=%d manual_jump=%d",
-				ClientId, Pos.x, Pos.y, WasFrozen ? 1 : 0, Decision.has_value() ? 1 : 0,
-				Decision ? Decision->m_Direction : 0, Decision ? Decision->m_Hook : 0, Decision ? Decision->m_Jump : 0,
-				Input.m_Direction, Input.m_Hook, ManualHook ? 1 : 0, (int)m_Planner.LastPlan().size(), (long long)Elapsed,
-				DecisionLife, pGameClient->KrxPredictedWorld().GameTick(), Velocity.x, Velocity.y, HookState, HookPos.x, HookPos.y,
-				Input.m_TargetX, Input.m_TargetY, Output.m_TargetX, Output.m_TargetY, Settings.m_CheckTicks, Settings.m_KickInTicks,
-				Input.m_Jump, pGameClient->m_Controls.m_PhysicalJump);
-		}
-		if(g_Config.m_AvoidDebug && Elapsed > 20000)
-			dbg_msg("avoid", "WARNING slow decide: %lldus", (long long)Elapsed);
 		m_WasActive = true;
 		if(!Decision)
 		{

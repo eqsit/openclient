@@ -31,16 +31,16 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		RenderSettingsNull(MainView);
 		return;
 	}
-	// Whole-client profiles: the selector is outside every provider's pages.
-	static CButtonContainer s_aProfiles[std::size(OpenKrx::PROFILE_NAMES)];
+	constexpr size_t NumProfiles = std::size(OpenKrx::PROFILE_NAMES);
+	static CButtonContainer s_aProfiles[NumProfiles];
 	CUIRect ProfileBar, ProfileButton;
 	MainView.HSplitTop(28.0f, &ProfileBar, &MainView);
-	for(size_t Profile = 0; Profile < std::size(OpenKrx::PROFILE_NAMES); ++Profile)
+	for(size_t Index = 0; Index < NumProfiles; ++Index)
 	{
-		ProfileBar.VSplitLeft(MainView.w / std::size(OpenKrx::PROFILE_NAMES), &ProfileButton, &ProfileBar);
-		if(DoButton_MenuTab(&s_aProfiles[Profile], OpenKrx::PROFILE_NAMES[Profile],
-			g_Config.m_OpenKrxAvoidProvider == static_cast<int>(Profile), &ProfileButton, IGraphics::CORNER_ALL))
-			GameClient()->SetFeatureProfile(Profile);
+		ProfileBar.VSplitLeft(MainView.w / NumProfiles, &ProfileButton, &ProfileBar);
+		if(DoButton_MenuTab(&s_aProfiles[Index], OpenKrx::PROFILE_NAMES[Index],
+			g_Config.m_OpenKrxAvoidProvider == static_cast<int>(Index), &ProfileButton, IGraphics::CORNER_ALL))
+			GameClient()->SetFeatureProfile(Index);
 	}
 	MainView.HSplitTop(8.0f, nullptr, &MainView);
 	if(OpenKrx::NullProfileActive())
@@ -53,9 +53,9 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			MainView.HSplitTop(24.0f, &Tabs, &MainView);
 			MainView.HSplitTop(6.0f, nullptr, &MainView);
 			Tabs.VSplitMid(&Features, &Tas, 3.0f);
-			if(DoButton_MenuTab(&s_aTabs[0], "NullClient 4.2", !s_TasTab, &Features, IGraphics::CORNER_ALL))
+			if(DoButton_MenuTab(&s_aTabs[0], Localize("Main"), !s_TasTab, &Features, IGraphics::CORNER_ALL))
 				s_TasTab = false;
-			if(DoButton_MenuTab(&s_aTabs[1], "TAS", s_TasTab, &Tas, IGraphics::CORNER_ALL))
+			if(DoButton_MenuTab(&s_aTabs[1], "TAS-Beta", s_TasTab, &Tas, IGraphics::CORNER_ALL))
 				s_TasTab = true;
 			if(s_TasTab)
 			{
@@ -78,7 +78,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 	MenuTab = std::clamp(MenuTab, 0, Nrx ? DummyTab : DummyTab - 1);
 	for(const int Index : aTabOrder)
 	{
-		if(Index == DummyTab && !Nrx)
+		if(Index >= DummyTab && !Nrx)
 			continue;
 		Tabs.VSplitLeft(TabWidth, &Button, &Tabs);
 		// Match the KRX strip, with rounded corners at the two ends.
@@ -87,23 +87,6 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			   Corners, nullptr, nullptr, nullptr, nullptr, 4.0f))
 			MenuTab = Index;
 	}
-	static bool s_NrxWarlist = false;
-	if(Nrx && MenuTab == DummyTab)
-	{
-		CUIRect Navigation;
-		MainView.HSplitTop(6.0f, nullptr, &MainView);
-		MainView.HSplitTop(20.0f, &Navigation, &MainView);
-		Navigation.VSplitRight(100.0f, nullptr, &Navigation);
-		static CButtonContainer s_Warlist;
-		if(DoButton_Menu(&s_Warlist, Localize(s_NrxWarlist ? "Back" : "Warlist"), 0, &Navigation))
-			s_NrxWarlist = !s_NrxWarlist;
-		if(s_NrxWarlist)
-		{
-			RenderSettingsNullWarlist(MainView);
-			return;
-		}
-	}
-	s_NrxWarlist = false;
 	bool FlyPage = false;
 	if(MenuTab == 3)
 	{
@@ -157,7 +140,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		{
 			CUIRect Help;
 			Header.VSplitRight(40.0f, &Header, &Help);
-			static CButtonContainer s_aHelp[6];
+			static CButtonContainer s_aHelp[std::size(apTabs)];
 			if(Ui()->DoButton_FontIcon(&s_aHelp[MenuTab], FontIcon::BOOK, 0, &Help, BUTTONFLAG_LEFT))
 				Client()->ViewLink(pHelpUrl);
 		}
@@ -239,8 +222,10 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		CUIRect Label;
 		if(pText && *pText)
 		{
-			Row.VSplitLeft(80.0f, &Label, &Row);
-			Ui()->DoLabel(&Label, Localize(pText), 13.0f, TEXTALIGN_ML);
+			const char *pLabel = Localize(pText);
+			const float Width = Nrx ? std::min(Row.w * 0.55f, std::max(80.0f, TextRender()->TextWidth(13.0f, pLabel) + 10.0f)) : 80.0f;
+			Row.VSplitLeft(Width, &Label, &Row);
+			Ui()->DoLabel(&Label, pLabel, 13.0f, TEXTALIGN_ML);
 		}
 		s_aDropDowns[Index].m_SelectionPopupContext.m_pScrollRegion = &s_aDropDownScrolls[Index];
 		Value = Ui()->DoDropDown(&Row, Value, ppNames, Count, s_aDropDowns[Index]);
@@ -645,47 +630,44 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 	}
 	else if(MenuTab == 1)
 	{
-		if(Nrx && Card(Right, 387.0f, "Grenade boost"))
+		const bool ShowPause = g_Config.m_NrxBoostPause != 0;
+		if(Nrx && Card(Right, ShowPause ? 315.0f : 215.0f, "Auto weapon boost"))
 		{
-			const char *apModes[] = {Localize("Off"), Localize("Saves only"), Localize("Whenever safe")};
-			const int Previous = g_Config.m_NullGrenadeBoost;
-			Choice(g_Config.m_NullGrenadeBoost, "Mode", apModes, 3, 34);
-			if(Previous && !g_Config.m_NullGrenadeBoost)
-				g_Config.m_NullGrenadeBoostResume = Previous;
+			const char *apModes[] = {Localize("Off"), Localize("Always")};
+			int Mode = g_Config.m_NullGrenadeBoost != 0;
+			Choice(Mode, "Mode", apModes, 2, 34);
+			if(Mode != (g_Config.m_NullGrenadeBoost != 0))
+				g_Config.m_NullGrenadeBoost = Mode ? 2 : 0;
 			Body.HSplitTop(2.0f, nullptr, &Body);
 			Bind(g_Config.m_NullBindGrenadeBoost, "Key", 11, 80.0f);
-			Body.HSplitTop(2.0f, nullptr, &Body);
-			const char *apContacts[] = {Localize("Surfaces only"), Localize("Surfaces + slow tees"), Localize("Any object")};
-			Choice(g_Config.m_NrxBoostContacts, "Push off", apContacts, 3, 35);
-			Ui()->DoToolTip(&g_Config.m_NrxBoostContacts, &Row, Localize("Surfaces include floors, walls, ceilings and platforms. Any object also includes tees you can hit."));
-			Body.HSplitTop(18.0f, &Row, &Body);
-			Ui()->DoLabel(&Row, g_Config.m_NrxBoostContacts ? Localize("A hit may move the other tee too.") :
-				g_Config.m_NullGrenadeBoost == 1 ? Localize("Adjusts a rescue shot without firing again.") :
-				Localize("Hold left or right to choose the boost direction."), 11.5f, TEXTALIGN_ML);
 			Body.HSplitTop(4.0f, nullptr, &Body);
-			FlatSlider(g_Config.m_NrxBoostSpeed, "Tee speed from", 0, 30, "Your speed before firing, including falls. Does not affect Rocket Save.");
 			Body.HSplitTop(20.0f, &Row, &Body);
-			Ui()->DoLabel(&Row, Localize("Boost when your tee reaches this speed. 0 = from rest."), 11.5f, TEXTALIGN_ML);
-			Check(g_Config.m_NrxBoostAuto, "Switch to grenades and back", false, "Off: boost only with grenades already selected.");
-			Check(g_Config.m_NrxBoostSave, "Improve rescue angles", false, "Off: Rocket Save keeps its own aim. It still works.");
-			Check(g_Config.m_NrxBoostLite, "Lightweight search (CPU)", false, "Checks fewer angles on simple paths. Does not change Rocket Save.");
-			Body.HSplitTop(18.0f, &Row, &Body);
-			Ui()->DoLabel(&Row, Localize("May miss boosts or give less speed."), 11.5f, TEXTALIGN_ML);
-			Body.HSplitTop(4.0f, nullptr, &Body);
-			FlatSlider(g_Config.m_NrxBoostCrowd, "Crowd size", 0, 10, "Pause near this many other tees. 0 disables the crowd check.");
-			FlatSlider(g_Config.m_NrxBoostRadius, "Radius (tiles)", 1, 12, "Count nearby tees within this distance.");
-			FlatSlider(g_Config.m_NrxBoostCrowdMs, "After crowd (ms)", 0, 5000, "Wait after leaving a group. 1000 ms = 1 second.");
-			FlatSlider(g_Config.m_NrxBoostHookMs, "After hook (ms)", 0, 5000, "Starts when another tee lets go. While held, boosts stay paused.");
-			FlatSlider(g_Config.m_NrxBoostHammerMs, "After hit (ms)", 0, 5000, "Wait after a hammer hit, not a swing. 0 disables the wait.");
-			Body.HSplitTop(4.0f, nullptr, &Body);
+			RenderBoostWeapons(Row, g_Config.m_NrxBoostShotgun);
+			Body.HSplitTop(6.0f, nullptr, &Body);
+
+			Body.HSplitTop(20.0f, &Row, &Body);
+			RenderBoostSlider(Row, g_Config.m_NrxBoostSpeed, false);
+			Body.HSplitTop(20.0f, &Row, &Body);
+			RenderBoostSlider(Row, g_Config.m_NrxBoostLead, true);
+			Body.HSplitTop(6.0f, nullptr, &Body);
+			Check(g_Config.m_NrxBoostPause, "Disable in combat/crowds");
+			if(ShowPause)
+			{
+				FlatSlider(g_Config.m_NrxBoostCrowd, "Crowd size", 0, 10, "Nearby tees needed for the crowd check. 0 disables it.");
+				FlatSlider(g_Config.m_NrxBoostRadius, "Radius (tiles)", 1, 12, "Count nearby tees within this distance.");
+				FlatSlider(g_Config.m_NrxBoostCrowdMs, "After crowd (ms)", 0, 5000, "Wait after leaving a group. 1000 ms = 1 second.");
+				FlatSlider(g_Config.m_NrxBoostHookMs, "After hook (ms)", 0, 5000, "Starts when another tee lets go. While held, boosts stay paused.");
+				FlatSlider(g_Config.m_NrxBoostHammerMs, "After hit (ms)", 0, 5000, "Wait after a hammer hit, not a swing. 0 disables the wait.");
+			}
+			Body.HSplitTop(2.0f, nullptr, &Body);
 			Body.HSplitTop(20.0f, &Row, &Body);
 			static CButtonContainer s_ResetBoost;
 			if(DoButton_Menu(&s_ResetBoost, Localize("Reset this section"), 0, &Row))
 			{
-				g_Config.m_NrxBoostContacts = 2;
 				g_Config.m_NrxBoostSpeed = 10;
-				g_Config.m_NrxBoostLite = 0;
-				g_Config.m_NrxBoostAuto = g_Config.m_NrxBoostSave = 1;
+				g_Config.m_NrxBoostShotgun = 1;
+				g_Config.m_NrxBoostLead = 5;
+				g_Config.m_NrxBoostPause = 1;
 				g_Config.m_NrxBoostCrowd = 3;
 				g_Config.m_NrxBoostRadius = 5;
 				g_Config.m_NrxBoostCrowdMs = g_Config.m_NrxBoostHammerMs = 2000;
@@ -1019,11 +1001,23 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 					g_Config.m_ClFrozenTeesText = (g_Config.m_ClFrozenTeesText != 2) + 1;
 			}
 		}
-		if(Card(Left, (g_Config.m_ClPlayerIndicator ? 225.0f : 65.0f) + (g_Config.m_ClIndicatorVariableDistance ? 40.0f : 0.0f), "Player Indicator"))
+		const float WarHeight = !g_Config.m_TcWarListIndicator ? 20.0f : g_Config.m_TcWarListIndicatorAll ? 60.0f : 100.0f;
+		if(Card(Left, g_Config.m_ClPlayerIndicator ? 225.0f + WarHeight + (g_Config.m_ClIndicatorVariableDistance ? 40.0f : 0.0f) : 65.0f, "Player Indicator"))
 		{
 			Check(g_Config.m_ClPlayerIndicator, "Enable");
 			if(g_Config.m_ClPlayerIndicator)
 			{
+				Check(g_Config.m_TcWarListIndicator, "Use warlist groups for indicator");
+				if(g_Config.m_TcWarListIndicator)
+				{
+					Check(g_Config.m_TcWarListIndicatorColors, "Use warlist colors");
+					Check(g_Config.m_TcWarListIndicatorAll, "Show all warlist groups");
+					if(!g_Config.m_TcWarListIndicatorAll)
+					{
+						Check(g_Config.m_TcWarListIndicatorEnemy, GameClient()->m_WarList.m_WarTypes[CWarList::ENEMY]->m_aWarName);
+						Check(g_Config.m_TcWarListIndicatorTeam, GameClient()->m_WarList.m_WarTypes[CWarList::TEAM]->m_aWarName);
+					}
+				}
 				Check(g_Config.m_ClIndicatorHideVisibleTees, "Hide visible tees");
 				Check(g_Config.m_ClPlayerIndicatorFreeze, "Only show frozen tees");
 				Check(g_Config.m_ClIndicatorInteam, "Only show in team");
@@ -1682,11 +1676,10 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			Body.HSplitTop(20, &Row, &Body);
 			Ui()->DoLabel(&Row, Localize("Results appear in the F1 console."), 12, TEXTALIGN_ML);
 		}
-		if(Card(Left, 100.0f, "OpenKRX"))
+		if(Card(Left, 80.0f, Nrx ? "NRX" : "OpenKRX"))
 		{
 			Check(g_Config.m_RocketPreserveJump, "Keep manual jump with Rocket Save");
 			Check(g_Config.m_RocketRestoreWeapon, "Restore weapon after Rocket Save");
-			Check(g_Config.m_AvoidDebug, "Record Avoid decisions");
 		}
 	}
 	Scroll.End();

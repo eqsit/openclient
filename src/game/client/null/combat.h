@@ -129,11 +129,17 @@ private:
 	{
 		CBoostPause m_BoostPause;
 		int m_BoostSearchTick = -1;
-		int m_TimingStart = -1;
+		int m_TimingDue = -1;
 		int m_TimingSide = 0;
+		int m_MovementTick = -1;
+		int m_MovementClient = -1;
+		int m_MovementKeys = 0;
+		int m_SteadyTicks = 0;
 		int m_TimingClient = -1;
 		int m_TimingLast = -1;
+		int m_TimingWeapon = -1;
 		float m_TimingAngle = 0;
+		int m_ReturnFrom = -1;
 		int m_BoostReturn = -1;
 		int m_BoostTick = -1;
 		int m_BoostClientId = -1;

@@ -103,7 +103,6 @@ enum
 	PAGE_MISC,
 	PAGE_BINDS,
 	PAGE_DIAGNOSTICS,
-	PAGE_WARLIST,
 	NUM_PAGES,
 };
 
@@ -242,6 +241,7 @@ struct CCardSpec
 	 */
 	int m_DrawerFeature = 0;
 	bool m_ComingSoon = false;
+	int m_ToggleOnValue = 1;
 };
 
 float Lines(int Count)
@@ -330,7 +330,6 @@ void CMenus::RenderSettingsNull(CUIRect MainView)
 		apPageNames[PAGE_MISC] = Localize("Misc");
 		apPageNames[PAGE_BINDS] = Localize("Binds");
 		apPageNames[PAGE_DIAGNOSTICS] = Localize("Diagnostics");
-		apPageNames[PAGE_WARLIST] = Localize("Warlist");
 
 		TabRule.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.10f), IGraphics::CORNER_NONE, 0.0f);
 
@@ -713,15 +712,6 @@ void CMenus::RenderSettingsNull(CUIRect MainView)
 		return Clicked;
 	};
 
-	// The warlist page owns its whole area: three panels with their own scroll lists and
-	// skin rendering, nothing like the card grid the other pages share. Branch before the
-	// card scroll region so none of that machinery ever touches it.
-	if(s_Page == PAGE_WARLIST)
-	{
-		RenderSettingsNullWarlist(MainView);
-		return;
-	}
-
 	static CScrollRegion s_ScrollRegion;
 	CScrollRegionParams ScrollParams;
 	ScrollParams.m_ScrollUnit = 6.0f * LINE_SIZE;
@@ -985,7 +975,7 @@ void CMenus::RenderSettingsNull(CUIRect MainView)
 				Track.HMargin((Track.h - SWITCH_HEIGHT) / 2.0f, &Track);
 
 				if(Ui()->DoButtonLogic(&pCard->m_Toggle, 0, &Track, BUTTONFLAG_LEFT))
-					*Spec.m_pToggle ^= 1;
+					*Spec.m_pToggle = On ? 0 : Spec.m_ToggleOnValue;
 				Style.Switch(Track, On, pCard->m_Switch);
 				if(const char *pHelp = Explain(Spec.m_pToggleName))
 					Ui()->DoToolTip(&pCard->m_Toggle, &Track, pHelp, 260.0f);
@@ -1135,7 +1125,7 @@ void CMenus::RenderSettingsNull(CUIRect MainView)
 	const auto MiscPlace = [&](bool RightSide) -> CUIRect * {
 		return Layout == LAYOUT_SINGLE ? &Column : (RightSide ? &Right : &Left);
 	};
-	static CCard s_Bots, s_Protections, s_Version, s_Identity, s_ModDetector, s_FakeAim, s_Other;
+	static CCard s_Bots, s_Protections, s_Version, s_Identity, s_TClientIdentity, s_ModDetector, s_FakeAim, s_Other;
 	static CCard s_Path, s_Markers, s_Colors, s_AimLines, s_BulletLines, s_StatusHud;
 	static CCard s_Aimbot;
 	static CCard s_Readouts, s_Ring, s_Budget, s_Ads, s_RescueVisuals;
@@ -1310,49 +1300,42 @@ void CMenus::RenderSettingsNull(CUIRect MainView)
 				Ui()->DoLabel(&View, Localize("The tee you are not controlling keeps itself alive using everything above - the same detection, dodging and reflexes. Turn it off for the serial killer, which needs freedom to move."), BLURB_SIZE, TEXTALIGN_TL, Props);
 			});
 		static CCard s_GrenadeBoost;
-		Card(pRight, {.m_pCard = &s_GrenadeBoost, .m_pTitle = Localize("Grenade boost"),
-				      .m_pBlurb = Localize("Hold left or right. Boosts pause while hooked."),
-				      .m_Feature = CNullAuth::FEATURE_DODGING},
-			Lines(15), {"null_grenade_boost", "null_bind_grenade_boost", "null_boost_contacts", "null_boost_speed",
-				"null_boost_auto", "null_boost_save", "null_boost_lite", "null_boost_crowd", "null_boost_radius",
-				"null_boost_crowdms", "null_boost_hookms", "null_boost_hammerms"}, [&](CUIRect View) {
-				const int PreviousMode = g_Config.m_NullGrenadeBoost;
-				Choice(&View, &g_Config.m_NullGrenadeBoost, "null_grenade_boost",
-					{Localize("Off"), Localize("Saves only"), Localize("Whenever safe")});
-				if(PreviousMode && !g_Config.m_NullGrenadeBoost)
-					g_Config.m_NullGrenadeBoostResume = PreviousMode;
-				static CButtonContainer s_BoostReader, s_BoostClear;
-				{
-					CUIRect Row, Label, KeyReader;
-					View.HSplitTop(LINE_SIZE, &Row, &View);
-					View.HSplitTop(LINE_SPACING, nullptr, &View);
-					Row.VSplitRight(90.0f, &Label, &KeyReader);
-					Ui()->DoLabel(&Label, Localize("Toggle key"), 13.0f, TEXTALIGN_ML);
-					const CBindSlot Current(g_Config.m_NullBindGrenadeBoost, KeyModifier::NONE);
-					const auto Result = GameClient()->m_KeyBinder.DoKeyReader(&s_BoostReader, &s_BoostClear, &KeyReader, Current, false);
-					if(!Result.m_Aborted && Result.m_Bind != Current)
-						g_Config.m_NullBindGrenadeBoost = Result.m_Bind.m_Key;
-				}
+		const bool ShowPause = g_Config.m_NullBoostPause != 0;
+		Card(pRight, {.m_pCard = &s_GrenadeBoost, .m_pTitle = Localize("Auto weapon boost"),
+				      .m_pBlurb = Localize("Hold left or right to choose the boost direction."),
+				      .m_pToggle = &g_Config.m_NullGrenadeBoost, .m_pToggleName = "null_grenade_boost",
+				      .m_pBadge = "BETA",
+				      .m_Feature = CNullAuth::FEATURE_DODGING, .m_ToggleOnValue = 2},
+			Lines(ShowPause ? 10 : 5), {"null_boost_shotgun", "null_boost_lead", "null_grenade_boost", "null_boost_speed",
+				"null_boost_pause", "null_boost_crowd", "null_boost_radius", "null_boost_crowdms", "null_boost_hookms", "null_boost_hammerms"}, [&](CUIRect View) {
 				const auto Hint = [&](const char *pText) {
 					CUIRect Row;
 					View.HSplitTop(LINE_SIZE, &Row, &View);
 					View.HSplitTop(LINE_SPACING, nullptr, &View);
 					Ui()->DoLabel(&Row, pText, BLURB_SIZE, TEXTALIGN_ML);
 				};
-				Hint(Localize("Push off"));
-				Choice(&View, &g_Config.m_NullBoostContacts, "null_boost_contacts",
-					{Localize("Surfaces"), Localize("+ Slow tees"), Localize("Any object")});
-				Slider(&View, &g_Config.m_NullBoostSpeed, "null_boost_speed", Localize("Tee speed from"), 0, 30, "");
+				CUIRect Weapons;
+				View.HSplitTop(LINE_SIZE, &Weapons, &View);
+				RenderBoostWeapons(Weapons, g_Config.m_NullBoostShotgun);
+				View.HSplitTop(LINE_SPACING, nullptr, &View);
+
+				CUIRect BoostRow;
+				View.HSplitTop(LINE_SIZE, &BoostRow, &View);
+				RenderBoostSlider(BoostRow, g_Config.m_NullBoostSpeed, false);
+				View.HSplitTop(LINE_SPACING, nullptr, &View);
 				Hint(Localize("Boost when your tee reaches this speed. 0 = from rest."));
-				CheckBox(&View, &g_Config.m_NullBoostAuto, "null_boost_auto", Localize("Switch to grenades and back"));
-				CheckBox(&View, &g_Config.m_NullBoostSave, "null_boost_save", Localize("Improve rescue angles"));
-				CheckBox(&View, &g_Config.m_NullBoostLite, "null_boost_lite", Localize("Lightweight search (CPU)"));
-				Hint(Localize("May miss boosts or give less speed."));
-				Slider(&View, &g_Config.m_NullBoostCrowd, "null_boost_crowd", Localize("Crowd size"), 0, 10, "");
-				Slider(&View, &g_Config.m_NullBoostRadius, "null_boost_radius", Localize("Radius (tiles)"), 1, 12, "");
-				Slider(&View, &g_Config.m_NullBoostCrowdMs, "null_boost_crowdms", Localize("After crowd (ms)"), 0, 5000, "");
-				Slider(&View, &g_Config.m_NullBoostHookMs, "null_boost_hookms", Localize("After hook (ms)"), 0, 5000, "");
-				Slider(&View, &g_Config.m_NullBoostHammerMs, "null_boost_hammerms", Localize("After hit (ms)"), 0, 5000, "");
+				View.HSplitTop(LINE_SIZE, &BoostRow, &View);
+				RenderBoostSlider(BoostRow, g_Config.m_NullBoostLead, true);
+				View.HSplitTop(LINE_SPACING, nullptr, &View);
+				CheckBox(&View, &g_Config.m_NullBoostPause, "null_boost_pause", Localize("Disable in combat/crowds"));
+				if(ShowPause)
+				{
+					Slider(&View, &g_Config.m_NullBoostCrowd, "null_boost_crowd", Localize("Crowd size"), 0, 10, "");
+					Slider(&View, &g_Config.m_NullBoostRadius, "null_boost_radius", Localize("Radius (tiles)"), 1, 12, "");
+					Slider(&View, &g_Config.m_NullBoostCrowdMs, "null_boost_crowdms", Localize("After crowd (ms)"), 0, 5000, "");
+					Slider(&View, &g_Config.m_NullBoostHookMs, "null_boost_hookms", Localize("After hook (ms)"), 0, 5000, "");
+					Slider(&View, &g_Config.m_NullBoostHammerMs, "null_boost_hammerms", Localize("After hit (ms)"), 0, 5000, "");
+				}
 			});
 
 		Card(pRight, {.m_pCard = &s_DummyLaserUnfreeze, .m_pTitle = Localize("Dummy laser auto unfreeze"),
@@ -2032,14 +2015,6 @@ void CMenus::RenderSettingsNull(CUIRect MainView)
 				});
 		}
 
-		Card(MiscPlace(true), {.m_pCard = &s_Identity, .m_pTitle = Localize("Server identity"),
-				      .m_pBlurb = Localize("Changes the client information sent at the next 0.6 connection."),
-				      .m_Plain = true, .m_Feature = CNullAuth::FEATURE_VERSIONSPOOF},
-			Lines(2), {"null_identity_profile"}, [&](CUIRect View) {
-				Choice(&View, &g_Config.m_NullIdentityProfile, "null_identity_profile", {Localize("Current"), "DDNet", "TClient"});
-				Choice(&View, &g_Config.m_NullIdentityProfile, "null_identity_profile", {"BestClient", Localize("Rotate on reconnect")}, 3);
-			});
-
 		Card(MiscPlace(true), {.m_pCard = &s_Version, .m_pTitle = Localize("Version spoofing"),
 				      .m_pBlurb = Localize("Custom version sent when Server identity is set to Current."),
 				      .m_pToggle = &g_Config.m_NullVersionSpoof, .m_pToggleName = "null_version_spoof",
@@ -2055,6 +2030,20 @@ void CMenus::RenderSettingsNull(CUIRect MainView)
 					Localize("DDNet, no build hash"));
 				Slider(&View, &g_Config.m_NullVersionNum, "null_version_num", Localize("Version number"), 0, 100000, "");
 			});
+
+		Card(MiscPlace(true), {.m_pCard = &s_Identity, .m_pTitle = Localize("Server identity"),
+				      .m_pBlurb = Localize("Changes the client information sent at the next 0.6 connection."),
+				      .m_Plain = true, .m_Feature = CNullAuth::FEATURE_VERSIONSPOOF},
+			Lines(2), {"null_identity_profile"}, [&](CUIRect View) {
+				Choice(&View, &g_Config.m_NullIdentityProfile, "null_identity_profile", {Localize("Current"), "DDNet", "TClient"});
+				Choice(&View, &g_Config.m_NullIdentityProfile, "null_identity_profile", {"BestClient", Localize("Rotate on reconnect")}, 3);
+			});
+
+		Card(MiscPlace(true), {.m_pCard = &s_TClientIdentity, .m_pTitle = Localize("Send TClient identity"),
+				      .m_pBlurb = Localize("Send a TClient announcement when Server identity is Current."),
+				      .m_pToggle = &g_Config.m_NullTClientIdentity, .m_pToggleName = "null_tclient_identity",
+				      .m_Feature = CNullAuth::FEATURE_VERSIONSPOOF},
+			0, {"null_tclient_identity"}, [&](CUIRect) {});
 
 		Card(MiscPlace(true), {&s_Protections, Localize("Protections"),
 				      Localize("What this client reports about itself to a server."),
@@ -2393,280 +2382,6 @@ void CMenus::RenderSettingsNull(CUIRect MainView)
 	s_ScrollRegion.AddRect(Tail);
 
 	s_ScrollRegion.End();
-}
-
-void CMenus::RenderSettingsNullWarlist(CUIRect MainView)
-{
-	CNullWarlist &Warlist = GameClient()->NullWarlist();
-
-	constexpr float HEADER = 24.0f;
-	constexpr float ROW = 26.0f;
-	constexpr float GAP = 8.0f;
-	const ColorRGBA PanelBg(1.0f, 1.0f, 1.0f, 0.03f);
-	const ColorRGBA RowHot(1.0f, 1.0f, 1.0f, 0.06f);
-	const ColorRGBA RowSel(0.16f, 0.59f, 1.0f, 0.16f);
-
-	// The selected category, held across frames and clamped every frame so a delete or a
-	// reload can never leave it pointing past the end of the book.
-	static int s_Selected = 0;
-	if(s_Selected < 0 || s_Selected >= Warlist.NumCategories())
-		s_Selected = Warlist.WarIndex();
-
-	// Three panels: the categories, the selected one's members, and the players on the
-	// server right now. Left narrow, the other two share the rest.
-	CUIRect Left, Rest, Middle, Right;
-	MainView.VSplitLeft(MainView.w * 0.30f, &Left, &Rest);
-	Rest.VSplitLeft(GAP, nullptr, &Rest);
-	Rest.VSplitRight(Rest.w * 0.5f, &Middle, &Right);
-	Middle.VSplitRight(GAP, &Middle, nullptr);
-
-	const auto Panel = [&](CUIRect Rect, const char *pTitle) -> CUIRect {
-		Rect.Draw(PanelBg, IGraphics::CORNER_ALL, 6.0f);
-		CUIRect Head, Body;
-		Rect.HSplitTop(HEADER, &Head, &Body);
-		Head.VMargin(8.0f, &Head);
-		SLabelProperties Props;
-		Props.SetColor(ColorRGBA(1.0f, 1.0f, 1.0f, 0.8f));
-		Ui()->DoLabel(&Head, pTitle, 13.0f, TEXTALIGN_ML, Props);
-		Body.Margin(6.0f, &Body);
-		return Body;
-	};
-
-	// ------------------------------------------------------------- categories --
-	{
-		CUIRect Body = Panel(Left, Localize("Categories"));
-
-		// The maker at the top: a name box and a button, so a new category is one line.
-		CUIRect Maker, NewBtn;
-		Body.HSplitTop(ROW, &Maker, &Body);
-		Body.HSplitTop(GAP, nullptr, &Body);
-		Maker.VSplitRight(64.0f, &Maker, &NewBtn);
-		Maker.VSplitRight(6.0f, &Maker, nullptr);
-
-		static char s_aNewName[CNullWarlist::MAX_NAME_LEN] = "";
-		static CLineInput s_NewInput(s_aNewName, sizeof(s_aNewName));
-		s_NewInput.SetEmptyText(Localize("New category"));
-		Ui()->DoEditBox(&s_NewInput, &Maker, 12.0f);
-
-		static CButtonContainer s_NewBtn;
-		if(DoButton_Menu(&s_NewBtn, Localize("Add"), 0, &NewBtn) && s_aNewName[0] != '\0')
-		{
-			const int Made = Warlist.CreateCategory(s_aNewName);
-			if(Made >= 0)
-				s_Selected = Made;
-			s_NewInput.Set("");
-		}
-
-		// The actions on the selected category sit at the BOTTOM, split off before the list
-		// so the list gets whatever height is left and scrolls inside it. HSplitBottom keeps
-		// the remaining top in the first out-param and hands the cut piece to the second - so
-		// Body stays the list area and the button/line take one row each off the bottom.
-		CUIRect ColorLine, DeleteBtn;
-		Body.HSplitBottom(ROW, &Body, &DeleteBtn);
-		Body.HSplitBottom(GAP, &Body, nullptr);
-		Body.HSplitBottom(ROW, &Body, &ColorLine);
-		Body.HSplitBottom(GAP, &Body, nullptr);
-
-		// The colour picker works on a config-style HSL int, so the category's colour is
-		// packed into one each frame, handed to the picker, and written back on any change.
-		const CNullWarlist::SCategory *pSel = Warlist.Category(s_Selected);
-		if(pSel != nullptr)
-		{
-			unsigned Packed = color_cast<ColorHSLA>(pSel->m_Color).Pack(false);
-			const unsigned Before = Packed;
-			static CButtonContainer s_ColorReset;
-			DoLine_ColorPicker(&s_ColorReset, ROW, 13.0f, 0.0f, &ColorLine, Localize("Category color"),
-				&Packed, ColorRGBA(0.9f, 0.22f, 0.22f), false);
-			if(Packed != Before)
-				Warlist.SetColor(s_Selected, color_cast<ColorRGBA>(ColorHSLA(Packed)));
-
-			static CButtonContainer s_DeleteBtn;
-			if(pSel->m_Builtin)
-			{
-				DeleteBtn.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.03f), IGraphics::CORNER_ALL, 4.0f);
-				SLabelProperties Props;
-				Props.SetColor(ColorRGBA(1.0f, 1.0f, 1.0f, 0.35f));
-				Ui()->DoLabel(&DeleteBtn, Localize("war is permanent"), 11.0f, TEXTALIGN_MC, Props);
-			}
-			else if(DoButton_Menu(&s_DeleteBtn, Localize("Delete category"), 0, &DeleteBtn))
-			{
-				Warlist.DeleteCategory(s_Selected);
-				s_Selected = Warlist.WarIndex();
-			}
-		}
-
-		// The list of categories, each a clickable row: colour swatch, name, member count.
-		static CButtonContainer s_aCatIds[CNullWarlist::MAX_CATEGORIES];
-		static CScrollRegion s_CatScroll;
-		CScrollRegionParams Params;
-		Params.m_ScrollUnit = 3.0f * ROW;
-		Ui()->ClipEnable(&Body);
-		s_CatScroll.Begin(&Body, &Params);
-		for(int i = 0; i < Warlist.NumCategories() && i < CNullWarlist::MAX_CATEGORIES; i++)
-		{
-			const CNullWarlist::SCategory *pCat = Warlist.Category(i);
-			CUIRect Row;
-			Body.HSplitTop(ROW, &Row, &Body);
-			Body.HSplitTop(2.0f, nullptr, &Body);
-			if(!s_CatScroll.AddRect(Row))
-				continue;
-
-			if(Ui()->DoButtonLogic(&s_aCatIds[i], 0, &Row, BUTTONFLAG_LEFT))
-				s_Selected = i;
-			if(i == s_Selected)
-				Row.Draw(RowSel, IGraphics::CORNER_ALL, 4.0f);
-			else if(Ui()->HotItem() == &s_aCatIds[i])
-				Row.Draw(RowHot, IGraphics::CORNER_ALL, 4.0f);
-
-			CUIRect Swatch, Name;
-			Row.VSplitLeft(ROW, &Swatch, &Name);
-			Swatch.Margin(6.0f, &Swatch);
-			Swatch.Draw(pCat->m_Color, IGraphics::CORNER_ALL, 3.0f);
-
-			char aName[64];
-			str_format(aName, sizeof(aName), "%s  (%d)", pCat->m_Name.c_str(), (int)pCat->m_vMembers.size());
-			Ui()->DoLabel(&Name, aName, 12.0f, TEXTALIGN_ML, SLabelProperties());
-		}
-		s_CatScroll.End();
-		Ui()->ClipDisable();
-	}
-
-	// ---------------------------------------------------------------- members --
-	{
-		const CNullWarlist::SCategory *pSel = Warlist.Category(s_Selected);
-		char aTitle[80];
-		str_format(aTitle, sizeof(aTitle), Localize("Members of '%s'"), pSel != nullptr ? pSel->m_Name.c_str() : "");
-		CUIRect Body = Panel(Middle, aTitle);
-
-		static CButtonContainer s_aDelIds[MAX_CLIENTS];
-		static CScrollRegion s_MemberScroll;
-		CScrollRegionParams Params;
-		Params.m_ScrollUnit = 3.0f * ROW;
-		Ui()->ClipEnable(&Body);
-		s_MemberScroll.Begin(&Body, &Params);
-		const int Count = pSel != nullptr ? (int)pSel->m_vMembers.size() : 0;
-		if(Count == 0)
-		{
-			CUIRect Row;
-			Body.HSplitTop(ROW, &Row, &Body);
-			if(s_MemberScroll.AddRect(Row))
-			{
-				SLabelProperties Props;
-				Props.SetColor(ColorRGBA(1.0f, 1.0f, 1.0f, 0.35f));
-				Ui()->DoLabel(&Row, Localize("No one here yet"), 11.0f, TEXTALIGN_MC, Props);
-			}
-		}
-		for(int i = 0; i < Count; i++)
-		{
-			CUIRect Row;
-			Body.HSplitTop(ROW, &Row, &Body);
-			Body.HSplitTop(2.0f, nullptr, &Body);
-			if(!s_MemberScroll.AddRect(Row))
-				continue;
-			if(Ui()->HotItem() == &s_aDelIds[i % MAX_CLIENTS])
-				Row.Draw(RowHot, IGraphics::CORNER_ALL, 4.0f);
-
-			CUIRect Name, Del;
-			Row.VSplitRight(ROW, &Name, &Del);
-			SLabelProperties Props;
-			Props.SetColor(pSel->m_Color);
-			Name.VSplitLeft(6.0f, nullptr, &Name);
-			Ui()->DoLabel(&Name, pSel->m_vMembers[i].c_str(), 12.0f, TEXTALIGN_ML, Props);
-
-			Del.Margin(4.0f, &Del);
-			if(Ui()->DoButtonLogic(&s_aDelIds[i % MAX_CLIENTS], 0, &Del, BUTTONFLAG_LEFT))
-			{
-				Warlist.RemoveMember(s_Selected, pSel->m_vMembers[i].c_str());
-				break; // the vector just changed; stop touching it this frame
-			}
-			SLabelProperties XProps;
-			XProps.SetColor(ColorRGBA(1.0f, 0.5f, 0.5f, Ui()->HotItem() == &s_aDelIds[i % MAX_CLIENTS] ? 1.0f : 0.7f));
-			Ui()->DoLabel(&Del, "x", 14.0f, TEXTALIGN_MC, XProps);
-		}
-		s_MemberScroll.End();
-		Ui()->ClipDisable();
-	}
-
-	// ---------------------------------------------------------------- players --
-	{
-		CUIRect Body = Panel(Right, Localize("Players"));
-
-		static CButtonContainer s_aPlayerIds[MAX_CLIENTS];
-		static CScrollRegion s_PlayerScroll;
-		CScrollRegionParams Params;
-		Params.m_ScrollUnit = 3.0f * ROW;
-		Ui()->ClipEnable(&Body);
-		s_PlayerScroll.Begin(&Body, &Params);
-
-		const CNullWarlist::SCategory *pSelCat = Warlist.Category(s_Selected);
-		const ColorRGBA SelColor = pSelCat != nullptr ? pSelCat->m_Color : ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f);
-		const int LocalId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
-		const int DummyId = GameClient()->m_aLocalIds[1 - g_Config.m_ClDummy];
-		int Shown = 0;
-		for(int i = 0; i < MAX_CLIENTS; i++)
-		{
-			const CGameClient::CClientData &ClientData = GameClient()->m_aClients[i];
-			if(!ClientData.m_Active || i == LocalId || i == DummyId || ClientData.m_aName[0] == '\0')
-				continue;
-			Shown++;
-
-			CUIRect Row;
-			Body.HSplitTop(ROW + 4.0f, &Row, &Body);
-			Body.HSplitTop(2.0f, nullptr, &Body);
-			if(!s_PlayerScroll.AddRect(Row))
-				continue;
-
-			const bool Member = Warlist.IsMember(s_Selected, ClientData.m_aName);
-			if(Ui()->DoButtonLogic(&s_aPlayerIds[i], 0, &Row, BUTTONFLAG_LEFT))
-			{
-				// One click toggles this player in the selected category.
-				if(Member)
-					Warlist.RemoveMember(s_Selected, ClientData.m_aName);
-				else
-					Warlist.AddMember(s_Selected, ClientData.m_aName);
-			}
-			if(Ui()->HotItem() == &s_aPlayerIds[i])
-				Row.Draw(RowHot, IGraphics::CORNER_ALL, 4.0f);
-
-			// The skin, drawn like the scoreboard does, then the name beside it.
-			CTeeRenderInfo TeeInfo = ClientData.m_RenderInfo;
-			TeeInfo.m_Size = ROW;
-			vec2 OffsetToMid;
-			CRenderTools::GetRenderTeeOffsetToRenderedTee(CAnimState::GetIdle(), &TeeInfo, OffsetToMid);
-			const vec2 TeePos = vec2(Row.x + 18.0f, Row.y + Row.h / 2.0f + OffsetToMid.y);
-			RenderTools()->RenderTee(CAnimState::GetIdle(), &TeeInfo, EMOTE_NORMAL, vec2(1.0f, 0.0f), TeePos);
-
-			CUIRect Name = Row;
-			Name.VSplitLeft(ROW + 8.0f, nullptr, &Name);
-			ColorRGBA NameColor(1.0f, 1.0f, 1.0f, 0.9f);
-			Warlist.ColorForName(ClientData.m_aName, &NameColor);
-			SLabelProperties Props;
-			Props.SetColor(NameColor);
-			Ui()->DoLabel(&Name, ClientData.m_aName, 12.0f, TEXTALIGN_ML, Props);
-
-			if(Member)
-			{
-				CUIRect Tick;
-				Row.VSplitRight(ROW, nullptr, &Tick);
-				SLabelProperties TickProps;
-				TickProps.SetColor(SelColor);
-				Ui()->DoLabel(&Tick, "\xE2\x9C\x93", 13.0f, TEXTALIGN_MC, TickProps);
-			}
-		}
-		if(Shown == 0)
-		{
-			CUIRect Row;
-			Body.HSplitTop(ROW, &Row, &Body);
-			if(s_PlayerScroll.AddRect(Row))
-			{
-				SLabelProperties Props;
-				Props.SetColor(ColorRGBA(1.0f, 1.0f, 1.0f, 0.35f));
-				Ui()->DoLabel(&Row, Localize("Join a server to see players"), 11.0f, TEXTALIGN_MC, Props);
-			}
-		}
-		s_PlayerScroll.End();
-		Ui()->ClipDisable();
-	}
 }
 
 void CMenus::ResetSettingsNull()

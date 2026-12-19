@@ -857,12 +857,8 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 				{
 					NameColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClAuthedPlayerColor));
 				}
-				if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
-				{
-					ColorRGBA WarColor;
-					if(GameClient()->NullWarlist().ColorForName(ClientData.m_aName, &WarColor))
-						NameColor = WarColor.WithAlpha(NameColor.a);
-				}
+				if(g_Config.m_TcWarList && g_Config.m_TcWarListScoreboard && GameClient()->m_WarList.GetNameWar(pInfo->m_ClientId))
+					NameColor = GameClient()->m_WarList.GetNameplateColor(pInfo->m_ClientId).WithAlpha(NameColor.a);
 				float PrefixWidth = 0;
 				if((OpenKrx::KrxProfileActive() && g_Config.m_KrxModDetector))
 				{
@@ -894,6 +890,8 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 				{
 					ClanColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClSameClanColor));
 				}
+				if(g_Config.m_TcWarList && g_Config.m_TcWarListScoreboard && GameClient()->m_WarList.GetClanWar(pInfo->m_ClientId))
+					ClanColor = GameClient()->m_WarList.GetClanColor(pInfo->m_ClientId).WithAlpha(ClanColor.a);
 				Player.m_Clan.Update(TextRender(), ClientData.m_aClan, FontSize, ClanLength, TEXTFLAG_RENDER | TEXTFLAG_ELLIPSIS_AT_END);
 				Player.m_Clan.Render(TextRender(), vec2(ClanOffset + (ClanLength - std::min(Player.m_Clan.Width(), ClanLength)) / 2.0f, TextY), ClanColor);
 			}

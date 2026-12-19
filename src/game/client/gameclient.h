@@ -41,7 +41,7 @@
 #include "null/profiles.h"
 #include "null/serial.h"
 #include "null/style.h"
-#include "null/warlist.h"
+#include "components/warlist.h"
 #include <game/client/krx/aimbot.h>
 #include <game/client/krx/worker_pool.h>
 #include <game/client/krx/bots.h>
@@ -251,12 +251,9 @@ public:
 	CFlyMode m_FlyMode;
 	CNullBinds m_NullBinds;
 	CNullStyle m_NullStyle;
-	CNullWarlist m_NullWarlist; // categories of players you are fighting; recolours their names
+	CWarList m_WarList;
 	CNullAfk m_NullAfk; // marks idle players so the heavy per-player thinking can skip them
 	CNullHud m_NullHud; // draws the on-screen panel of which Null features are active
-	CNullWarlist m_NrxWarlist;
-	CNullWarlist &NullWarlist();
-	const CNullWarlist &NullWarlist() const;
 	bool NrxNullFlyActive() const;
 	bool NrxAimPreservesSafety(const CNetObj_PlayerInput &Base, const CNetObj_PlayerInput &Aimed, int Slot);
 	bool ApplyNullInput(CNetObj_PlayerInput &Input, int Slot, bool &Boosted);
@@ -338,6 +335,7 @@ private:
 
 	char m_aDDNetVersionStr[64];
 	int m_ServerIdentityProfile = 0;
+	bool m_SendTClientIdentity = false;
 	int m_LastRotatingIdentity = 0;
 
 	static void ConTeam(IConsole::IResult *pResult, void *pUserData);
@@ -762,6 +760,7 @@ public:
 	const char *DDNetVersionStr() const override;
 	void PrepareServerIdentity(unsigned Seed) override;
 	int ServerIdentityProfile() const override;
+	bool SendTClientIdentity() const override { return m_SendTClientIdentity; }
 	int ClientVersion7() const override;
 
 	void DoTeamChangeMessage7(const char *pName, int ClientId, int Team, const char *pPrefix = "");

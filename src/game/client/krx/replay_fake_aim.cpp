@@ -56,7 +56,7 @@ namespace OpenKrx
 			PLAYBACK,
 		};
 
-		bool ValidateSuffix(const CReplay &Replay, const CGameWorld &Initial, const std::array<int, 2> &aIds, size_t Begin, bool ReportMismatch = false, const CFrameEdits &aEdits = {}, CCollision *pCollision = nullptr, EValidationScope Scope = EValidationScope::ALL_TRACKS)
+		bool ValidateSuffix(const CReplay &Replay, const CGameWorld &Initial, const std::array<int, 2> &aIds, size_t Begin, const CFrameEdits &aEdits = {}, CCollision *pCollision = nullptr, EValidationScope Scope = EValidationScope::ALL_TRACKS)
 		{
 			CGameWorld World;
 			World.CopyWorldIsolated(&Initial);
@@ -77,12 +77,6 @@ namespace OpenKrx
 						const auto *pCharacter = World.GetCharacterById(aIds[Slot]);
 						if(!pCharacter || pCharacter->Core()->m_Pos != Replay.m_aFrames[Slot][I].m_Position)
 						{
-							if(ReportMismatch && g_Config.m_AvoidDebug)
-							{
-								const vec2 Expected = Replay.m_aFrames[Slot][I].m_Position;
-								const vec2 Actual = pCharacter ? pCharacter->Core()->m_Pos : vec2(0, 0);
-								dbg_msg("tas-validate", "source mismatch frame=%zu slot=%d id=%d actual=%.6f,%.6f expected=%.6f,%.6f", I, Slot, aIds[Slot], Actual.x, Actual.y, Expected.x, Expected.y);
-							}
 							return false;
 						}
 					}
@@ -93,7 +87,7 @@ namespace OpenKrx
 
 	bool ValidateReplayPositions(const CReplay &Replay, const CGameWorld &Initial, const std::array<int, 2> &aIds)
 	{
-		return !Replay.m_aFrames[0].empty() && ValidateSuffix(Replay, Initial, aIds, 0, true, {}, nullptr, EValidationScope::PLAYBACK);
+		return !Replay.m_aFrames[0].empty() && ValidateSuffix(Replay, Initial, aIds, 0, {}, nullptr, EValidationScope::PLAYBACK);
 	}
 
 	bool RemoveReplayUselessMoves(CReplay &Replay, const CGameWorld &Initial, const std::array<int, 2> &aIds, IEngine *pEngine)
@@ -126,27 +120,27 @@ namespace OpenKrx
 					bool FirstOk = false;
 					auto pFirstJob = std::make_shared<CWorkerTask>([&] {
 						auto pCollision = World.Collision()->CreateSynchronousPredictionCopy();
-						FirstOk = ValidateSuffix(Edited, World, aIds, Frame, false, {aEdits[0], std::nullopt}, pCollision.get());
+						FirstOk = ValidateSuffix(Edited, World, aIds, Frame, {aEdits[0], std::nullopt}, pCollision.get());
 					});
 					auto FirstJob = pFirstJob->Result();
 					pEngine->AddJob(pFirstJob);
 					// Test the pair concurrently with Track 0. If Track 0
 					// fails, validate Track 1 alone before committing it.
 					auto pCollision = World.Collision()->CreateSynchronousPredictionCopy();
-					const bool PairOk = ValidateSuffix(Edited, World, aIds, Frame, false, aEdits, pCollision.get());
+					const bool PairOk = ValidateSuffix(Edited, World, aIds, Frame, aEdits, pCollision.get());
 					// Finish on this thread if the pool has not picked up the job.
 					pFirstJob->RunInline();
 					FirstJob.get();
 					if(!FirstOk)
 						aEdits[0].reset();
-					if(!(FirstOk ? PairOk : ValidateSuffix(Edited, World, aIds, Frame, false, aEdits)))
+					if(!(FirstOk ? PairOk : ValidateSuffix(Edited, World, aIds, Frame, aEdits)))
 						aEdits[1].reset();
 				}
 				else
 				{
-					if(aEdits[0] && !ValidateSuffix(Edited, World, aIds, Frame, false, {aEdits[0], std::nullopt}))
+					if(aEdits[0] && !ValidateSuffix(Edited, World, aIds, Frame, {aEdits[0], std::nullopt}))
 						aEdits[0].reset();
-					if(aEdits[1] && !ValidateSuffix(Edited, World, aIds, Frame, false, aEdits))
+					if(aEdits[1] && !ValidateSuffix(Edited, World, aIds, Frame, aEdits))
 						aEdits[1].reset();
 				}
 				for(int Track = 0; Track < 2; ++Track)
@@ -172,7 +166,7 @@ namespace OpenKrx
 	{
 		if(Replay.m_aFrames[0].empty())
 			return false;
-		if(!ValidateSuffix(Replay, Initial, aIds, 0, true))
+		if(!ValidateSuffix(Replay, Initial, aIds, 0))
 			return false;
 		// The native port retains atomic commit and isolated initial snapshots.
 		CReplay Modified = Replay;
@@ -211,7 +205,7 @@ namespace OpenKrx
 				// Both slots read the same replay. An independent result may
 				// change when composed with the other slot, so check the pair.
 				bool FirstOk = false;
-				const auto First = [&] { FirstOk = ValidateSuffix(Modified, World, aIds, I, false, {aEdits[0], std::nullopt}, pOtherCollision.get()); };
+				const auto First = [&] { FirstOk = ValidateSuffix(Modified, World, aIds, I, {aEdits[0], std::nullopt}, pOtherCollision.get()); };
 				std::future<void> FirstJob;
 				if(pEngine && pEngine->JobThreadCount() > 1)
 				{
@@ -221,15 +215,15 @@ namespace OpenKrx
 				}
 				else
 					First();
-				const bool SecondOk = ValidateSuffix(Modified, World, aIds, I, false, {std::nullopt, aEdits[1]});
+				const bool SecondOk = ValidateSuffix(Modified, World, aIds, I, {std::nullopt, aEdits[1]});
 				if(FirstJob.valid())
 					FirstJob.get();
 				if(!FirstOk)
 					aEdits[0].reset();
-				if(!SecondOk || (FirstOk && !ValidateSuffix(Modified, World, aIds, I, false, aEdits)))
+				if(!SecondOk || (FirstOk && !ValidateSuffix(Modified, World, aIds, I, aEdits)))
 					aEdits[1].reset();
 			}
-			else if((aEdits[0] || aEdits[1]) && !ValidateSuffix(Modified, World, aIds, I, false, aEdits))
+			else if((aEdits[0] || aEdits[1]) && !ValidateSuffix(Modified, World, aIds, I, aEdits))
 				aEdits = {};
 			for(int Slot = 0; Slot < 2; ++Slot)
 				if(aEdits[Slot])

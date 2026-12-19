@@ -557,8 +557,6 @@ namespace OpenKrx
 			if(Confirmed)
 			{
 				m_ConfirmedGrenadeTick = AttackTick;
-				if(g_Config.m_AvoidDebug)
-					dbg_msg("rocket-save", "confirmed grenade cid=%d attack_tick=%d", ClientId, AttackTick);
 			}
 			m_WeaponRestore.ObserveKrx(pCharacter->GetActiveWeapon(), Confirmed);
 			if(m_WeaponRestore.Weapon() < 0)
@@ -610,8 +608,6 @@ namespace OpenKrx
 				if(Safe && m_WeaponRestore.NeedsSafeExit())
 				{
 					m_WeaponRestore.OnSafeWithoutShot();
-					if(g_Config.m_AvoidDebug)
-						dbg_msg("rocket-save", "restore after safe cancellation cid=%d attack_tick=%d", ClientId, pCharacter->GetAttackTick());
 				}
 			}
 			const int Wanted = m_WeaponRestore.KrxWantedWeapon(Safe);
@@ -620,9 +616,6 @@ namespace OpenKrx
 				// A queued return can beat a later reselect of the already-active
 				// grenade. Only ask to return on a safe, idle input.
 				Restored.m_WantedWeapon = Wanted;
-				if(g_Config.m_AvoidDebug && Input.m_WantedWeapon != Wanted)
-					dbg_msg("rocket-save", "restore weapon=%d cid=%d attack_tick=%d reload=%d", Wanted - 1,
-						ClientId, pCharacter->GetAttackTick(), pCharacter->DiagnosticReloadTimer());
 			}
 		}
 		return Restored;
@@ -668,7 +661,6 @@ namespace OpenKrx
 			return Input;
 		CGameWorld Snapshot;
 		PrepareRocketWorld(pGameClient, Snapshot);
-		const auto Start = std::chrono::steady_clock::now();
 		thread_local std::mt19937 Generator(std::random_device{}());
 		const auto ImmediateSwitch = CanFire ? ImmediateWeaponSwitch(*pGameClient, ClientId, Input, WEAPON_GRENADE) : std::nullopt;
 		const int ReleaseModulo = ImmediateSwitch ? 1 : std::uniform_int_distribution<int>(1, 5)(Generator);
@@ -706,20 +698,6 @@ namespace OpenKrx
 		}
 		DefensiveIntent |= Decision.m_Triggered || Decision.m_Fired || Decision.m_KeptManualJump ||
 				   Decision.m_Input.m_WantedWeapon != Input.m_WantedWeapon;
-		const auto Micros = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Start).count();
-		if(g_Config.m_AvoidDebug && (Decision.m_Triggered || Decision.m_KeptManualJump || ManualJump || Micros > 20000))
-		{
-			const auto *pLocal = Source.GetCharacterById(ClientId);
-			dbg_msg("rocket-save", "cid=%d tick=%d pos=%.0f,%.0f trigger=%d fired=%d baseline=%d best=%d hook=%d fire=%d->%d aim=%d,%d->%d,%d weapon=%d wanted=%d took=%lldus manual_jump=%d jump=%d->%d kept_jump=%d no_shot_jump_life=%d issued_press=%d reload=%d attack_tick=%d immediate_switch=%d next_weapon=%d prev_weapon=%d",
-				ClientId, Source.GameTick(), pLocal->m_Pos.x, pLocal->m_Pos.y,
-				Decision.m_Triggered, Decision.m_Fired, Decision.m_BaselineLife, Decision.m_BestLife,
-				Input.m_Hook, Input.m_Fire, Decision.m_Input.m_Fire, Input.m_TargetX, Input.m_TargetY,
-				Decision.m_Input.m_TargetX, Decision.m_Input.m_TargetY, pLocal->GetActiveWeapon(),
-				Decision.m_Input.m_WantedWeapon, (long long)Micros, ManualJump,
-				Input.m_Jump, Decision.m_Input.m_Jump, Decision.m_KeptManualJump, Decision.m_ManualJumpLife,
-				Decision.m_Fired, pLocal->DiagnosticReloadTimer(), pLocal->GetAttackTick(), Decision.m_Fired && ImmediateSwitch.has_value(),
-				Decision.m_Input.m_NextWeapon, Decision.m_Input.m_PrevWeapon);
-		}
 		if(Decision.m_Fired)
 		{
 			m_GeneratedFire = Decision.m_Input.m_Fire;

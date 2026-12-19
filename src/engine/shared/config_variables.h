@@ -763,9 +763,21 @@ MACRO_CONFIG_INT(AvoidDrawAimbot, krx_drawavoidaimbot, 0, 0, 1, CFGFLAG_CLIENT |
 MACRO_CONFIG_INT(KrxAvoidDefaultsVersion, krx_avoid_defaults_version, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "OpenClient Avoid settings migration version")
 MACRO_CONFIG_INT(AvoidDrawPath, krx_drawavoidpath, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Avoid freeze esp path on/off")
 // OpenKRX-only diagnostics, not a KRX variable.
-MACRO_CONFIG_INT(AvoidDebug, openkrx_avoid_debug, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Record detailed Avoid decisions; save freeze reports to dumps/openkrx-avoid (manual: openkrx_avoid_dump)")
 MACRO_CONFIG_INT(AvoidApply, openkrx_avoid_apply, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Legacy compatibility setting; both values use recovered KRX SnapInput ordering")
 MACRO_CONFIG_INT(KrxGrenadeSaver, krx_grenadesaver, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Auto grenade save on/off")
+MACRO_CONFIG_INT(TcWarList, tc_warlist, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Toggles war list visuals")
+MACRO_CONFIG_INT(TcWarListShowClan, tc_warlist_show_clan_if_war, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show clan in nameplate if there is a war")
+MACRO_CONFIG_INT(TcWarListReason, tc_warlist_reason, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show war reason")
+MACRO_CONFIG_INT(TcWarListChat, tc_warlist_chat, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show war colors in chat")
+MACRO_CONFIG_INT(TcWarListScoreboard, tc_warlist_scoreboard, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show war colors in scoreboard")
+MACRO_CONFIG_INT(TcWarListAllowDuplicates, tc_warlist_allow_duplicates, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Allow duplicate war entries")
+MACRO_CONFIG_INT(TcWarListSpectate, tc_warlist_spectate, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show war colors in spectator menu")
+MACRO_CONFIG_INT(TcWarListIndicator, tc_warlist_indicator, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Use warlist for indicator")
+MACRO_CONFIG_INT(TcWarListIndicatorColors, tc_warlist_indicator_colors, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show warlist colors instead of freeze colors")
+MACRO_CONFIG_INT(TcWarListIndicatorAll, tc_warlist_indicator_all, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show all groups")
+MACRO_CONFIG_INT(TcWarListIndicatorEnemy, tc_warlist_indicator_enemy, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show players from the first group")
+MACRO_CONFIG_INT(TcWarListIndicatorTeam, tc_warlist_indicator_team, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show players from second group")
+
 #include "krx_pre_tas_misc_config.h"
 #include "krx_pre_tas_movement_config.h"
 #include "krx_pre_tas_visuals_config.h"
@@ -788,6 +800,9 @@ MACRO_CONFIG_INT(NrxBindHookCounter, nrx_bind_hook_counter, 0, -1, 65535, CFGFLA
 MACRO_CONFIG_INT(NrxBindHammerDodge, nrx_bind_hammer_dodge, 0, -1, 65535, CFGFLAG_CLIENT | CFGFLAG_SAVE, "NRX hammer_dodge key + 2048 * modifier mask (0 inherit, -1 disabled)")
 MACRO_CONFIG_INT(NrxBindGrenadeBoost, nrx_bind_grenade_boost, 0, -1, 65535, CFGFLAG_CLIENT | CFGFLAG_SAVE, "NRX grenade boost key + 2048 * modifier mask (0 inherit, -1 disabled)")
 MACRO_CONFIG_INT(NrxBoostSpeed, nrx_boost_speed, 10, 0, 30, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Minimum speed for regular boosts")
+MACRO_CONFIG_INT(NrxBoostLead, nrx_boost_lead, 5, 1, 8, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Maximum flight time in ticks for regular boosts")
+MACRO_CONFIG_INT(NrxBoostShotgun, nrx_boost_shotgun, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Allow shotgun ricochets for automatic boosts")
+MACRO_CONFIG_INT(NrxBoostPause, nrx_boost_pause, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Pause automatic weapon boosts in combat or crowds")
 MACRO_CONFIG_INT(NrxBoostLite, nrx_boost_lite, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Reduce ordinary boost search on simple paths; may miss boosts")
 MACRO_CONFIG_INT(NrxBoostCrowd, nrx_boost_crowd, 3, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Nearby tees that pause boosts (0 off)")
 MACRO_CONFIG_INT(NrxBoostRadius, nrx_boost_radius, 5, 1, 12, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Crowd radius in tiles")

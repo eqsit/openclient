@@ -5362,3 +5362,142 @@ Air jump cost
 
 Avoid freeze on route
 == Объезжать фриз на маршруте
+
+Common
+== Общие
+
+Active profile: %s
+== Активный профиль: %s
+
+Skin
+== Скин
+
+Emote
+== Эмоция
+
+Flag
+== Флаг
+
+Overwrite
+== Заменить
+
+Open file
+== Открыть файл
+
+Send TClient identity
+== Отправлять идентификатор TClient
+
+Send a TClient announcement when Server identity is Current.
+== Для режима «Текущий» при подключении к серверу 0.6.
+
+Send a TClient announcement with Current identity on the next 0.6 connection
+== В режиме «Текущий» при следующем подключении к серверу 0.6 дополнительно отправится идентификатор TClient.
+
+Use warlist groups for indicator
+== Фильтр по списку войны
+
+Use warlist colors
+== Цвета из списка войны
+
+Show all warlist groups
+== Все группы списка войны
+
+War List
+== Список войны
+
+War Entries
+== Записи
+
+Edit Entry
+== Правка записи
+
+Reason
+== Причина
+
+Override Entry
+== Заменить
+
+Add Entry
+== Добавить
+
+Allow Duplicate Entries
+== Разрешить повторы
+
+Enable warlist
+== Включить список войны
+
+Colors in chat
+== Цвета в чате
+
+Colors in scoreboard
+== Цвета в таблице счёта
+
+Colors in spectate select
+== Цвета при наблюдении
+
+Show clan if war
+== Показывать клан из списка
+
+War Groups
+== Группы
+
+Are you sure that you want to remove '%s' from your war groups?
+== Удалить группу «%s» из списка войны?
+
+Remove War Group
+== Удаление группы
+
+Group Name
+== Название группы
+
+Color
+== Цвет
+
+Override Group
+== Заменить
+
+Add Group
+== Добавить
+
+Online Players
+== Игроки онлайн
+
+Auto weapon boost
+== Автобуст оружием
+
+Always
+== Всегда
+
+Disable in combat/crowds
+== Отключать в бою/толпе
+
+Auto weapon boost: 0 off, 2 always (legacy 1 also enables boost)
+== Включить или выключить автобуст оружием.
+
+Pause automatic weapon boosts in combat or crowds
+== Приостанавливать автобуст при хуке, ударе молотком или в толпе.
+
+Grenade is always enabled for weapon boosts.
+== Граната всегда включена для автобуста.
+
+Allow shotgun ricochets for boosts.
+== Использовать рикошеты дробовика для разгона.
+
+Fire grenade %d tick earlier
+== Выстрел гранатой на %d тик раньше
+
+[2-4]
+Fire grenade %d ticks earlier
+== Выстрел гранатой на %d тика раньше
+
+Fire grenade %d ticks earlier
+== Выстрел гранатой на %d тиков раньше
+
+Maximum flight time for a boost. Longer shots require steady movement.
+== Максимальное время полёта для буста. Для дальних выстрелов нужно устойчивое движение.
+
+Minimum speed to trigger: %d
+== Мин. скорость для срабатывания: %d
+
+Nearby tees needed for the crowd check. 0 disables it.
+== Сколько игроков рядом считать толпой. 0 — отключить проверку.
