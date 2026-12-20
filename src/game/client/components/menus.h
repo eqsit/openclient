@@ -580,6 +580,25 @@ protected:
 	void RenderSettingsWarList(CUIRect MainView);
 	void RenderSettingsTas(CUIRect MainView);
 	void ResetSettingsNull();
+	struct CTeeProfile
+	{
+		int m_Body = -1;
+		int m_Feet = -1;
+		int m_Flag = -1;
+		int m_Emote = 0;
+		std::string m_Skin;
+		std::string m_Name;
+		std::string m_Clan;
+	};
+	std::vector<CTeeProfile> m_vTeeProfiles;
+	int m_SelectedTeeProfile = -1;
+	bool m_TeeProfilesLoaded = false;
+	bool m_TeeProfilesWritable = true;
+	bool m_EnableProfileDeleting = false;
+	const char *m_pTeeProfileStatus = nullptr;
+	void LoadTeeProfiles();
+	bool SaveTeeProfiles(std::vector<CTeeProfile> vProfiles);
+	void RenderSettingsProfiles(CUIRect MainView);
 	void RenderSettingsOther(CUIRect MainView);
 	void RenderSettingsKrx(CUIRect MainView);
 
@@ -684,6 +703,7 @@ public:
 	void SetActive(bool Active);
 
 	void OnInterfacesInit(CGameClient *pClient) override;
+	void OnConsoleInit() override;
 	void OnInit() override;
 
 	void OnStateChange(int NewState, int OldState) override;

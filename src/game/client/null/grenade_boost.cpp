@@ -1121,7 +1121,11 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	// servers where a single complete world tick costs considerably more.
 	const int Budget = Save ? (Players > 20 ? 1550 : Players > 5 ? 1050 : 720) :
 		Players > 20 ? 1350 : Players > 12 ? 925 : Players > 5 ? 760 : 595;
-	const int Horizon = std::max(75, g_Config.m_NullGodModeHorizon);
+	// Legit has no preset bank: the GodMode fields still contain the last
+	// selected planner's values. Keep the full weapon safety rollout.
+	const bool Legit = !Nrx && g_Config.m_NullAvoidMode == CNullAvoidModes::LEGIT;
+	const int AvoidHorizon = Legit ? CNullLegitAvoid::HORIZON : g_Config.m_NullGodModeHorizon;
+	const int Horizon = std::max(75, AvoidHorizon);
 	CBoostSearch Search{TrialSource, *pMap, Local, Side, Horizon,
 		Started + std::chrono::microseconds(Budget), Held, (Save || Nrx) ? CNullMotion{} : m_Motion};
 	Search.m_NoSuper = NoSuper;
@@ -1178,13 +1182,18 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 			Search.m_Protected.set(Id);
 		}
 	}
-	if(!Nrx && !Save && g_Config.m_NullGodMode && !Game.m_NullHud.SuspendAvoid() && g_Config.m_NullGodModeFreezeCost > 0 &&
+	if(!Nrx && !Save && g_Config.m_NullGodMode && !Game.m_NullHud.SuspendAvoid() && (Legit || g_Config.m_NullGodModeFreezeCost > 0) &&
+		Game.m_NullAuth.ModuleReady() && Game.m_NullAuth.Feature(CNullAuth::FEATURE_NEVERDIE) &&
+		(g_Config.m_NullAvoidMode == CNullAvoidModes::GOD || Game.m_NullAuth.Feature(CNullAuth::FEATURE_V4)) &&
 		m_Motion.m_Cling < 0 && m_Motion.m_Balance < 0 && !m_Motion.m_AnchorTicks && !m_Motion.m_JukeDirection &&
 		(!Input.m_Hook || pSelf->Core()->HookedPlayer() < 0))
 	{
-		Search.m_React = std::clamp(g_Config.m_NullGodModeReact - 2, 0, std::min(12, g_Config.m_NullGodModeHorizon - 1));
-		Search.m_CanManeuver = g_Config.m_NullAvoidMode == CNullAvoidModes::GOD &&
-			Game.m_NullAuth.Feature(CNullAuth::FEATURE_NEVERDIE);
+		// Boost, Overdrive and God run the same planner with separate banks.
+		// Legit can brake but cannot initiate an air jump or a hook. Never
+		// assume an early wall release: Legit only cuts as a last resort.
+		const int React = Legit ? AvoidHorizon : g_Config.m_NullGodModeReact;
+		Search.m_React = std::clamp(React - 2, 0, std::min(12, AvoidHorizon - 1));
+		Search.m_CanManeuver = !Legit && Search.m_React >= 5;
 		Search.m_WallSwing = Search.m_CanManeuver && g_Config.m_NullGodModeLetGo &&
 			Input.m_Hook && Held.m_Hook && pSelf->Core()->m_HookState == HOOK_GRABBED &&
 			pSelf->Core()->HookedPlayer() < 0 && !Steering;

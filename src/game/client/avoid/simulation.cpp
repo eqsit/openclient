@@ -135,17 +135,6 @@ namespace OpenKrx
 		return Switch;
 	}
 
-	bool CGameWorldSimulation::CanElideIndependentProbes() const
-	{
-		// Each Clone owns its events/switchers and rebinds character callbacks.
-		// CopyWorldIsolated does not copy PRNG pointers; tele-hook RandomOr0 thus
-		// consumes no external stream. Unknown/nonisolated adapters do not opt in.
-		// Laser::DoBounce's only collision write requires Res==-1, unreachable
-		// through this adapter's IntersectLineTeleWeapon (returns tile IDs or0).
-		// This serial probe-elision contract is separate from parallel job safety.
-		return !m_World.m_pParent && !m_World.m_pChild && !m_World.m_Core.m_pPrng;
-	}
-
 	std::vector<CBlatantPlan> CGameWorldSimulation::SearchCandidates(const std::vector<CNetObj_PlayerInput> &vInputs, int CheckTicks) const
 	{
 		// Each candidate isolates collision writes and shares read-only tuning.

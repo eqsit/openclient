@@ -1,5 +1,11 @@
 # Changes
 
+## v2.3.2
+
+- Added shared Tee profiles with Custom colors under Other.
+- Updated NullClient weapon boost to account for each Avoid mode.
+- Adjusted Blatant search order and KRX/NRX defaults while preserving existing settings.
+
 ## v2.3.1
 
 ### Auto weapon boost · NullClient and NRX

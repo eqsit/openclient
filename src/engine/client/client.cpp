@@ -5264,6 +5264,7 @@ int main(int argc, const char **argv)
 		{
 			int &m_Value;
 			int m_Original, m_Previous;
+			int m_Version = 1;
 		};
 		const CAvoidDefault aAvoidDefaults[] = {
 			{g_Config.m_AvoidAgentType, g_Config.m_AvoidAgentType, 2},
@@ -5272,6 +5273,9 @@ int main(int argc, const char **argv)
 			{g_Config.m_AvoidBlatantAimbot, g_Config.m_AvoidBlatantAimbot, 1},
 			{g_Config.m_AvoidBlatantFov, g_Config.m_AvoidBlatantFov, 360},
 			{g_Config.m_AvoidDrawAimbot, g_Config.m_AvoidDrawAimbot, 1},
+			{g_Config.m_KrxGrenadeSaver, g_Config.m_KrxGrenadeSaver, 1, 2},
+			{g_Config.m_KrxHideBubble, g_Config.m_KrxHideBubble, 1, 2},
+			{g_Config.m_AvoidAutoAimAimbot, g_Config.m_AvoidAutoAimAimbot, 1, 3},
 		};
 		// Saved configurations omit settings equal to their old factory values.
 		// Detect those omissions during load and preserve the existing profile.
@@ -5292,12 +5296,12 @@ int main(int argc, const char **argv)
 		if(!UseLegacySettings)
 			for(const auto &Setting : aAvoidDefaults)
 				if(Setting.m_Value == -1)
-					Setting.m_Value = g_Config.m_KrxAvoidDefaultsVersion ? Setting.m_Original : Setting.m_Previous;
+					Setting.m_Value = g_Config.m_KrxAvoidDefaultsVersion >= Setting.m_Version ? Setting.m_Original : Setting.m_Previous;
 		if(UseLegacySettings && !OpenKrx::g_NullStandalone)
 			g_Config.m_NullPredictionMargin = g_Config.m_ClPredictionMargin;
 	}
 	if(!OpenKrx::g_NullStandalone)
-		g_Config.m_KrxAvoidDefaultsVersion = 1;
+		g_Config.m_KrxAvoidDefaultsVersion = 3;
 
 	// execute autoexec file
 	if(pStorage->FileExists(AUTOEXEC_CLIENT_FILE, IStorage::TYPE_ALL))
