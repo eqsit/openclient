@@ -1,5 +1,13 @@
 # Changes
 
+## v2.3.4
+
+- Fixed Quick Stop overriding safe directions chosen by Blatant. Braking stays active.
+
+## v2.3.3
+
+- Updated KRX aiming, Rocket Save, Avoid, Pilot and FastInput. Fixed replay handling with dummy and updated the HUD. Existing settings are preserved.
+
 ## v2.3.2
 
 - Added shared Tee profiles with Custom colors under Other.
