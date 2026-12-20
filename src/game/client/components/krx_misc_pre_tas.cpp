@@ -580,6 +580,8 @@ bool CKrxMiscPreTas::IsSuspicious(int Id) const
 
 void CKrxMiscPreTas::AutoVoteKick()
 {
+	if(!g_Config.m_KrxAutoVoteKick || g_Config.m_KrxAutoVoteKickMode != 1)
+		m_InvalidKickTarget = -2;
 	if(!g_Config.m_KrxAutoVoteKick || GameClient()->m_Voting.SecondsLeft() >= 0)
 		return;
 	const int LocalId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
@@ -587,7 +589,19 @@ void CKrxMiscPreTas::AutoVoteKick()
 	if(g_Config.m_KrxAutoVoteKickMode == 1)
 	{
 		if(Target == LocalId || Target < 0 || Target >= MAX_CLIENTS || !GameClient()->m_aClients[Target].m_Active)
+		{
+			if(m_InvalidKickTarget != Target)
+			{
+				char aWarning[96];
+				str_format(aWarning, sizeof(aWarning), "Invalid specific target ID for AutoVoteKick: %d", Target);
+				if(g_Config.m_KrxNotifications)
+					Notify(1, "AutoVote", aWarning);
+				Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "AutoVote", aWarning);
+				m_InvalidKickTarget = Target;
+			}
 			return;
+		}
+		m_InvalidKickTarget = -2;
 	}
 	else
 	{

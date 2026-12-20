@@ -29,8 +29,6 @@ bool CKrxMovementPreTas::UpdateFastInput()
 {
 		if(!OpenKrx::KrxProfileActive())
 			return false;
-	if(GameClient()->m_Tas.Active())
-		return false;
 	// Original 23e070 copies all ten input words, derives direction from physical
 	// keys, and compares the seven non-aim action fields with the old cache.
 	const int Slot = g_Config.m_ClDummy;

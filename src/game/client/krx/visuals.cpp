@@ -280,16 +280,20 @@ namespace OpenKrx
 			TextRender()->Text(x, y, Size, pText);
 		}
 		else
-			for(int i = 0; i < Length;)
+		{
+			size_t Bytes, Characters;
+			str_utf8_stats(pText, Length + 1, Length, &Bytes, &Characters);
+			for(int i = 0, Index = 0; i < Length; ++Index)
 			{
 				const int Next = str_utf8_forward(pText, i);
 				char aChar[8];
 				str_copy(aChar, pText + i, std::min(Next - i + 1, (int)sizeof(aChar)));
-				TextRender()->TextColor(At((float)i / std::max(1, Length)));
+				TextRender()->TextColor(At((float)Index / std::max<size_t>(1, Characters)));
 				TextRender()->Text(x, y, Size, aChar);
 				x += TextRender()->TextWidth(Size, aChar) * .71f;
 				i = Next;
 			}
+		}
 		TextRender()->TextColor(TextRender()->DefaultTextColor());
 	}
 
@@ -332,7 +336,12 @@ namespace OpenKrx
 			Add(g_Config.m_KrxUnfreezeBot, "Auto Unfreeze");
 			Add(g_Config.m_KrxAutoAled, "Auto Aled");
 			Add(g_Config.m_KrxAutoShotgun, "Auto Shotgun");
-			Add(g_Config.m_AvoidTrackPoints, "Track Point");
+			if(g_Config.m_AvoidFreeze)
+			{
+				Add(g_Config.m_AvoidTrackPoints, "Track Point");
+				Add(g_Config.m_KrxTileEditorEnable, "Tile Editor");
+				Add(g_Config.m_KrxFentSpectateScan, "Spectate fentbot");
+			}
 			const float Size = g_Config.m_KrxFeaturesHudFontSize;
 			std::stable_sort(Enabled.begin(), Enabled.end(), [&](const char *a, const char *b) { return TextRender()->TextWidth(Size, a) > TextRender()->TextWidth(Size, b); });
 			for(const char *Name : Enabled)
@@ -452,7 +461,7 @@ namespace OpenKrx
 				continue;
 			History[Tick % 200] = {ClientData.m_RenderPos, Tick};
 			std::vector<CTrailPoint> Points;
-			const int Length = std::clamp(g_Config.m_ClTeeTrailLength, 5, 200);
+			const int Length = std::clamp(g_Config.m_ClTeeTrailLength, 1, 200);
 			const int Count = std::min(200, Length + (ClientData.m_IsPredicted ? 0 : 2));
 			for(int Age = 0; Age < Count; ++Age)
 			{
