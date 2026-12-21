@@ -199,8 +199,12 @@ namespace OpenKrx
 		str_format(aLine, sizeof(aLine), "record=%d pause=%d frames=%d dummy_frames=%d playback=%d tas_tick=%d tas_pos=%.6f,%.6f live_pos=%.6f,%.6f flow=%d fent=%d", g_Config.m_KrxRecordReplay, g_Config.m_KrxTasPause, (int)pSelf->m_Replay.m_aFrames[0].size(), (int)pSelf->m_Replay.m_aFrames[1].size(), pSelf->m_PlaybackTick, pSelf->m_pWorld ? pSelf->m_pWorld->GameTick() : -1, Tas.x, Tas.y, Live.x, Live.y, pSelf->m_FlowField.Ready(), pGameClient->m_Fent.Running());
 		pSelf->Message(aLine);
 			int Tunnels = 0;
+			int Players = 0;
+			if(pSelf->m_pWorld)
+				for(int ClientId = 0; ClientId < MAX_CLIENTS; ++ClientId)
+					Players += pSelf->m_pWorld->GetCharacterById(ClientId) != nullptr;
 			for(auto Value : pSelf->m_vTunnels) Tunnels += Value != 0;
-			str_format(aLine, sizeof(aLine), "tas_detail frozen=%d deep=%d id0=%d id1=%d goal=%.1f,%.1f tunnels=%d intra=%.4f", pTas ? pTas->m_FreezeTime : 0, pTas ? pTas->Core()->m_DeepFrozen : 0, pSelf->m_aIds[0], pSelf->m_aIds[1], pSelf->m_Goal.x, pSelf->m_Goal.y, Tunnels, pSelf->IntraTick());
+			str_format(aLine, sizeof(aLine), "tas_detail frozen=%d deep=%d id0=%d id1=%d goal=%.1f,%.1f tunnels=%d intra=%.4f players=%d", pTas ? pTas->m_FreezeTime : 0, pTas ? pTas->Core()->m_DeepFrozen : 0, pSelf->m_aIds[0], pSelf->m_aIds[1], pSelf->m_Goal.x, pSelf->m_Goal.y, Tunnels, pSelf->IntraTick(), Players);
 			pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "TAS", aLine); }, this, "Inspect current TAS and Fent state");
 		Console()->Register("krx_clearreplay", "", CFGFLAG_CLIENT, [](IConsole::IResult *, void *pUser) { static_cast<CKrxTas *>(pUser)->ClearReplay(); }, this, "Clear current TAS replay");
 		Console()->Register("krx_deletereplay", "s[name]", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUser) { static_cast<CKrxTas *>(pUser)->DeleteReplay(pResult->GetString(0)); }, this, "Delete selected local replay");
@@ -233,6 +237,9 @@ namespace OpenKrx
 
 	void CKrxTas::SuspendKrxTasProfile(bool SwitchReplay)
 	{
+		g_Config.m_KrxTasPause = g_Config.m_KrxLoadReplayFromFile = 0;
+		g_Config.m_KrxTasAnalyzerAnalyze = g_Config.m_KrxTileEditorEnable = 0;
+		g_Config.m_KrxTileEditorClear = g_Config.m_KrxTileEditorAutoTunnel = g_Config.m_KrxTileEditorAutoFinish = 0;
 		g_Config.m_KrxRecordReplay = g_Config.m_KrxLoadReplay = 0;
 		g_Config.m_KrxTasRewind = g_Config.m_KrxTasForward = g_Config.m_KrxTasRespawn = 0;
 		m_WasRecording = m_PlaybackWasActive = m_RewindHeld = m_ForwardHeld = false;
@@ -289,7 +296,6 @@ namespace OpenKrx
 	{
 		m_pWorld = std::make_unique<CGameWorld>();
 		m_pPreviousWorld = std::make_unique<CGameWorld>();
-		m_WorldEffects = g_Config.m_KrxTasShowEffects != 0;
 		m_pInitialWorld = std::make_unique<CGameWorld>();
 		m_pWorld->CopyWorldIsolated(&Source);
 		SetTasPredictionFlags(*m_pWorld);
@@ -299,7 +305,7 @@ namespace OpenKrx
 			for(int Id = 0; Id < MAX_CLIENTS; ++Id)
 				if(Id != m_aIds[0] && Id != m_aIds[1])
 					if(auto *pCharacter = m_pWorld->GetCharacterById(Id))
-						m_pWorld->RemoveCharacter(pCharacter);
+						delete pCharacter;
 		m_pPreviousWorld->CopyWorldIsolated(m_pWorld.get());
 		m_pInitialWorld->CopyWorldIsolated(m_pWorld.get());
 		m_LastStep = 0;
@@ -545,7 +551,7 @@ namespace OpenKrx
 				GameClient()->m_Chat.SendChat(0, "/showall 1");
 			ClearReplay();
 			// Both reset entry points pass prediction=true in the original.
-			InitializeWorld(GameClient()->m_GameWorld, true);
+			InitializeWorld(GameClient()->m_GameWorld, g_Config.m_KrxTasPlayerPrediction != 0);
 			m_Replay.m_Map = Client()->ServerInfo().m_aMap;
 			m_Replay.m_Author = g_Config.m_PlayerName;
 			m_Replay.m_Description = g_Config.m_KrxReplayFileDescription;
@@ -927,7 +933,7 @@ namespace OpenKrx
 		Message("TAS: Successfully loaded replay from file.");
 		if(Online && !m_Replay.m_aFrames[0].empty())
 		{
-			InitializeWorld(Source, true);
+			InitializeWorld(Source, g_Config.m_KrxTasPlayerPrediction != 0);
 			bool Valid = m_pWorld->GetCharacterById(m_aIds[0]) != nullptr;
 			const int Tracks = m_pWorld->GetCharacterById(m_aIds[1]) ? 2 : 1;
 			bool SnapshotLimit = false;

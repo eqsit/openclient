@@ -345,7 +345,8 @@ namespace OpenKrx
 					continue;
 				const vec2 Direction = (To - From) / Length;
 				const vec2 Normal(-Direction.y, Direction.x);
-				const int HalfWidth = g_Config.m_KrxTileEditorAutoTunnelWidth * 16;
+				const int HalfWidth = (g_Config.m_KrxTileEditorAutoTunnel ?
+					g_Config.m_KrxTileEditorAutoTunnelWidth : g_Config.m_KrxPathFindingAutoTunnelWidth) * 16;
 				for(float Along = 0; Along <= Length; Along += 8.0f)
 					for(int Across = -HalfWidth; Across <= HalfWidth; Across += 8)
 					{

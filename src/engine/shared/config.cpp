@@ -57,10 +57,11 @@ void SIntConfigVariable::CommandCallback(IConsole::IResult *pResult, void *pUser
 		{
 			const char *pNrx = str_startswith(pData->m_pScriptName, "nrx_");
 			const char *pName = pNrx ? pNrx : pData->m_pScriptName;
-			if((!OpenKrx::KrxProfileActive() || (pNrx != nullptr) != OpenKrx::NrxProfileActive()) &&
+			if(!OpenKrx::KrxProfileActive() &&
 				(str_comp(pName, "krx_recordreplay") == 0 || str_comp(pName, "krx_loadreplay") == 0 ||
 					str_comp(pName, "krx_tasrewind") == 0 || str_comp(pName, "krx_tasforward") == 0 ||
-					str_comp(pName, "krx_tasrespawn") == 0))
+					str_comp(pName, "krx_tasrespawn") == 0 || str_comp(pName, "krx_taspause") == 0 ||
+					str_comp(pName, "krx_loadreplayfromfile") == 0))
 				return;
 		}
 
@@ -291,10 +292,11 @@ bool SharedNrxSetting(const char *pName, int Flags)
 
 	if(!Starts("null_"))
 	{
-		// NRX uses the KRX settings for its KRX features. Keep the menu tab
-		// and transient commands (such as recording and replay) profile-local.
-		return (Flags & CFGFLAG_SAVE) && !Is("krx_menu_tab") &&
-		       !Is("krx_recordreplay") && !Is("krx_loadreplay") && !Is("krx_loadreplayfromfile");
+		// All TAS command spellings operate on the active replay. The replay
+		// itself is still swapped by SuspendKrxTasProfile.
+		return ((Flags & CFGFLAG_SAVE) && !Is("krx_menu_tab")) ||
+		       Starts("krx_tas") || Starts("krx_tile_editor_") ||
+		       Is("krx_recordreplay") || Is("krx_loadreplay");
 	}
 
 	// Only the Null features used by NRX keep the same values as NullClient.

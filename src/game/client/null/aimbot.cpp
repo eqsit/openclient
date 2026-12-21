@@ -933,6 +933,18 @@ int CNullAimbot::Pick(int ClientId, vec2 From, vec2 Crosshair, int Aiming, float
 			continue;
 		}
 
+		// Filter before the limited solver budget. Explicit bounce shots
+		// still need targets without a direct line to their centre.
+		const bool Bounce = g_Config.m_NullAimbotWallbounce && (Aiming == WEAPON_LASER || Aiming == WEAPON_SHOTGUN);
+		if(g_Config.m_NullAimbotLineOfSight && !Bounce)
+		{
+			const bool Blocked = Aiming == AIM_HOOK ?
+				Collision()->IntersectLineTeleHook(From, At, nullptr, nullptr) != 0 :
+				Collision()->IntersectLine(From, At, nullptr, nullptr) != 0;
+			if(Blocked)
+				continue;
+		}
+
 		// One measure or the other, never a blend. An angle and a distance share no
 		// unit, so a mixture of them is a number with no meaning that still has to be
 		// tuned.

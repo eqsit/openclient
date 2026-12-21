@@ -235,24 +235,19 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 	};
 	const auto Key = [&](int Index, const char *pLabel, const char *pCommand, const char *pLegacyCommand = nullptr) {
 		char aNrxCommand[160] = "", aLegacyNrxCommand[160] = "";
-		const bool Shared = MenuTab != 4;
-		if((Nrx || Shared) && (str_startswith(pCommand, "toggle krx_") || str_startswith(pCommand, "+toggle krx_")))
+		if(str_startswith(pCommand, "toggle krx_") || str_startswith(pCommand, "+toggle krx_"))
 		{
 			const char *pSpace = str_find(pCommand, " ");
 			str_format(aNrxCommand, sizeof(aNrxCommand), "%.*s nrx_%s", static_cast<int>(pSpace - pCommand), pCommand, pSpace + 1);
 			str_format(aLegacyNrxCommand, sizeof(aLegacyNrxCommand), "%.*s nlrx_%s", static_cast<int>(pSpace - pCommand), pCommand, pSpace + 1);
-			if(!Shared)
-			{
-				pCommand = aNrxCommand;
-				pLegacyCommand = nullptr;
-			}
+
 		}
 		static CButtonContainer s_aKeys[24], s_aClear[24];
 		CBindSlot Current = EMPTY_BIND_SLOT;
 		for(int Modifier = 0; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
 			for(int KeyIndex = 0; KeyIndex < KEY_LAST; ++KeyIndex)
 				if(str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), pCommand) == 0 ||
-					(Shared && aNrxCommand[0] && str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), aNrxCommand) == 0) ||
+					(aNrxCommand[0] && str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), aNrxCommand) == 0) ||
 					(aLegacyNrxCommand[0] && str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), aLegacyNrxCommand) == 0) ||
 					(pLegacyCommand && str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), pLegacyCommand) == 0))
 					Current = CBindSlot(KeyIndex, Modifier);
@@ -1316,7 +1311,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			if(DoButton_Menu(&s_aTransport[1], g_Config.m_KrxTasPause ? "Unpause" : "Pause", 0, &Buttons[1], BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5, 0, g_Config.m_KrxTasPause ? ColorRGBA(1, 0, 0, .5f) : ColorRGBA(1, 1, 1, .5f)))
 				g_Config.m_KrxTasPause ^= 1;
 			const bool FentBusy = GameClient()->m_Fent.Busy();
-			if(DoButton_Menu(&s_aTransport[2], g_Config.m_KrxLoadReplay ? Localize("Stop replay") : Localize("Playback replay"), 0, &Buttons[2], BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5, 0, g_Config.m_KrxLoadReplay ? ColorRGBA(1, 0, 0, .5f) : ColorRGBA(1, 1, 1, .5f)) && !FentBusy)
+			if(DoButton_Menu(&s_aTransport[2], FentBusy ? Localize("Waiting for Fent") : (g_Config.m_KrxLoadReplay ? Localize("Stop replay") : Localize("Playback replay")), 0, &Buttons[2], BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5, 0, g_Config.m_KrxLoadReplay ? ColorRGBA(1, 0, 0, .5f) : ColorRGBA(1, 1, 1, .5f)) && !FentBusy)
 				g_Config.m_KrxLoadReplay ^= 1;
 			Ui()->DoToolTip(&s_aTransport[1], &Buttons[1], Localize(g_Config.m_KrxTasPause ? "Unpause TAS" : "Pause TAS"));
 			Ui()->DoToolTip(&s_aTransport[2], &Buttons[2], Localize(FentBusy ? "Fent is still searching. Wait for Replay transferred to TAS." : g_Config.m_KrxLoadReplay ? "Stop replay" :

@@ -1756,6 +1756,8 @@ void CFlyMode::Think()
 	// nothing of the player's to preserve: they are steering a point, not a tee.
 	CNullGoal Goal;
 	Goal.m_Hold = m_Waypoint;
+	if(!m_WasHandsOff)
+		Goal.m_CoastTicks = g_Config.m_NullFlyModeSafetyTicks;
 	Goal.m_pPath = m_HasPath && !m_NoRoute ? &m_Path : nullptr;
 	Goal.m_TravelStage = m_WasHandsOff && m_PrecisionTravel && Goal.m_pPath ? m_RouteStage : -1;
 	// Sampled exposure is diagnostic guidance, never a competitor to the physical

@@ -104,6 +104,8 @@ namespace OpenKrx
 
 	void CKrxTas::HandleWorldEvents()
 	{
+		m_WorldEffects = g_Config.m_KrxTasShowEffects != 0;
+		const bool Sound = g_Config.m_KrxTasUseSound != 0;
 		for(int Slot = 0; Slot < 2; ++Slot)
 			if(auto *pCharacter = m_pWorld->GetCharacterById(m_aIds[Slot]))
 			{
@@ -111,7 +113,7 @@ namespace OpenKrx
 				const vec2 Pos = pCharacter->Core()->m_Pos;
 				if(m_WorldEffects && (Events & COREEVENT_AIR_JUMP))
 					GameClient()->m_Effects.AirJump(Pos, 1, 1);
-				if(m_WorldEffects)
+				if(Sound)
 				{
 					if(Events & COREEVENT_GROUND_JUMP)
 						GameClient()->m_Sounds.PlayAt(CSounds::CHN_WORLD, SOUND_PLAYER_JUMP, 1, Pos);
@@ -125,7 +127,7 @@ namespace OpenKrx
 			}
 		for(const auto &Event : m_pWorld->m_PredictedEvents)
 		{
-			if(Event.m_EventId == NETEVENTTYPE_SOUNDWORLD && m_WorldEffects)
+			if(Event.m_EventId == NETEVENTTYPE_SOUNDWORLD && Sound)
 				GameClient()->m_Sounds.PlayAt(CSounds::CHN_WORLD, Event.m_ExtraInfo, 1, Event.m_Pos);
 			if(m_WorldEffects)
 			{
