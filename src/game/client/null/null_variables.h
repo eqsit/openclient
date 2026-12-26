@@ -310,6 +310,7 @@ MACRO_CONFIG_INT(NullBindAnchorHook, null_bind_anchor_hook, 0, 0, 2048, CFGFLAG_
 MACRO_CONFIG_INT(NullBindQuickStop, null_bind_quick_stop, 0, 0, 2048, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Key that toggles Quick stop (0 = unbound)")
 MACRO_CONFIG_INT(NullBindAutoHammerToggle, null_bind_auto_hammer_toggle, 0, 0, 2048, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Key that toggles Auto hammer (0 = unbound)")
 MACRO_CONFIG_INT(NullBindAutoGrenadeToggle, null_bind_auto_grenade_toggle, 0, 0, 2048, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Key that toggles Auto grenade (0 = unbound)")
+MACRO_CONFIG_INT(NullBindKnockback, null_bind_knockback, 0, 0, 2048, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Key that toggles Position Hold (0 = unbound)")
 MACRO_CONFIG_INT(NullBindGrenadeBoost, null_bind_grenade_boost, 0, 0, 2048, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Key that toggles grenade boost (0 = unbound)")
 MACRO_CONFIG_INT(NullGrenadeBoostResume, null_grenade_boost_resume, 2, 1, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Last grenade boost mode to restore with the toggle key")
 MACRO_CONFIG_INT(NullBoostSpeed, null_boost_speed, 10, 0, 30, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Minimum speed for regular boosts")

@@ -4957,3 +4957,21 @@ Hands-off upgraded parkour: checkpoint beam search, corner/swing hooks, speed pr
 
 Fast exact swept-freeze contact checks in autonomous safety rollouts
 == Otonom güvenlik simülasyonlarında hareket boyunca hızlı ve kesin freeze temas kontrolü.
+
+Crowd size
+== Kalabalık eşiği
+
+Nearby tees needed for the crowd check. 0 disables it.
+== Kalabalık sayılması için gereken yakındaki oyuncu sayısı. 0 kontrolü kapatır.
+
+Radius (tiles)
+== Yarıçap (karo)
+
+Count nearby tees within this distance.
+== Bu mesafedeki oyuncuları say.
+
+After crowd (ms)
+== Kalabalıktan sonra (ms)
+
+Wait after leaving a group. 1000 ms = 1 second.
+== Kalabalıktan çıktıktan sonra bekle. 1000 ms = 1 saniye.

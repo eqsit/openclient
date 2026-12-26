@@ -21,6 +21,11 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <sched.h>
+#endif
+
 namespace
 {
 using CClock = std::chrono::steady_clock;
@@ -74,6 +79,30 @@ struct CBoostSolids
 	}
 };
 
+// A fast rising tee can overtake a grenade just before it hits the
+// ceiling. Aim slightly below its underside on the preceding tick.
+// SurfaceTick and the full rollout still verify the actual impact.
+template<typename F>
+void AirFaceAngles(CBoostSolids &Solids, vec2 Pos, vec2 Future, int Side, float Radius, float Drop, F &&Add)
+{
+	const int Row = (int)std::floor(Future.y / 32.f);
+	for(int Y = Row - 1; Y >= Row - 3 && Y >= 0; --Y)
+	{
+		const float Dy = (Y + 1) * 32.f + 2.f - Pos.y - Drop;
+		if(Dy <= -Radius)
+			break;
+		if(Dy >= 0.f || Y + 1 >= Solids.m_Map.GetHeight())
+			continue;
+		const float Dx = std::sqrt(Radius * Radius - Dy * Dy);
+		const float Behind = (Future.x - Pos.x) * Side - Dx;
+		if(Behind <= 0.f || Behind >= 135.f)
+			continue;
+		const int Col = (int)std::floor((Pos.x + Dx * Side) / 32.f);
+		if(Col >= 0 && Col < Solids.m_Map.GetWidth() && Solids.Solid(Col, Y) && !Solids.Solid(Col, Y + 1))
+			Add(std::atan2(Dy, -Dx));
+	}
+}
+
 // Cull open air before copying a world. Use the same muzzle offset, tune
 // zone and discrete projectile segments as prediction. A ray alone never
 // authorizes a shot — the rollout must still observe the actual self-hit.
@@ -99,7 +128,7 @@ bool Frozen(const CCharacter &Self)
 	return Self.m_FreezeTime > 0 || Self.Core()->m_DeepFrozen || Self.Core()->m_LiveFrozen;
 }
 
-bool Unsafe(CGameWorld &World, CCharacter &Self, vec2 From, int *pClearance = nullptr, bool *pFreeze = nullptr, const vec2 *pEnd = nullptr)
+bool Unsafe(CGameWorld &World, CCharacter &Self, vec2 From, int *pClearance = nullptr, bool *pFreeze = nullptr, const vec2 *pEnd = nullptr, bool ClassifyCrossing = false)
 {
 	const CCollision &Map = *World.Collision();
 	const vec2 To = pEnd ? *pEnd : Self.m_Pos;
@@ -189,7 +218,11 @@ bool Unsafe(CGameWorld &World, CCharacter &Self, vec2 From, int *pClearance = nu
 		{
 			const int Index = Map.GetPureMapIndex(mix(From, To, i / Distance));
 			if(Index != Last && Blocked(Index))
+			{
+				if(ClassifyCrossing && pFreeze && Map.GetTileIndex(Index) == TILE_FREEZE && !Map.GetFrontTileIndex(Index))
+					*pFreeze = true;
 				return true;
+			}
 			Last = Index;
 		}
 	}
@@ -246,11 +279,14 @@ struct CBoostSearch
 	int m_MaxFlight = MAX_FLIGHT;
 	int m_Eval = EVALUATE;
 	int m_ReleaseAfter = 0;
+	bool m_CheckedRescue = false;
 	int m_React = 0;
 	int m_Recovery = 0;
 	bool m_AirRecovery = false;
 	bool m_CanManeuver = false;
+	bool m_FastRun = false;
 	bool m_WallSwing = false;
+	bool m_ManualGrip = false;
 	bool m_NoSuper = false;
 	bool m_Vertical = false;
 	bool m_Blend = false;
@@ -266,6 +302,19 @@ struct CBoostSearch
 	float m_UpperScore = 0.0f;
 	float m_ReloadCost = 0.f;
 	bool m_LongRun = false;
+	bool m_NrxBoost = false;
+	bool m_FlyingHook = false;
+	bool m_SteepLift = false;
+
+	float RecoveryCost(int At) const
+	{
+		if(!At)
+			return 0.f;
+		if(!m_NrxBoost)
+			return 4.f;
+		// Lower bound until we know which actions the rollout actually used.
+		return 1.f + std::clamp((40 - At) / 20.f, 0.f, 1.f);
+	}
 	float m_ReadySpeed = 0.f;
 	bool m_Retained = false;
 	float m_CarrySpeed = 0.f;
@@ -290,6 +339,8 @@ struct CBoostSearch
 		BRAKE,
 		LATE,
 		HOLD_WALL,
+		HELD_LIFT,
+		HOOK_LIFT,
 	};
 
 	// Compare with the same movement without a shot. A rescue may already
@@ -313,7 +364,6 @@ struct CBoostSearch
 		Config.m_NullPrediction = m_World.m_Core.m_IsNullPrediction = true;
 		Config.m_KrxPrediction = Config.m_PredictEvents = false;
 		Config.m_PredictFreeze = std::max(1, Config.m_PredictFreeze);
-		// Use the beam observer to distinguish a spent miss from a self-hit via its own observer.
 		m_World.m_pWeaponHitProbe = Coast || Beam ? nullptr : &Hits;
 		struct CReset
 		{
@@ -336,32 +386,52 @@ struct CBoostSearch
 		const int Attack = pSelf->GetAttackTick();
 		const float Start = pSelf->m_Pos.x;
 		float Gain = 0.0f;
+		float ForwardBonus = 0.f;
 		float Score = 0.0f;
 		int Impact = -1;
 		bool Redirect = false;
 		const bool Guard = Check != ECheck::NORMAL;
+		const bool HookLift = Check == ECheck::HOOK_LIFT;
+		const bool HeldLift = Check == ECheck::HELD_LIFT;
+		if(!Guard)
+			m_SteepLift = false;
+		if(Guard && Beam)
+			m_Impact = 0;
 		// Test a continued grip through the launch and the initial arc even
 		// when Avoid can release later. Never assume a release on the shot.
-		const int Limit = Coast || Check == ECheck::HOLD_WALL ? m_Eval : Guard && !m_Vertical ? GUARD_TICKS : m_Horizon;
+		const int Limit = Coast || Check == ECheck::HOLD_WALL ? m_Eval : HookLift ? GUARD_TICKS + 12 :
+			Guard && !m_Vertical && !HeldLift ? GUARD_TICKS : m_Horizon;
 		bool Landed = false;
 		int Ready = 0;
 		int Settled = 0;
 		bool Jumped = false;
 		bool Pulling = false;
+		bool UsedHook = false;
 		bool Escaped = false;
 		int EdgeTicks = 0;
+		// NRX scores only the closest near miss below the safety margin.
+		// Count neither time alongside the same edge nor spare clearance.
+		// Keep the pruning bound and final score on the same scale.
+		const auto PathPenalty = [&]() {
+			const float Edge = m_NrxBoost ? 0.08f * std::max(0, SAFE_GAP - m_Clearance) :
+				0.08f * (12 - m_Clearance) + 0.15f * EdgeTicks;
+			const float Actions = m_NrxBoost && RecoverAt ? (Jumped ? 0.75f : 0.f) + (UsedHook ? 1.25f : 0.f) : 0.f;
+			return Edge + RecoveryCost(RecoverAt) + Actions;
+		};
 		float Squeeze = 0.f;
-	m_RunLoss = 0.f;
+		m_RunLoss = 0.f;
 		const bool LongRun = m_LongRun && !Coast && !Guard && !Original;
 		int ReadySample = -1;
 		float NextWindow = 0.f;
 		vec2 RunAxis(0, 0), RunStart(0, 0);
 		float Cruise = 0.f;
-		constexpr float MaxMomentum = 6.f;
+		constexpr float MaxMomentum = 1.5f;
+		// A late fall after clearing a ledge can be caught by a forward
+		// hook without jumping back into the ceiling. Probe only, never
+		// queue inputs. Keep the normal escape for imminent hazards.
+		const bool RunningCatch = InAir && m_FastRun && RecoverAt >= GUARD_TICKS + 8;
 		const vec2 InitialVelocity = pSelf->Core()->m_Vel;
 		const bool Vector = Beam || m_Blend;
-		const float VerticalWeight = std::clamp(std::abs(InitialVelocity.y) / 18.0f, 0.0f, 1.0f);
-		const float HorizontalWeight = std::clamp(InitialVelocity.x * m_Side / 20.0f, -1.0f, 1.0f);
 		for(int Step = 0; Step < Limit; ++Step)
 		{
 			if(m_pGuardFailed && m_pGuardFailed->load(std::memory_order_relaxed))
@@ -396,6 +466,19 @@ struct CBoostSearch
 				Sample.m_TargetY = Next.m_TargetY;
 				if(Age > m_Count && Motion.Active())
 					Motion.Advance(m_World, *pSelf, Sample);
+				// A forecast may release the rope before a reflected beam
+				// returns. Independently test the actual held controls.
+				if(Beam && Check == ECheck::HOLD_WALL && m_Held.m_Hook && m_ManualGrip)
+				{
+					Sample.m_Direction = m_Held.m_Direction;
+					Sample.m_Jump = m_Held.m_Jump;
+					Sample.m_Hook = 1;
+					Sample.m_TargetX = m_Held.m_TargetX;
+					Sample.m_TargetY = m_Held.m_TargetY;
+				}
+				// Probe a manual hook just after firing, before the beam returns.
+				if(HookLift)
+					Sample.m_Hook = 1;
 				if(Check == ECheck::RELEASE)
 					Sample.m_Direction = m_Vertical && Age <= 4 ? 1 : 0;
 				else if(Check == ECheck::BRAKE && Age <= 4)
@@ -403,7 +486,7 @@ struct CBoostSearch
 			}
 			// Check an existing wall grip through the launch and the pull.
 			// A swing can be released independently of the direction keys.
-			if((Beam && Check == ECheck::RELEASE && m_Held.m_Hook && Step > Delay) ||
+			if(((Beam || m_FlyingHook) && Check == ECheck::RELEASE && m_Held.m_Hook && Step > Delay) ||
 				(m_WallSwing && Check != ECheck::HOLD_WALL && Step >= Delay + (Check == ECheck::BRAKE ? 6 : Check == ECheck::RELEASE ? 3 : LEAD_TICKS)))
 				Sample.m_Hook = 0;
 			if(InAir && Step >= RecoverAt)
@@ -415,17 +498,17 @@ struct CBoostSearch
 				const float Vy = pCore->m_Vel.y;
 				Sample.m_Jump = Sample.m_Hook = 0;
 				const float Vx = pCore->m_Vel.x;
-				Sample.m_Direction = std::abs(Vx) < 2.0f ? 0 : Vx > 0 ? -1 : 1;
-				if(!Jumped && Vy > 2.0f && !(pCore->m_Jumped & 3) && pCore->m_Jumps > 0)
+				Sample.m_Direction = RunningCatch ? m_Side : std::abs(Vx) < 2.0f ? 0 : Vx > 0 ? -1 : 1;
+				if(!RunningCatch && !Jumped && Vy > 2.0f && !(pCore->m_Jumped & 3) && pCore->m_Jumps > 0)
 				{
 					Sample.m_Jump = 1;
 					Jumped = true;
 				}
 				else if(Step > RecoverAt && (Pulling ? Vy > -4.0f : Vy > 5.0f))
 				{
-					Pulling = true;
+					Pulling = UsedHook = true;
 					Sample.m_Hook = 1;
-					Sample.m_TargetX = -m_Side * 350;
+					Sample.m_TargetX = m_Side * (RunningCatch ? 1000 : -350);
 					Sample.m_TargetY = -1000;
 				}
 				else
@@ -463,6 +546,9 @@ struct CBoostSearch
 			pSelf = m_World.GetCharacterById(m_Local);
 			if(!pSelf)
 				return false;
+			// A hook teleporter reads the current aim again on exit.
+			if(m_FlyingHook && Step == Delay && !Coast && pSelf->Core()->m_NewHook)
+				return false;
 			const float Speed = pSelf->Core()->m_Vel.x * m_Side;
 			if(!Coast && m_Traffic && Step < GUARD_TICKS)
 			{
@@ -493,19 +579,19 @@ struct CBoostSearch
 				Ready = std::max(GUARD_TICKS + 1, pSelf->GetReloadTimer() + 4);
 			bool Freeze = false;
 			int Gap = 12;
-			if(Unsafe(m_World, *pSelf, Before, m_Vertical || Step < GUARD_TICKS || RecoverAt ? &Gap : nullptr, &Freeze))
+			if(Unsafe(m_World, *pSelf, Before, m_Vertical || m_SteepLift || Step < GUARD_TICKS || RecoverAt ? &Gap : nullptr, &Freeze, nullptr, m_FastRun))
 			{
 				++m_Unsafe;
 				m_FirstRisk = Step + 1;
 				// A late ordinary freeze on held input may be avoidable.
 				// Validate ground braking after reload or a complete airborne
 				// escape with the air jump and hook actually available.
-				if(Freeze && !m_Vertical && !Guard && !Original && !RecoverAt && m_React >= 5 && Step >= GUARD_TICKS)
+				if(Freeze && !m_Vertical && !m_SteepLift && !Guard && !Original && !RecoverAt && m_React >= 5 && Step >= GUARD_TICKS)
 				{
 					if(m_CanManeuver && !pSelf->IsGrounded() && pSelf->Core()->m_Vel.y > 0.0f)
 					{
 						m_AirRecovery = true;
-						m_Recovery = std::max({m_Eval, m_Count + 1, Step - m_React});
+						m_Recovery = std::max({m_Eval, m_Count + 1, Step - m_React + (m_FastRun ? 1 : 0)});
 						if(m_Recovery + 5 > Step)
 							m_Recovery = 0;
 					}
@@ -516,7 +602,13 @@ struct CBoostSearch
 			}
 			// A blast next to freeze is legal. Allow a tee already grazing a
 			// tile to leave it, but never let it drift closer or stay there.
-			if(Gap < (Guard ? 3 : SAFE_GAP) && !Original)
+			// NRX rechecks the replacement with the native rescue clock. Allow
+			// narrow positive gaps, never contact or a shorter survival time.
+			// Before a late catch the ordinary rollout already cleared this
+			// segment. Keep positive near misses as a score penalty there.
+			const bool PastGuard = RunningCatch && Step >= GUARD_TICKS && Step < RecoverAt;
+			const int MinGap = PastGuard ? 1 : (Guard || m_CheckedRescue ? 3 : SAFE_GAP);
+			if(Gap < MinGap && !Original)
 			{
 				const int LastEdge = LEAD_TICKS + Delay;
 				if(Step > LastEdge)
@@ -540,7 +632,7 @@ struct CBoostSearch
 			}
 			if(m_Vertical && (Gap < SAFE_GAP || (Velocity.y < -3.f && std::abs(pSelf->Core()->m_Vel.y) < 0.1f)))
 				return false;
-			if(Gap < SAFE_GAP)
+			if(!m_NrxBoost && Gap < SAFE_GAP)
 				++EdgeTicks;
 			m_Clearance = std::min(m_Clearance, Gap);
 			if(RecoverAt && !InAir && Step >= RecoverAt)
@@ -599,8 +691,18 @@ struct CBoostSearch
 				if(Vector && Compare && (Delta.x * m_Side < (std::abs(Axis.y) > 0.7f ? -1.5f : -0.75f) || Along < 0.45f || (!Redirect && length(After) <= length(m_aCoast[Step])) ||
 					(std::abs(Axis.y) > 0.35f && Axis.y * After.y < -0.5f)))
 					return false;
+				// A held direction does not make a nearly vertical return horizontal.
+				// Do not accept a lift that relies on a later rescue or a planned hook.
+				if(m_NrxBoost && !Guard && !Original)
+				{
+					m_SteepLift = m_Vertical || (After.y < -5.f && Delta.y <= -3.f && -Delta.y > std::abs(Delta.x));
+					if(m_SteepLift && (RecoverAt || m_Clearance < SAFE_GAP))
+						return false;
+				}
 				if(!Original && (Beam || Step - Delay >= 3) && Guard && Check != ECheck::LATE && dot(After - Velocity, Axis) < 0.25f)
 					return false;
+				if(Guard && Beam)
+					m_Impact = Step + 1;
 				if(Check == ECheck::LATE)
 				{
 					m_Gain = Along;
@@ -612,6 +714,10 @@ struct CBoostSearch
 					continue;
 				m_After = pSelf->Core()->m_Vel;
 				Gain = Along;
+				// Keep the full ascent and reversal checks. Reward horizontal
+				// impulse only when steering, never for a vertical jump boost.
+				if(m_NrxBoost && !m_Vertical && m_Held.m_Direction == m_Side)
+					ForwardBonus = 0.3f * std::clamp(Delta.x * m_Side - Along, -5.f, 5.f);
 				// Rocket Save already checked the baseline with its own release clock.
 				// Measure only its impulse here. The replacement still needs both
 				// a complete boost rollout and Rocket Save's ShotLife comparison.
@@ -721,16 +827,12 @@ struct CBoostSearch
 					const float Ramp = VelocityRamp(Cruise * 50.f, Tune.m_VelrampStart, Tune.m_VelrampRange, Tune.m_VelrampCurvature);
 					m_Retained = Ramp < 1.f && DistanceRate >= Cruise * Ramp - 0.25f;
 				}
-				const float Sustained = 0.40f * DistanceRate + 0.30f * m_ReadySpeed + 0.30f * m_CarrySpeed;
-				// A brief spike followed by a stop cannot fund the next impulse.
-				// Only price lost forward momentum, not gravity at a jump apex.
-				const float Loss = m_Vertical ? 0.f : std::max(0.f, std::min(Cruise, m_ReadySpeed) - m_CarrySpeed) * std::abs(RunAxis.x);
-				// Discount reversed motion, collision losses and recovery-only arcs.
-				// Cap the optimistic correction so pruning stays sound.
-				m_Momentum = std::clamp((m_CarrySpeed > 3.f && DistanceRate > 3.f ? NextWindow : 0.f) + 0.65f * Sustained - 0.42f * Cruise - 0.23f * std::max(0.f, dot(InitialVelocity, RunAxis)) - 0.21f * Loss, -10.f, RecoverAt ? 0.f : MaxMomentum);
-				// Do not eliminate the only safe launch solely because both paths
-				// reach a wall or the apex of a jump after the useful impulse.
-				m_Momentum = std::max(m_Momentum, -0.5f * std::max(0.f, Score));
+				// Reload is a tie-breaker. Do not charge the same lost speed
+				// again as a wall penalty, a cruise loss and a carry loss.
+				const float Window = m_CarrySpeed > 3.f && DistanceRate > 3.f ? NextWindow : 0.f;
+				// Velocity ramp reduces distance even when the tee retains all its speed.
+				const float TargetRate = m_Retained ? DistanceRate : Cruise;
+				m_Momentum = std::clamp(Window + 0.15f * (DistanceRate - TargetRate), -1.5f, RecoverAt ? 0.f : MaxMomentum);
 				Score += m_Momentum;
 				m_UpperScore += m_Momentum - MaxMomentum;
 			}
@@ -754,13 +856,12 @@ struct CBoostSearch
 					return false;
 				if(Vector && (Forward < (std::abs(Axis.y) > 0.7f ? -0.75f : -0.25f) || Progress <= 0.f))
 					return false;
-				const float AlongY = InitialVelocity.y < 0 ? -1.0f : 1.0f;
-				const float Carry = (m_After.y - m_aCoast[Impact].y) * AlongY;
-				// Discount a launch that immediately runs into another body.
-				// Travel and Speed come from the simulated world, not the radial estimate.
-				Score = Gain - Squeeze - m_ReloadCost + Travel + (0.65f + HorizontalWeight * 0.2f) * Speed +
-					0.4f * Progress + (Vector ? 0.45f * Axis.y * (pSelf->Core()->m_Vel.y - m_aCoast[Step].y) +
-					0.6f * (Progress - Forward) : VerticalWeight * 0.22f * Carry) - 0.12f * Impact - (m_Direct >= 0 ? 1.0f : 0.0f);
+				// Reward impulse along the intended route first. Compare progress
+				// against the same no-shot world for both weapons. A short hop
+				// is cheap unless it actually costs movement or safety.
+				const float Useful = std::clamp(Progress, -4.f, 8.f);
+				Score = 1.5f * Gain + ForwardBonus + 0.4f * Useful - 0.08f * Impact - m_ReloadCost -
+					std::min(1.5f, Squeeze * 0.25f) - (m_Direct >= 0 ? 1.f : 0.f);
 				if(!Original && ((!Vector && Travel <= 0 && Speed <= 0) || (m_CoastSafe &&
 					(Progress < 0 || (Progress == 0 && Speed <= m_aCoast[Step].x * m_Side)))))
 				{
@@ -768,7 +869,7 @@ struct CBoostSearch
 					return false;
 				}
 				// Include the largest possible tail bonus until it is known.
-				m_UpperScore = Score + (LongRun ? MaxMomentum : 0.f) - ((12 - m_Clearance) * 0.08f + (RecoverAt ? 4.0f : 0.0f) + 0.15f * EdgeTicks);
+				m_UpperScore = Score + (LongRun ? MaxMomentum : 0.f) - PathPenalty();
 				if(m_pBound)
 					m_Best = m_pBound->load(std::memory_order_relaxed);
 				if(!Original && m_UpperScore <= m_Best)
@@ -784,14 +885,14 @@ struct CBoostSearch
 			return true;
 		if(RecoverAt && (InAir ? !Escaped : Settled < 6))
 			return false;
-		Score -= (12 - m_Clearance) * 0.08f + (RecoverAt ? 4.0f : 0.0f) + 0.15f * EdgeTicks;
+		Score -= PathPenalty();
 		// Completing the native rescue is meaningful even when it loses
 		// forward speed. A failed trial must never be scored as zero.
 		if(Impact < 0 || CClock::now() >= m_Deadline)
 			return false;
 		// Only discount at the end so earlier pruning remains an upper bound.
 		if(LongRun)
-			Score -= std::min(m_RunLoss, 0.65f * std::max(0.f, Score));
+			Score -= std::min(m_RunLoss * 0.4f, 0.4f * std::max(0.f, Score));
 		if(!Original && Score <= m_Best)
 		{
 			m_Pruned = Score > 0;
@@ -805,9 +906,6 @@ struct CBoostSearch
 };
 }
 
-// Hammer hit events carry a position but no victim id. The server places
-// the effect half a tee radius from the victim. Check the segment between
-// snapshots so that a fast knockback does not move us out of range.
 bool CNullCombat::BoostHammerHit(vec2 Hit) const
 {
 	const auto &Snap = GameClient()->m_Snap;
@@ -1043,6 +1141,11 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 				return false;
 		}
 	}
+	// A predicted shot can precede both reload timers by a snapshot.
+	// Keep manual fire, rescue and the weapon return above independent.
+	if(Nrx && !Save && State.m_BoostTick >= 0 && Tick >= State.m_BoostTick && Tick - State.m_BoostTick <= 3 &&
+		State.m_BoostClientId == Local && State.m_ReturnMap == MapCrc())
+		return false;
 	if(pSelf->GetReloadTimer() || (!Save && pServer->GetReloadTimer()))
 		return false;
 	// A persistent selection can survive respawn even though that weapon
@@ -1057,7 +1160,14 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	{
 		return false;
 	}
-	if(Input.m_Hook && pSelf->Core()->m_HookState != HOOK_GRABBED)
+	// A launch shares aim with the shot. Wait until both worlds see
+	// the same established flight, never borrow a fresh hook press.
+	const bool RouteBoost = Nrx && !Save && (!g_Config.m_AvoidFreeze ||
+		!OpenKrx::KrxAvoidAgentsActive() || g_Config.m_AvoidAgentType <= 2);
+	const bool FlyingHook = RouteBoost && Input.m_Hook && Held.m_Hook && Last.m_Hook &&
+		pSelf->Core()->m_HookState == HOOK_FLYING && pServer->Core()->m_HookState == HOOK_FLYING &&
+		!pSelf->Core()->m_NewHook && !Game.m_Avoid.Diagnostic().m_OwnedHookAfter;
+	if(Input.m_Hook && pSelf->Core()->m_HookState != HOOK_GRABBED && !FlyingHook)
 		return false;
 	auto Shot = Input;
 	auto Scatter = Input;
@@ -1119,7 +1229,15 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	}
 	// Leave time for the three parallel safety checks, including on crowded
 	// servers where a single complete world tick costs considerably more.
-	const int Budget = Save ? (Players > 20 ? 1550 : Players > 5 ? 1050 : 720) :
+	const bool ManualPath = Nrx && !Save && (!g_Config.m_AvoidFreeze ||
+		!OpenKrx::KrxAvoidAgentsActive() || g_Config.m_AvoidAgentType <= 1);
+	const bool PeakDue = RouteBoost && State.m_TimingClient == Local && State.m_TimingSide == Side &&
+		State.m_TimingDue == Tick && State.m_TimingLast == Tick - 1;
+	const int RouteBudget = PeakDue || Players > 5 ? 1500 :
+		Players > 2 || FlyingHook ? 1350 :
+		Grenade && ClearRun && pSelf->IsGrounded() && State.m_SteadyTicks <= 5 ? 1000 :
+		Grenade && Shotgun ? 1350 : 1100;
+	const int Budget = RouteBoost ? RouteBudget : Save ? (Players > 20 ? 1550 : Players > 5 ? 1050 : 720) :
 		Players > 20 ? 1350 : Players > 12 ? 925 : Players > 5 ? 760 : 595;
 	// Legit has no preset bank: the GodMode fields still contain the last
 	// selected planner's values. Keep the full weapon safety rollout.
@@ -1127,7 +1245,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	const int AvoidHorizon = Legit ? CNullLegitAvoid::HORIZON : g_Config.m_NullGodModeHorizon;
 	const int Horizon = std::max(75, AvoidHorizon);
 	CBoostSearch Search{TrialSource, *pMap, Local, Side, Horizon,
-		Started + std::chrono::microseconds(Budget), Held, (Save || Nrx) ? CNullMotion{} : m_Motion};
+		Started + std::chrono::microseconds(Budget), Held, Save ? CNullMotion{} : m_Motion};
 	Search.m_NoSuper = NoSuper;
 	Search.m_ReleaseAfter = Nrx && Save ? ReleaseAfter : 0;
 	// Never rely on future Null GodMode corrections in the NRX pipeline.
@@ -1147,7 +1265,9 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	Shotgun = Shotgun && Steady && State.m_SteadyTicks >= (Input.m_Hook ? 3 : 2);
 	if(!Grenade && !Shotgun)
 		return false;
-	Search.m_Eval = Shotgun ? GUARD_TICKS : EVALUATE;
+	// Compare all ordinary launches at the same tick, even if a weapon
+	// is temporarily unavailable. Rescue uses its original clock.
+	Search.m_Eval = Save ? EVALUATE : GUARD_TICKS;
 	// Never infer a clear lane from an incomplete prediction world. For
 	// sparse traffic protect nearby players from blast and direct contact,
 	// then check their simulated separation on each finalist and guard.
@@ -1209,8 +1329,30 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 		Search.m_WallSwing = Search.m_CanManeuver && Input.m_Hook && Held.m_Hook &&
 			pSelf->Core()->m_HookState == HOOK_GRABBED && !Game.m_Avoid.Diagnostic().m_OwnedHookAfter;
 	}
+	// Basic, Legit and manual movement can also clear a distant lip.
+	// Probe a physically reachable exit, without ever scheduling controls.
+	if(ManualPath && !Vertical && (!Input.m_Hook || pSelf->Core()->HookedPlayer() < 0))
+	{
+		Search.m_React = 12;
+		Search.m_CanManeuver = true;
+		Search.m_FastRun = ClearRun && Steady && !Blend && Velocity.x * Side > 20.f;
+	}
+	Search.m_ManualGrip = Nrx && !Save && Input.m_Hook && Held.m_Hook &&
+		pSelf->Core()->m_HookState == HOOK_GRABBED && !Game.m_Avoid.Diagnostic().m_OwnedHookAfter;
 	if(Vertical)
 		Search.m_React = 0;
+	if(Nrx && !Save && !Search.m_Motion.Active())
+		Search.m_Count = Game.m_Avoid.CopyMovementForecast(Input, Search.m_aPlan.data(), (int)Search.m_aPlan.size());
+	// A neutral Greedy forecast describes coasting without a shot.
+	// Blatant replans after launch. On a sustained run compare both
+	// weapons against the same held direction, preserving active corrections.
+	if(Nrx && ClearRun && Steady && !Blend && Search.m_CanManeuver && Velocity.x * Side > 0.f &&
+		Search.m_Count >= GUARD_TICKS && std::all_of(Search.m_aPlan.begin(), Search.m_aPlan.begin() + Search.m_Count,
+			[](const auto &Next) { return !Next.m_Direction && !Next.m_Hook && !Next.m_Jump; }))
+	{
+		Search.m_FastRun = Velocity.x * Side > 20.f;
+		Search.m_Count = 0;
+	}
 	if(!Nrx && (Save || Steering))
 	{
 		for(auto &Next : Search.m_aPlan)
@@ -1229,6 +1371,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 		int m_Flight;
 		int m_Direct = -1;
 		float m_Priority = 0;
+		float m_MissBy = 0.f;
 		int m_Risk = 0;
 		int m_Tight = 0;
 		int m_Weak = 0;
@@ -1244,23 +1387,30 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 		int m_Unsafe = 0;
 		int m_Blocked = 0;
 		int m_Weapon = WEAPON_GRENADE;
+		bool m_SteepLift = false;
+		bool m_Tested = false;
 		bool m_Deferred = false;
 	};
-	std::array<CAngle, 128> aAngles;
+	// Preserve room for geometry, the 3/5 degree union, six local
+	// sweeps and the rival weapon even on densely tiled maps.
+	constexpr int Capacity = 448;
+	const int LimitAngles = RouteBoost ? Capacity : 128;
+	std::array<CAngle, Capacity> aAngles;
 	// Candidate order is fixed before a pass starts. Keep the heavy paths
 	// out of angle deduplication, compaction, sorting and bin selection.
-	std::array<std::array<vec2, GUARD_TICKS>, 128> aaPaths;
+	std::array<std::array<vec2, GUARD_TICKS>, Capacity> aaPaths;
 	// Exact quantized packet keys, including misses. A full table falls back
 	// to linear comparison; hashing never merges neighboring directions.
-	std::array<unsigned, 256> aKeys{};
-	const bool Regular = !Save;
+	std::array<unsigned, 1024> aKeys{};
+	// Leave room for ricochets even on densely tiled maps.
+	int GrenadeLimit = 128 - (Shotgun ? 12 : 0);
 	const vec2 Pos = pSelf->m_Pos;
 	const int TileX = round_to_int(Pos.x) / 32;
 	const int TileY = round_to_int(Pos.y) / 32;
 	CBoostSolids Solids{*Source.Collision(), TileX, TileY};
 	int Count = 0;
 	const auto Candidate = [&](float Angle, int ContactTick = 0, vec2 Contact = vec2(0, 0)) {
-		if(!Grenade || (Vertical && Angle != pi / 2.f) || Count >= (int)aAngles.size() || CClock::now() >= Search.m_Deadline)
+		if(!Grenade || (Vertical && Angle != pi / 2.f) || Count >= GrenadeLimit || CClock::now() >= Search.m_Deadline)
 			return;
 		const vec2 Aim(-Side * std::cos(Angle), std::sin(Angle));
 		auto Packet = Shot;
@@ -1270,8 +1420,8 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 		if(!ContactTick)
 		{
 			const unsigned Key = ((Packet.m_TargetX + 1024u) << 11) | (Packet.m_TargetY + 1024u);
-			unsigned Index = (Key * 2654435761u) >> 24;
-			for(int n = 0; n < 8; ++n, Index = (Index + 1) & 255)
+			unsigned Index = (Key * 2654435761u) >> 22;
+			for(int n = 0; n < 8; ++n, Index = (Index + 1) & (aKeys.size() - 1))
 			{
 				if(aKeys[Index] == Key)
 					return;
@@ -1295,17 +1445,31 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 					return;
 				}
 		vec2 Hit;
-		const int Flight = SurfaceTick(Source, *pSelf, normalize(vec2(Packet.m_TargetX, Packet.m_TargetY)), Hit, Regular ? &Solids : nullptr, Pos, FlightLimit);
+		const int Flight = SurfaceTick(Source, *pSelf, normalize(vec2(Packet.m_TargetX, Packet.m_TargetY)), Hit, &Solids, Pos, FlightLimit);
 		if(ContactTick && (!Flight || ContactTick < Flight))
 			aAngles[Count++] = {Angle, Packet, Contact, ContactTick};
 		else if(Flight)
 			aAngles[Count++] = {Angle, Packet, Hit, Flight};
 	};
+	// On a ground start the blast adds to the speed at impact. Compare
+	// launching now with the first ticks at cruising speed. All candidates
+	// use the player's actual keys, including on the way to the launch.
+	const bool GroundRun = RouteBoost && ClearRun && Steady && Grenade && !Vertical &&
+		!CheckTraffic && !Held.m_Jump && Velocity.x * Side > 0.f;
+	constexpr int RunWindow = 5;
+	static_assert(RunWindow + MAX_FLIGHT < GUARD_TICKS);
 	const bool Continuing = !Vertical && !Save && State.m_TimingClient == Local && State.m_TimingSide == Side &&
 		State.m_TimingLast == Tick - 1 && Tick <= State.m_TimingDue && State.m_SteadyTicks >= 2;
+	// An intermediate tick can have no viable launch at all. Retain the
+	// verified deadline only while the same ground run is uninterrupted.
+	if(Continuing && GroundRun && State.m_TimingWeapon == WEAPON_GRENADE && Tick < State.m_TimingDue)
+	{
+		State.m_TimingLast = Tick;
+		return false;
+	}
 	// Never move the promised peak farther away on a fresh prediction.
-	const int Remaining = Continuing ? State.m_TimingDue - Tick : TIMING_WINDOW;
-	const bool CanWait = !Vertical && Remaining > 0 && Steady && State.m_SteadyTicks >= (Input.m_Hook ? 5 : 2) &&
+	const int Remaining = Continuing ? State.m_TimingDue - Tick : GroundRun ? RunWindow : TIMING_WINDOW;
+	const bool CanWait = !FlyingHook && !Vertical && Remaining > 0 && Steady && State.m_SteadyTicks >= (Input.m_Hook ? 5 : 2) &&
 		Input.m_Direction == Held.m_Direction && Input.m_Hook == Held.m_Hook && Input.m_Jump == Held.m_Jump;
 	// A delayed angle is just one candidate. Rebuild its packet from the
 	// current controls, rerank it and require the complete rollout again.
@@ -1314,7 +1478,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	if(Save)
 	{
 		const float Base = std::atan2((float)Input.m_TargetY, -Side * (float)Input.m_TargetX);
-		for(float Offset : {2.0f, -2.0f, 5.0f, -5.0f})
+		for(float Offset : {0.5f, -0.5f, 1.f, -1.f, 2.f, -2.f, 5.f, -5.f, 10.f, -10.f})
 			Candidate(Base + Offset * Degree);
 	}
 	if(Blend)
@@ -1323,6 +1487,9 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	// coarse binning instead of discovering it in a second worker pass.
 	if(ClearRun && Steady && Grenade && !Blend && Velocity.x * Side > 20.f)
 	{
+		if(Search.m_FastRun)
+			for(int Angle : {24, 28, 32, 36, 38})
+				Candidate(Angle * Degree);
 		const float FloorGap = (TileY + 1) * 32.f - Pos.y;
 		if(FloorGap > 0.f && FloorGap < 32.f)
 		{
@@ -1331,13 +1498,22 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 				Candidate((std::round(Edge / Degree * 2.f) * 0.5f + Offset) * Degree);
 		}
 	}
+	// A steep floor impulse can clear a lip without overshooting the
+	// landing on held input. The usual ten-degree grid misses narrow arcs.
+	const bool SteepFloor = RouteBoost && Grenade && Steady && !Vertical && !Input.m_Hook && pSelf->IsGrounded();
+	if(GroundRun)
+		for(int Angle : {34, 36, 39, 42, 43, 46, 54})
+			Candidate(Angle * Degree);
+	if(SteepFloor)
+		for(int Angle : {65, 72, 74, 75, 77})
+			Candidate(Angle * Degree);
 	for(int Angle : {20, 0, 25, 30, 15, 18, -18, 40, -20, 60, -40, 10, 50, 70, -10, -60, 80, -70, -30, -50, -80, 88, -88})
 		Candidate(Angle * Degree);
 	// Aim at exposed tile faces, including short ledges ahead of a moving
 	// tee. The explosion must be behind us at impact, not at launch.
 	CBoostSolids FaceSolids{*pMap, TileX, TileY};
 	const auto Solid = [&](int X, int Y) {
-		return Regular ? FaceSolids.Solid(X, Y) : pMap->CheckPoint(X * 32 + 16, Y * 32 + 16);
+		return FaceSolids.Solid(X, Y);
 	};
 	const float Lead = std::clamp(Velocity.x * Side * MAX_FLIGHT + 16.f, 0.0f, 192.0f);
 	const auto &LocalTune = *Source.GetTuning(Source.m_WorldConfig.m_UseTuneZones ? pMap->IsTune(pMap->GetMapIndex(Pos)) : 0);
@@ -1421,7 +1597,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 				Candidate(Base + Offset * Degree, Flight, Pos + Delta);
 		}
 	}
-	if(!Count && !Shotgun && (Save || FlightLimit <= 1))
+	if(!RouteBoost && !Count && !Shotgun && FlightLimit <= 1)
 		return false;
 
 	auto Coast = Input;
@@ -1438,27 +1614,32 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 
 	// Probe the predicted landing surface behind the tee, including
 	// floors below the local four-tile scan. SurfaceTick still owns range.
-	if(Grenade && Blend && !Vertical && Velocity.y >= 5.f && !Input.m_Hook && FlightLimit >= 3 && Count < 55)
+	if(Grenade && (Steady || Save) && !Vertical && !pSelf->IsGrounded() && Velocity.y >= -2.f && FlightLimit >= 3 && Count < 55)
 	{
 		for(int Step = FlightLimit - 1; Step >= 2; --Step)
 		{
 			const vec2 Future = Search.m_aPosition[Step];
-			const int Y = (int)std::floor((Future.y + 16.f + std::max(0.f, Search.m_aCoast[Step - 1].y)) / 32.f);
-			if(Y <= TileY || Y >= pMap->GetHeight())
-				continue;
-			bool Found = false;
-			for(float Offset : {42.f, 26.f, 56.f})
+			// Include floors one or two tiles below the future body.
+			// Only seed exposed faces within splash range.
+			const int FirstY = (int)std::floor((Future.y + 14.f) / 32.f);
+			for(int Y = FirstY; Y <= FirstY + 2 && Y < pMap->GetHeight(); ++Y)
 			{
-				const float Target = Future.x - Side * Offset;
-				const int X = (int)std::floor(Target / 32.f);
-				if(X >= 0 && X < pMap->GetWidth() && Solid(X, Y) && !Solid(X, Y - 1))
+				if(Y <= 0)
+					continue;
+				bool Found = false;
+				for(float Offset : {42.f, 26.f, 56.f})
 				{
-					Face(vec2(Target, Y * 32.f + 0.5f), 240.f);
-					Found = true;
+					const float Target = Future.x - Side * Offset;
+					const int X = (int)std::floor(Target / 32.f);
+					if(X >= 0 && X < pMap->GetWidth() && Solid(X, Y) && !Solid(X, Y - 1))
+					{
+						Face(vec2(Target, Y * 32.f + 0.5f), 240.f);
+						Found = true;
+					}
 				}
+				if(Found)
+					break;
 			}
-			if(Found)
-				break;
 		}
 	}
 	// Intercept the position at detonation, including ramp, vertical
@@ -1469,9 +1650,15 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	// position[0] belongs to impact tick one. Include both sides of a ledge.
 	const float Muzzle = pSelf->GetProximityRadius() * 0.75f;
 	const float PerTick = (float)LocalTune.m_GrenadeSpeed / Source.GameTickSpeed();
-	for(int Step = 0; Grenade && Step < (Save ? LEAD_TICKS : FlightLimit); ++Step)
+	const bool AirFaces = Nrx && Steady && !Input.m_Hook && !Vertical && !pSelf->IsGrounded() && Velocity.y < 0.f && Velocity.x * Side > PerTick;
+	for(int Step = 0; Grenade && Step < FlightLimit; ++Step)
 	{
 		const vec2 Future = Search.m_aPosition[Step];
+		if(AirFaces && Step >= 2)
+		{
+			const float Before = Step * PerTick;
+			AirFaceAngles(FaceSolids, Pos, Future, Side, Muzzle + Before, Curvature * Before * Before / 10000.f, Candidate);
+		}
 		const float Travel = (Step + 0.5f) * PerTick;
 		for(float Behind : {32.f, 47.f})
 		{
@@ -1488,6 +1675,15 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 					Candidate(std::atan2(Offset.y, -Side * Offset.x));
 			}
 		}
+	}
+	if(RouteBoost && Grenade && !Vertical)
+	{
+		GrenadeLimit = LimitAngles - 144;
+		// Muzzle-relative angles. Duplicate quantized packets are skipped.
+		for(int Degrees = -180; Degrees < 180; ++Degrees)
+			if(Degrees % 3 == 0 || Degrees % 5 == 0)
+				Candidate(Degrees * Degree);
+		GrenadeLimit = LimitAngles - 8;
 	}
 	if(!Count && !Shotgun)
 		return false;
@@ -1548,6 +1744,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 				continue;
 			Result = {std::atan2((float)Packet.m_TargetY, -Side * (float)Packet.m_TargetX), Packet, End, Step + 1 - Delay};
 			Result.m_Weapon = WEAPON_SHOTGUN;
+			Result.m_MissBy = MissBy;
 			Result.m_Priority = Gain - 0.1f * Step - 0.04f * MissBy;
 			return true;
 		}
@@ -1556,17 +1753,17 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	// Leave time for actual physics even on long laser-reach tunes.
 	const auto SeedStop = Search.m_Deadline - std::chrono::microseconds(Budget * 2 / 5);
 	const bool StraightReturn = Vertical && Shotgun && BounceTicks < GUARD_TICKS && ShotgunStrength > 0 &&
-		Count < (int)aAngles.size() && BeamSeed(Pos, 0, -pi / 2.f, aAngles[Count], SeedStop);
+		Count < LimitAngles && BeamSeed(Pos, 0, -pi / 2.f, aAngles[Count], SeedStop);
 	if(StraightReturn)
 		++Count;
 	else if(Shotgun && BounceTicks < GUARD_TICKS && ShotgunStrength > 0)
 	{
 		const int Before = Count;
-		const int Limit = std::min((int)aAngles.size(), Before + 12);
-		std::array<vec2, 60> aTried;
+		const int Limit = std::min(LimitAngles, Before + (RouteBoost ? 20 : 12));
+		std::array<vec2, 160> aTried;
 		int Tried = 0;
 		const auto Probe = [&](float Aim) {
-			if(Count >= Limit || Tried >= (int)aTried.size() || CClock::now() >= SeedStop)
+			if(Count >= Limit || Tried >= (RouteBoost ? (int)aTried.size() : 60) || CClock::now() >= SeedStop)
 				return;
 			const vec2 Key(round_to_int(1000 * Side * std::cos(Aim)), round_to_int(1000 * std::sin(Aim)));
 			for(int i = 0; i < Tried; ++i)
@@ -1658,6 +1855,12 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 				Probe(std::copysign((90.f - Offset) * Degree, Velocity.y));
 		for(int i = 0; i <= 36 && Count < Limit && CClock::now() < SeedStop; ++i)
 			Probe(((i + 1) / 2) * (i % 2 ? 5.f : -5.f) * Degree);
+		if(RouteBoost)
+			for(int Degrees = 3; Degrees < 90 && Count < Limit; Degrees += 3)
+			{
+				Probe(Degrees * Degree);
+				Probe(-Degrees * Degree);
+			}
 	}
 	const auto Rank = [&](int First) {
 		int End = First;
@@ -1688,6 +1891,8 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 			// for fallback: collisions can change the analytic estimate.
 			Angle.m_Priority = Along + 0.18f * (Redirect ? Along : length(V + Push) - length(V)) -
 				0.12f * Step + 0.04f * std::min(0.f, (V.x + Push.x) * Side);
+			if(RouteBoost && Blend && !Vertical && Held.m_Direction == Side)
+				Angle.m_Priority += 0.2f * std::clamp(Push.x * Side - Along, -5.f, 5.f);
 			if((Nrx || !Save) && Along < Search.m_MinGain)
 				Angle.m_Priority -= Strength;
 			if(End != i)
@@ -1701,14 +1906,16 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 		// Adjacent angles on the same flat face tend to give the same
 		// flight. Test distinct arcs first, retaining the rest for narrow
 		// gaps. This ordering never substitutes for the full rollout.
-		if(!Save && First == 0)
+		if(First == 0)
 		{
-			std::array<bool, 40> aSeen{};
+			// Keep distinct flight times and weapons in the first batch.
+			std::array<bool, 120> aSeen{};
 			int Front = 0;
-			for(int i = 0; i < Count && Front < 12; ++i)
+			for(int i = 0; i < Count && Front < (RouteBoost ? 20 : 12); ++i)
 			{
 				const auto &A = aAngles[i];
-				const int Bin = std::clamp((int)((A.m_Value / Degree + 180.f) / 10.f), 0, 39);
+				const int Group = A.m_Weapon == WEAPON_SHOTGUN ? 2 : A.m_Flight >= 4 ? 1 : 0;
+				const int Bin = 40 * Group + std::clamp((int)((A.m_Value / Degree + 180.f) / 10.f), 0, 39);
 				if(aSeen[Bin])
 					continue;
 				aSeen[Bin] = true;
@@ -1719,6 +1926,19 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 		}
 	};
 	Rank(0);
+	if(Search.m_FastRun && !Continuing)
+	{
+		// Cover two different launch arcs before the shallow edge consumes
+		// the time budget. The rival weapon still gets its reserved slot.
+		for(int Degrees : {36, 30})
+		{
+			auto It = std::find_if(aAngles.begin(), aAngles.begin() + Count, [&](const CAngle &A) {
+				return A.m_Weapon == WEAPON_GRENADE && std::abs(A.m_Value - Degrees * Degree) < 0.0001f;
+			});
+			if(It != aAngles.begin() + Count)
+				std::rotate(aAngles.begin(), It, It + 1);
+		}
+	}
 	if(Continuing)
 	{
 		for(int i = 1; i < Count; ++i)
@@ -1768,6 +1988,32 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 		}
 	}
 
+	// Preserve the best launch and the rival weapon. Reserve different
+	// floor arcs before the search spends its budget on adjacent angles.
+	if(SteepFloor)
+	{
+		const auto ReserveFloor = [&](float Degrees) {
+			for(int i = 0; i < Count; ++i)
+			{
+				const auto &A = aAngles[i];
+				if(A.m_Weapon != WEAPON_GRENADE || A.m_Flight != 1 || std::abs(A.m_Value - Degrees * Degree) > 0.0001f)
+					continue;
+				if(i >= Required && Required < 4)
+				{
+					std::swap(aAngles[Required], aAngles[i]);
+					++Required;
+				}
+				break;
+			}
+		};
+		if(GroundRun && !Continuing && Velocity.x * Side >= 7.f && Velocity.x * Side <= 12.f)
+		{
+			ReserveFloor(39.f);
+			ReserveFloor(44.f);
+		}
+		ReserveFloor(75.f);
+	}
+
 	// Do not let angular binning bury a competitive long intercept.
 	// Keep the initial four, the rival and the timing hint in place.
 	int LeadProbe = -1;
@@ -1788,7 +2034,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 			else if(LeadProbe < 0 || A.m_Priority > aAngles[LeadProbe].m_Priority)
 				LeadProbe = i;
 		}
-		if(LeadProbe >= 4 && aAngles[LeadProbe].m_Priority >= std::max(Search.m_MinGain, Near - (Ledge ? 2.f : State.m_SteadyTicks >= 6 && !Input.m_Hook ? 1.25f : 0.5f)))
+		if(LeadProbe >= 4 && aAngles[LeadProbe].m_Priority >= std::max(Search.m_MinGain, Near - (Ledge ? 2.5f : 1.75f)))
 		{
 			std::swap(aAngles[4], aAngles[LeadProbe]);
 			Required = 5;
@@ -1834,10 +2080,29 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	int Best = -1;
 	// Only shorten selection when coasting is safe and the situation is
 	// simple. All finalists still run the complete trajectory and guards.
+	const float ImpulseCeiling = std::max(Grenade ? 2.f * Strength : 0.f, Shotgun ? ShotgunStrength : 0.f);
+	// Keep a terrain blast in contention until the return is verified.
+	// A second bounce, a long wait or a grazing ray makes a predicted
+	// self-hit sensitive to even a small change of position in the air.
+	const bool AirborneLaunch = Nrx && !Save && !Vertical && !pSelf->IsGrounded();
+	const bool AirMix = AirborneLaunch && Grenade && Shotgun;
+	const auto Fragile = [&](const CAngle &A, int Arrival) {
+		return AirMix && A.m_Weapon == WEAPON_SHOTGUN &&
+			(Arrival != A.m_Flight || Arrival > BounceTicks || Arrival > Source.GameTickSpeed() / 5 ||
+				A.m_MissBy > pSelf->GetProximityRadius() * 0.65f);
+	};
 	const auto StrongLaunch = [&](const CAngle &Angle) {
+		if(AirMix && Angle.m_Weapon == WEAPON_SHOTGUN)
+			return false;
+		// A revalidated timing hint with a strong retained impulse can
+		// proceed directly to the independent input guards.
+		if(PeakDue && GroundRun && Angle.m_Weapon == WEAPON_GRENADE && Angle.m_Clearance == 12 &&
+			Angle.m_Gain >= 1.4f * Strength && Angle.m_ReadySpeed >= Angle.m_After.x * Side - 0.1f &&
+			!Angle.m_EscapeAt && !Angle.m_BrakeAt)
+			return true;
 		const bool RampLaunch = ClearRun && Steady && !Continuing && Search.m_CoastSafe && Angle.m_Retained &&
 			Angle.m_Weapon == WEAPON_GRENADE && Angle.m_Impact == 1 && Angle.m_Gain >= 1.85f * Strength;
-		return Angle.m_RunLoss == 0.f && (Angle.m_Momentum >= -0.5f || RampLaunch) && Angle.m_Gain >= Strength * 1.80f && Angle.m_Clearance == 12 &&
+		return Angle.m_RunLoss == 0.f && (Angle.m_Momentum >= -0.5f || RampLaunch) && Angle.m_Gain >= ImpulseCeiling * 0.90f && Angle.m_Clearance == 12 &&
 			!Angle.m_EscapeAt && !Angle.m_BrakeAt;
 	};
 	// Defer lower-scoring trials until a finalist actually fails a guard.
@@ -1845,13 +2110,15 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	const auto Evaluate = [&](int First, bool Retry = false) {
 		const int Jobs = std::min(Count - First, Lanes);
 		std::atomic<int> Next{First};
-		std::atomic<float> Bound{Retry ? 0.0f : Search.m_Best};
+		std::atomic<float> Bound{Retry || AirMix ? 0.0f : Search.m_Best};
 		std::atomic<float> TailBound{0.0f};
 		std::atomic<int> FirstComplete{-1};
 		std::atomic<int> Validated{0};
 		std::atomic<bool> Strong{false};
-		const int Initial = Players > 12 ? 6 : Players > 2 ? 8 : 10;
-		const int MaxTrials = Save || Retry ? Count : First ? (Players > 5 ? 4 : 8) :
+		// On a clear straightaway two successful trajectories suffice
+		// before refinement. Keep the full search near obstacles and tees.
+		const int Initial = Players > 12 || (ClearRun && Steady && !Shotgun && Search.m_CoastSafe && Velocity.x * Side > 20.f) ? 6 : Players > 2 ? 8 : 10;
+		const int MaxTrials = RouteBoost || Save || Retry ? Count : First ? (Players > 5 ? 4 : 8) :
 			Players > 12 ? 12 : Players > 2 ? 20 : 32;
 		const auto Claim = [&]() {
 			if(CClock::now() >= Search.m_Deadline)
@@ -1861,10 +2128,15 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 				Index = Next.fetch_add(1, std::memory_order_relaxed);
 			if(Index >= Count || Index - First >= MaxTrials)
 				return Count;
-			if(!Save && !Retry && Index >= First + (First ? Lanes : std::max(Lanes, Required)) && Validated.load(std::memory_order_relaxed) &&
+			// Reserve the last third for refinement. Unvisited coarse
+			// candidates rejoin the second pass after the new angles.
+			if(RouteBoost && !Retry && !First && Index >= std::max(Required, Lanes) &&
+				CClock::now() + std::chrono::microseconds(Budget / 3) >= Search.m_Deadline)
+				return Count;
+			if(!RouteBoost && !Save && !Retry && Index >= First + (First ? Lanes : std::max(Lanes, Required)) && Validated.load(std::memory_order_relaxed) &&
 				CClock::now() + std::chrono::microseconds(85) >= Search.m_Deadline)
 				return Count;
-			if(!Save && !Retry && !First && Index >= std::max(Lanes, Required) && (Strong.load(std::memory_order_relaxed) ||
+			if(!RouteBoost && !Save && !Retry && !First && Index >= std::max(Lanes, Required) && (Strong.load(std::memory_order_relaxed) ||
 				(Index >= Initial && Validated.load(std::memory_order_relaxed) >= 2)))
 				return Count;
 			return Index;
@@ -1879,9 +2151,12 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 			CBoostSearch Work{TrialSource, Frame.Map(Worker), Local, Side, Horizon, Search.m_Deadline, Held, Search.m_Motion};
 			Work.m_pBound = &Bound;
 			Work.m_ReleaseAfter = Search.m_ReleaseAfter;
+			Work.m_CheckedRescue = Save && Nrx && !!ValidateSave;
 			Work.m_React = Search.m_React;
+			Work.m_FastRun = Search.m_FastRun;
 			Work.m_CanManeuver = Search.m_CanManeuver;
 			Work.m_WallSwing = Search.m_WallSwing;
+			Work.m_ManualGrip = Search.m_ManualGrip;
 			Work.m_NoSuper = NoSuper;
 			Work.m_Vertical = Vertical;
 			Work.m_Blend = Blend;
@@ -1896,6 +2171,8 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 			Work.m_CoastTravel = Search.m_CoastTravel;
 			Work.m_CoastEndY = Search.m_CoastEndY;
 			Work.m_LongRun = !Save;
+			Work.m_NrxBoost = RouteBoost;
+			Work.m_FlyingHook = FlyingHook;
 			Work.m_NextGrenade = Grenade;
 			Work.m_NextBeam = Shotgun;
 			Work.m_CheckCorridor = Shotgun && Grenade;
@@ -1923,12 +2200,12 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 				Work.m_Tight = Work.m_NoGain = Work.m_FirstRisk = Work.m_Recovery = 0;
 				// Reject angles that pull the tee back into freeze on a held
 				// rope before they can prune a slower but safe alternative.
-				const bool Stable = !Work.m_WallSwing ||
+				const bool Stable = !(Work.m_WallSwing || (Work.m_ManualGrip && Angle.m_Weapon == WEAPON_SHOTGUN)) ||
 					Work.Trial(Angle.m_Packet, false, false, CBoostSearch::ECheck::HOLD_WALL);
 				Work.m_Clearance = 12;
 				bool Valid = Stable && Work.Trial(Angle.m_Packet, false, false);
-				if(!Valid && Work.m_Recovery && Work.m_UpperScore - 4.0f <= Bound.load(std::memory_order_relaxed))
-					Work.m_Pruned = Work.m_UpperScore > 4.0f;
+				if(!Valid && Work.m_Recovery && Work.m_UpperScore - Work.RecoveryCost(Work.m_Recovery) <= Bound.load(std::memory_order_relaxed))
+					Work.m_Pruned = Work.m_UpperScore > Work.RecoveryCost(Work.m_Recovery);
 				else if(!Valid && Work.m_Recovery && CClock::now() < Work.m_Deadline)
 				{
 					if(Work.m_AirRecovery)
@@ -1938,12 +2215,31 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 					Work.m_Clearance = 12;
 					Valid = Work.Trial(Angle.m_Packet, false, false, CBoostSearch::ECheck::NORMAL, Work.m_Recovery, Work.m_AirRecovery);
 				}
+				// A near-vertical pull into the floor can score well along a
+				// falling velocity vector even though it stalls the held run.
+				if(Valid && RouteBoost && !Vertical && Held.m_Direction == Side &&
+					Velocity.y > 0.f && Work.m_After.y > Velocity.y && Work.m_After.x * Side < 1.f &&
+					Work.m_ReadySpeed < 1.f)
+				{
+					++Work.m_NoGain;
+					Valid = false;
+				}
+				// A second airborne return leaves time for a new hook or jump.
+				// Require a stable launch and useful speed through reload before
+				// this candidate can prune faster returns or terrain shots.
+				if(Valid && AirborneLaunch && Angle.m_Weapon == WEAPON_SHOTGUN && Work.m_Impact > BounceTicks &&
+					((State.m_SteadyTicks < 4 && Work.m_CarrySpeed <= std::abs(Velocity.x)) || Work.m_After.y > 5.f ||
+						Work.m_ReadySpeed < std::abs(Velocity.x) * 0.75f))
+				{
+					++Work.m_NoGain;
+					Valid = false;
+				}
 				if(Valid)
 				{
 					Angle.m_Direct = Work.m_Direct;
 					Angle.m_Score = Work.m_Best;
 					Angle.m_Momentum = Work.m_Momentum;
-				Angle.m_RunLoss = Work.m_RunLoss;
+					Angle.m_RunLoss = Work.m_RunLoss;
 					Angle.m_Retained = Work.m_Retained;
 					Angle.m_ReadySpeed = Work.m_ReadySpeed;
 					Angle.m_CarrySpeed = Work.m_CarrySpeed;
@@ -1953,13 +2249,14 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 					if(!Save)
 						aaPaths[Index] = Work.m_aPath;
 					Angle.m_After = Work.m_After;
+					Angle.m_SteepLift = Work.m_SteepLift;
 					const int Completed = Validated.fetch_add(1, std::memory_order_relaxed) + 1;
 					int Anchor = -1;
 					if(!Save && !Retry && !First && Players <= 5)
 						FirstComplete.compare_exchange_strong(Anchor, Index, std::memory_order_acq_rel);
-					if(StrongLaunch(Angle))
+					if(!RouteBoost && StrongLaunch(Angle))
 						Strong.store(true, std::memory_order_relaxed);
-					if(!Retry && (Index >= 3 || Players > 8))
+					if(!Retry && (!AirMix || (Angle.m_Weapon == WEAPON_GRENADE && Angle.m_Direct < 0)) && (Index >= 3 || Players > 8))
 					{
 						// Preserve equal scores for the ordered reduction.
 						float Value = Bound.load(std::memory_order_relaxed);
@@ -1986,12 +2283,11 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 					}
 				}
 				if(!Retry)
-				{
 					Angle.m_Deferred = !Valid && Work.m_Pruned;
-				}
 				Angle.m_Risk = Work.m_FirstRisk;
 				Angle.m_Tight = Work.m_Tight;
 				Angle.m_Weak = Work.m_NoGain;
+				Angle.m_Tested = true;
 				Angle.m_Unsafe = Work.m_Unsafe;
 				Angle.m_Blocked = Work.m_Blocked;
 			}
@@ -2013,10 +2309,50 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 		}
 	};
 	Evaluate(0);
-	const int Coarse = Count;
+	int Coarse = Count;
+	if(RouteBoost)
+		while(Coarse && !aAngles[Coarse - 1].m_Tested)
+			--Coarse;
+	const int Pending = Count - Coarse;
 	// Keep the coarse winner when another full pass would eat into validation.
-	const bool Refine = (!Nrx && Save) || CClock::now() + std::chrono::microseconds(Budget / 4) < Search.m_Deadline;
-	if(Refine && Best >= 0 && (Save || (Players <= 5 && !StrongLaunch(aAngles[Best]))))
+	const bool Refine = RouteBoost || (!Nrx && Save) || CClock::now() + std::chrono::microseconds(Budget / 4) < Search.m_Deadline;
+	if(RouteBoost && Grenade && !Vertical && Coarse > 0)
+	{
+		// Spread the budget over independent arcs. Fill spare centers
+		// with promising rejected arcs to search across narrow boundaries.
+		std::array<float, 6> aCenters{};
+		int Centers = 0;
+		const int MaxCenters = Players > 5 ? 4 : 6;
+		for(int Pass = 0; Pass < 2; ++Pass)
+		{
+			while(Centers < MaxCenters)
+			{
+				int Pick = -1;
+				float RankValue = -1e9f;
+				for(int i = 0; i < Coarse; ++i)
+				{
+					const auto &A = aAngles[i];
+					if(A.m_Weapon != WEAPON_GRENADE || (Pass == 0 && A.m_Score <= 0.f))
+						continue;
+					const float Value = Pass ? A.m_Priority : A.m_Score;
+					if(Value <= RankValue || std::any_of(aCenters.begin(), aCenters.begin() + Centers, [&](float Center) {
+						return std::abs(std::remainder(A.m_Value - Center, 2.f * pi)) < 7.f * Degree;
+					}))
+						continue;
+					Pick = i;
+					RankValue = Value;
+				}
+				if(Pick < 0)
+					break;
+				aCenters[Centers++] = aAngles[Pick].m_Value;
+			}
+		}
+		for(int Half = 1; Half <= 10; ++Half)
+			for(int i = 0; i < Centers; ++i)
+				for(int Sign : {-1, 1})
+					Candidate(aCenters[i] + Sign * Half * 0.5f * Degree);
+	}
+	else if(!RouteBoost && Refine && Best >= 0 && (Save || (Players <= 5 && !StrongLaunch(aAngles[Best]))))
 	{
 		// Probe distinct launches, including a higher arc when a flat
 		// shot just grazes a freeze edge. Refine them in one parallel pass.
@@ -2041,7 +2377,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 				Candidate(aCenters[n] + Offset * Degree);
 		}
 	}
-	else if(Best < 0 && (Search.m_Unsafe || Search.m_Blocked || Search.m_Tight || (!Save && Search.m_NoGain)))
+	else if(!RouteBoost && Best < 0 && (Search.m_Unsafe || Search.m_Blocked || Search.m_Tight || (!Save && Search.m_NoGain)))
 	{
 		// A narrow passage may sit entirely between two coarse angles.
 		for(int i = 0; i < Coarse && Count < Coarse + 14; ++i)
@@ -2061,7 +2397,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 		{
 			for(float Offset : {-0.75f, 0.75f, -1.75f, 1.75f})
 			{
-				if(Count >= (int)aAngles.size() || CClock::now() >= Search.m_Deadline)
+				if(Count >= LimitAngles || CClock::now() >= Search.m_Deadline)
 					break;
 				CAngle Ray{};
 				if(!BeamSeed(Pos, 0, pi - aAngles[Seed].m_Value + Offset * Degree, Ray, Search.m_Deadline))
@@ -2073,8 +2409,14 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 			}
 		}
 	}
-	Rank(Coarse);
-	if(Count > Coarse && CClock::now() + std::chrono::microseconds(!Save && Best >= 0 ? 85 : 0) < Search.m_Deadline)
+	// Preserve already evaluated indices and their recorded paths.
+	// Rank the additions independently so the dense grid cannot starve them.
+	Rank(Coarse + Pending);
+	if(LeadProbe >= Coarse)
+		LeadProbe += Count - Coarse - Pending;
+	if(Pending)
+		std::rotate(aAngles.begin() + Coarse, aAngles.begin() + Coarse + Pending, aAngles.begin() + Count);
+	if(Count > Coarse && CClock::now() + std::chrono::microseconds(!RouteBoost && !Save && Best >= 0 ? 85 : 0) < Search.m_Deadline)
 		Evaluate(Coarse);
 	// No winner: fill the gaps between the center and tips of a ceiling
 	// tile. Only inspect undersides reachable behind the predicted tee.
@@ -2121,30 +2463,52 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	// Re-run finalists with changed input and timing in independent worlds.
 	// An ordinary boost must survive even if Avoid cannot rescue it. A save
 	// already follows its committed movement, so preserve that plan.
-	const auto Deadline = Started + std::chrono::microseconds(Budget + (Players > 12 ? 500 : 300));
+	const bool CompareRun = GroundRun && CanWait && Search.m_CoastSafe && Search.m_Count == 0 &&
+		Search.m_aCoast[RunWindow - 1].x * Side > Velocity.x * Side + 1.f;
+	const auto Deadline = Started + std::chrono::microseconds(Budget + (PeakDue ? 650 : Players > 12 || RouteBoost ? 500 : 300));
 	int Rejected = 0;
 	if(!Save)
 	{
 		using ECheck = CBoostSearch::ECheck;
-		constexpr std::array aChecks = {ECheck::RELEASE, ECheck::BRAKE, ECheck::LATE};
+		constexpr std::array aChecks = {ECheck::RELEASE, ECheck::BRAKE, ECheck::LATE, ECheck::HELD_LIFT, ECheck::HOOK_LIFT};
 		constexpr int Checks = (int)aChecks.size();
 		bool ValidatedNow = false;
+		int ValidatedBeam = -1;
+		const auto BestTerrain = [&] {
+			int Pick = -1;
+			for(int i = 0; i < Count; ++i)
+			{
+				const auto &A = aAngles[i];
+				if(A.m_Weapon == WEAPON_GRENADE && A.m_Direct < 0 && A.m_Score > 0.f &&
+					(Pick < 0 || A.m_Score > aAngles[Pick].m_Score))
+					Pick = i;
+			}
+			return Pick;
+		};
 		while(Best >= 0 && Rejected < FINALISTS && CClock::now() < Deadline)
 		{
+			// An unreliable ray stays available if the grenade fails its guards.
+			const int Terrain = AirMix && aAngles[Best].m_Weapon == WEAPON_SHOTGUN ? BestTerrain() : -1;
+			if(Terrain >= 0 && Fragile(aAngles[Best], aAngles[Best].m_Impact))
+				Best = Terrain;
 			std::atomic<bool> GuardFailed{false};
+			std::array<bool, Checks> aMiss{};
 			const auto &Choice = aAngles[Best];
-			const float Ceiling = std::max(Grenade ? 2.f * Strength : 0.f, Shotgun ? ShotgunStrength : 0.f);
+			const bool ProbeHook = Choice.m_SteepLift && !Held.m_Hook && Held.m_TargetY < 0;
+			const int NumChecks = ProbeHook ? 5 : Choice.m_SteepLift ? 4 : 3;
 			const bool LookAhead = CanWait && !CheckTraffic && !Ledge && Search.m_CoastSafe &&
-				Choice.m_Gain < Ceiling * 0.94f && Choice.m_Clearance >= SAFE_GAP;
+				(CompareRun || Choice.m_Gain < ImpulseCeiling * 0.94f) && Choice.m_Clearance >= SAFE_GAP;
 			int BetterWeapon = Choice.m_Weapon;
 			float BetterAngle = Choice.m_Value;
 			float BestAdvantage = 0.f;
 			int BetterAt = 0;
-			Pool.Run(Checks, std::min(Lanes, Checks), [&](int Worker, int Index) {
+			Pool.Run(NumChecks, std::min(Lanes, NumChecks), [&](int Worker, int Index) {
 				if(GuardFailed.load(std::memory_order_relaxed))
 					return;
 				CEntity::CScopedMemoryReuse LaneReuse;
 				CBoostSearch Check{TrialSource, Frame.Map(Worker), Local, Side, Horizon, Deadline, Held, Search.m_Motion};
+				Check.m_FlyingHook = FlyingHook;
+				Check.m_SteepLift = Choice.m_SteepLift;
 				Check.m_Eval = Search.m_Eval;
 				Check.m_Weapon = Choice.m_Weapon;
 				Check.m_MaxFlight = Choice.m_Weapon == WEAPON_SHOTGUN ? GUARD_TICKS - 1 : FlightLimit;
@@ -2153,28 +2517,40 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 				Check.m_Traffic = Search.m_Traffic;
 				Check.m_Contacts = Search.m_Contacts;
 				Check.m_ExpectedContact = Choice.m_Direct;
-				Check.m_WallSwing = Search.m_WallSwing;
+				Check.m_WallSwing = !Choice.m_SteepLift && Search.m_WallSwing;
 				Check.m_NoSuper = NoSuper;
 				Check.m_Vertical = Vertical;
 				Check.m_Blend = Blend;
 				std::copy_n(Search.m_aPlan.begin(), Search.m_Count, Check.m_aPlan.begin());
-				Check.m_Count = Search.m_Count;
+				// Even a safe Blatant forecast can depend on a forced catch.
+				// Validate the real keys independently of that forecast.
+				Check.m_Count = Choice.m_SteepLift ? 0 : Search.m_Count;
 				Check.m_pGuardFailed = &GuardFailed;
 				Check.m_aCoast = Search.m_aCoast;
-				if(!Check.Trial(Choice.m_Packet, false, false, aChecks[Index]))
+				if(!Check.Trial(Choice.m_Packet, false, false, aChecks[Index]) ||
+					(aChecks[Index] == ECheck::HELD_LIFT && Choice.m_Weapon == WEAPON_SHOTGUN && Check.m_Impact != Choice.m_Impact))
 				{
 					GuardFailed.store(true, std::memory_order_relaxed);
 					return;
 				}
+				// A spent beam can be harmless yet miss under braking or release.
+				if(Terrain >= 0 && Choice.m_Weapon == WEAPON_SHOTGUN && aChecks[Index] != ECheck::HOOK_LIFT)
+					aMiss[Index] = Check.m_Impact != Choice.m_Impact + (aChecks[Index] == ECheck::LATE);
 			}, true);
 			if(!GuardFailed.load(std::memory_order_relaxed) && CClock::now() < Deadline)
 			{
+				if(std::find(aMiss.begin(), aMiss.end(), true) != aMiss.end())
+				{
+					ValidatedBeam = Best;
+					Best = Terrain;
+					continue;
+				}
 				ValidatedNow = true;
 				// Run optional probes only after all guards have released the maps.
 				// No queued inputs: only an angle hint survives until the next tick.
-				// This finalist already passed. Use only its unspent guard budget,
-				// keeping time for the packet even if an optional world tick overruns.
-				const auto ProbeDeadline = Deadline - std::chrono::microseconds(90);
+				// Allow a bounded extra pass at takeoff. Other shots use
+				// only the remaining guard time.
+				const auto ProbeDeadline = Deadline + std::chrono::microseconds(CompareRun ? 950 : -90);
 				const auto Spare = [&] { return CClock::now() + std::chrono::microseconds(35) < ProbeDeadline; };
 				if(LookAhead && Spare())
 				{
@@ -2194,23 +2570,78 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 					if(Later.m_CheckCorridor)
 						Later.m_aPosition = Search.m_aPosition;
 					Later.m_LongRun = true;
+					Later.m_NrxBoost = RouteBoost;
 					Later.m_NextGrenade = Grenade;
 					Later.m_NextBeam = Shotgun;
 					Later.m_Eval = Search.m_Eval;
 					Later.m_WallSwing = Search.m_WallSwing;
+					Later.m_ManualGrip = Search.m_ManualGrip;
+					// Probe several arcs, since the largest impulse may overshoot
+					// the landing. Never delay for a hypothetical escape or a change
+					// of keys. Only the better angle and its expiry survive this tick.
+					if(CompareRun)
+					{
+						// Use the measured acceleration curve, including tune zones.
+						int Delay = 1;
+						float Previous = Velocity.x * Side;
+						while(Delay < Remaining && Search.m_aCoast[Delay - 1].x * Side > Previous + 0.1f)
+						{
+							Previous = Search.m_aCoast[Delay - 1].x * Side;
+							++Delay;
+						}
+						const int End = Search.m_Eval - 1;
+						for(float Aim : {39.f * Degree, 42.f * Degree, 46.f * Degree, 30.f * Degree, 36.f * Degree, 50.f * Degree})
+						{
+							if(!Spare())
+								break;
+							auto Packet = Shot;
+							Packet.m_TargetX = round_to_int(-1000 * Side * std::cos(Aim));
+							Packet.m_TargetY = round_to_int(1000 * std::sin(Aim));
+							Later.m_Weapon = WEAPON_GRENADE;
+							Later.m_MaxFlight = FlightLimit;
+							Later.m_MinGain = Search.m_MinGain;
+							Later.m_ReloadCost = ReloadCost(WEAPON_GRENADE);
+							// A slightly smaller impulse after accelerating can carry
+							// much more speed. Include its maximum bonus in pruning.
+							constexpr float MaxCarryBonus = 3.f;
+							Later.m_Best = std::max(0.f, Choice.m_Score - MaxCarryBonus);
+							Later.m_Clearance = 12;
+							if(!Later.Trial(Packet, false, false, ECheck::NORMAL, 0, false, Delay) ||
+								Later.m_Direct >= 0 || Later.m_Clearance < Choice.m_Clearance ||
+								Later.m_ReadySpeed < Choice.m_ReadySpeed + (Choice.m_EscapeAt || Choice.m_BrakeAt ? 0.f : 1.f) ||
+								(Later.m_aPath[End].x - aaPaths[Best][End].x) * Side <= 4.f)
+								continue;
+							const float CarryBonus = std::clamp(0.75f * (Later.m_ReadySpeed - Choice.m_ReadySpeed), 0.f, MaxCarryBonus);
+							const float Advantage = Later.m_Best - Choice.m_Score + CarryBonus - 0.25f * Delay;
+							if(Advantage <= BestAdvantage + 0.5f || !Spare() ||
+								!Later.Trial(Packet, false, false, ECheck::BRAKE, 0, false, Delay) ||
+								!Later.Trial(Packet, false, false, ECheck::RELEASE, 0, false, Delay) ||
+								!Later.Trial(Packet, false, false, ECheck::LATE, 0, false, Delay + 1))
+								continue;
+							BetterAt = Delay;
+							BetterAngle = Aim;
+							BetterWeapon = WEAPON_GRENADE;
+							BestAdvantage = Advantage;
+							break;
+						}
+					}
 					// If the current grenade cannot compete even at full strength,
 					// check the far edge first: a returning beam may just lack range.
 					const bool FarFirst = Shotgun && Choice.m_Weapon == WEAPON_GRENADE && ShotgunStrength > 2.f * Strength;
-					for(int Probe = 0; Probe < Remaining && Spare(); ++Probe)
+					const int Probes = BetterAt ? 0 : std::min(Remaining, TIMING_WINDOW);
+					for(int Probe = 0; Probe < Probes && Spare(); ++Probe)
 					{
-						const int Delay = FarFirst ? Remaining - Probe : Probe + 1;
+						const int Delay = FarFirst ? Probes - Probe : Probe + 1;
 						const vec2 Origin = Search.m_aPosition[Delay];
 						CAngle Peak = Choice;
 						float Estimate = 0;
 						// Recast from the new launch point, not just the old aim.
 						if(Grenade)
 						{
-							for(float Aim : {Choice.m_Value, 18 * Degree, 32 * Degree, -18 * Degree, -32 * Degree, 0.f, 60 * Degree, -60 * Degree})
+							// A small change around the winning arc often crosses a
+							// tile seam before any of the coarse directions does.
+							for(float Aim : {Choice.m_Value, Choice.m_Value - 2 * Degree, Choice.m_Value + 2 * Degree,
+								    18 * Degree, 32 * Degree, -18 * Degree, -32 * Degree, 0.f, 60 * Degree, -60 * Degree})
 							{
 								if(!Spare())
 									break;
@@ -2261,8 +2692,8 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 							Later.m_Direct >= 0 || Later.m_Impact != Delay + Peak.m_Flight)
 							continue;
 						// Avoid trading a known launch for a marginal second bounce.
-						if(Peak.m_Weapon == WEAPON_SHOTGUN && Peak.m_Flight > BounceTicks &&
-							(Input.m_Hook || State.m_SteadyTicks < 6))
+						if(Fragile(Peak, Peak.m_Flight) || (Peak.m_Weapon == WEAPON_SHOTGUN && Peak.m_Flight > BounceTicks &&
+							(Input.m_Hook || State.m_SteadyTicks < 6)))
 							continue;
 						const int End = Search.m_Eval - 1;
 						const int Arrival = std::min(End, Delay + Peak.m_Flight - 1);
@@ -2279,13 +2710,17 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 						{
 							// Do not give up a valid shot for a return that only works
 							// if the player holds perfectly still on the controls.
-							if(!Spare() || !Later.Trial(Peak.m_Packet, false, false, ECheck::BRAKE, 0, false, Delay) ||
-								!Spare() || !Later.Trial(Peak.m_Packet, false, false, ECheck::RELEASE, 0, false, Delay))
+							const auto StableAt = [&](ECheck Mode) {
+								return Spare() && Later.Trial(Peak.m_Packet, false, false, Mode, 0, false, Delay) &&
+									(!AirMix || Peak.m_Weapon != WEAPON_SHOTGUN || Later.m_Impact == Delay + Peak.m_Flight);
+							};
+							if(!StableAt(ECheck::BRAKE) || !StableAt(ECheck::RELEASE))
 								continue;
 							// Tomorrow's shot must also survive one tick of input latency.
 							// The path used for Extra was consumed above, before reusing Later.
-							if((Search.m_WallSwing && (!Spare() || !Later.Trial(Peak.m_Packet, false, false, ECheck::HOLD_WALL, 0, false, Delay))) ||
+							if(((Search.m_WallSwing || (Search.m_ManualGrip && Peak.m_Weapon == WEAPON_SHOTGUN)) && (!Spare() || !Later.Trial(Peak.m_Packet, false, false, ECheck::HOLD_WALL, 0, false, Delay))) ||
 								!Spare() || !Later.Trial(Peak.m_Packet, false, false, ECheck::LATE, 0, false, Delay + 1) ||
+								(AirMix && Peak.m_Weapon == WEAPON_SHOTGUN && Later.m_Impact != Delay + 1 + Peak.m_Flight) ||
 								Later.m_Gain < Choice.m_Gain + 0.3f || Later.m_Clearance < Choice.m_Clearance)
 								continue;
 							BestAdvantage = Advantage;
@@ -2313,10 +2748,20 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 			if(Rejected == 1 && CClock::now() < Search.m_Deadline &&
 				std::any_of(aAngles.begin(), aAngles.begin() + Count, [](const auto &A) { return A.m_Deferred; }))
 				Evaluate(0, true);
+			if(ValidatedBeam >= 0)
+			{
+				Best = BestTerrain();
+				continue;
+			}
 			Best = -1;
 			for(int i = 0; i < Count; ++i)
 				if(aAngles[i].m_Score > 0 && (Best < 0 || aAngles[i].m_Score > aAngles[Best].m_Score))
 					Best = i;
+		}
+		if(!ValidatedNow && ValidatedBeam >= 0 && CClock::now() < Deadline)
+		{
+			Best = ValidatedBeam;
+			ValidatedNow = true;
 		}
 		if(!ValidatedNow)
 			return false;
@@ -2356,6 +2801,9 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	{
 		State.m_ReturnFrom = Winner.m_Weapon;
 		State.m_BoostReturn = Current;
+	}
+	if(Nrx || State.m_BoostReturn >= 0)
+	{
 		State.m_BoostClientId = Local;
 		State.m_BoostTick = Tick;
 		State.m_ReturnMap = MapCrc();

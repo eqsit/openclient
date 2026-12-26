@@ -154,7 +154,7 @@ CNetObj_PlayerInput NullHeldInput(CGameClient *pClient, int Dummy)
 		Input.m_Direction = -1;
 	else if(!pClient->m_Controls.m_aInputDirectionLeft[Dummy] && pClient->m_Controls.m_aInputDirectionRight[Dummy])
 		Input.m_Direction = 1;
-	if(Inactive && g_Config.m_NullSerialKillerDummy)
+	if(Inactive && g_Config.m_NullSerialKillerDummy && !pClient->DummyHookHeld())
 	{
 		Input.m_Direction = 0;
 		Input.m_Jump = 0;
@@ -1238,6 +1238,22 @@ bool CNullSim::HasProjectile(CProjectile *pShot)
 		auto *pKnown = static_cast<CProjectile *>(pEntity);
 		if(pKnown->GetOwner() == pShot->GetOwner() && pKnown->GetId() == pShot->GetId() &&
 			pKnown->GetDirection() == pShot->GetDirection() && pKnown->Match(pShot))
+			return true;
+	}
+	return false;
+}
+
+// Only classify threats here. Own shots must still participate in every
+// world tick. Preserve map shots and unknown owners on legacy servers.
+bool CNullSim::HasExternalWeapon(CGameWorld &World, int Local)
+{
+	for(auto *p = World.FindFirst(CGameWorld::ENTTYPE_PROJECTILE); p; p = p->TypeNext())
+		if(static_cast<CProjectile *>(p)->GetOwner() != Local)
+			return true;
+	for(auto *p = World.FindFirst(CGameWorld::ENTTYPE_LASER); p; p = p->TypeNext())
+	{
+		const auto *pLaser = static_cast<CLaser *>(p);
+		if(pLaser->GetOwner() != Local && pLaser->GetEnergy() > 0.f)
 			return true;
 	}
 	return false;

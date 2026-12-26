@@ -619,7 +619,7 @@ void CCharacterCore::Move()
 				apColliders[NumColliders++] = pCharCore;
 			}
 
-			int End = !Trial || NumColliders ? int(Distance + 1) : 0;
+			int End = NumColliders ? int(Distance + 1) : 0;
 			vec2 LastPos = m_Pos;
 			for(int i = 0; i < End; i++)
 			{

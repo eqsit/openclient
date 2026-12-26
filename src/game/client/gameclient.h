@@ -703,6 +703,8 @@ public:
 	void SetFeatureProfile(int Profile);
 	void SyncFeatureProfile();
 	bool NrxPairFlyOwnsDummy() const;
+	bool DummyHookHeld() const;
+	CNetObj_PlayerInput IdleDummyInput() const;
 	int SnapNrxDummyInput(int *pData, int Slot, bool Force);
 	bool FeatureComponentActive(const CComponent *pComponent) const;
 	int m_LastFeatureProfile = -1;

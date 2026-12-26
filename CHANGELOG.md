@@ -1,5 +1,11 @@
 # Changes
 
+## v2.4.0
+
+- NRX adds eight PvP hotkeys and checks defensive moves with Blatant.
+- Rocket Save can now fire a tick before or after a manual hook in NRX.
+- Updated grenade and shotgun boosts in NRX and NullClient. Switching to dummy keeps your hook held.
+
 ## v2.3.4
 
 - Fixed Quick Stop overriding safe directions chosen by Blatant. Braking stays active.

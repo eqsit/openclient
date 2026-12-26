@@ -108,6 +108,14 @@ namespace OpenKrx
 
 	class CRocketSave
 	{
+		// Only the next predicted tick can consume this hint. The live
+		// movement, weapon and safety checks still own the next packet.
+		struct CRescueSequence
+		{
+			int m_Tick = -1, m_Client = -1, m_Slot = -1;
+			int m_X = 0, m_Y = 0;
+			bool m_ShotFirst = false;
+		} m_Sequence;
 		CRocketWeaponRestore m_WeaponRestore;
 		int m_RestoreClientId = -1;
 		int m_RestoreSlot = -1;
@@ -129,6 +137,7 @@ namespace OpenKrx
 		void OnReset()
 		{
 			CancelWeaponRestore();
+			m_Sequence = {};
 			ClearPulse();
 		}
 		void CancelWeaponRestore()
@@ -137,12 +146,12 @@ namespace OpenKrx
 			m_RestoreClientId = m_RestoreSlot = -1;
 			m_ShotInputTick = m_ConfirmedGrenadeTick = -1;
 		}
-		bool HasPendingWeaponRestore() const { return m_WeaponRestore.Weapon() >= 0; }
 		bool OwnsPendingFire(int Fire, int ClientId, int Slot) const
 		{
 			return m_ReleaseModulo != 0 && (Fire & 1) && Fire == m_GeneratedFire &&
 			       ClientId == m_GeneratedClientId && Slot == m_GeneratedSlot;
 		}
+		bool HasPendingWeaponRestore() const { return m_WeaponRestore.Weapon() >= 0; }
 		bool ReleasesPendingFireNow(int GameTick, int Fire) const
 		{
 			return ShouldReleaseFire(GameTick, m_ReleaseModulo, Fire);

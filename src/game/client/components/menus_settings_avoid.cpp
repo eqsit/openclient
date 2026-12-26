@@ -6,6 +6,7 @@
 
 #include <engine/font_icons.h>
 #include <engine/shared/config.h>
+#include <engine/shared/client_profile.h>
 
 #include <game/client/components/key_binder.h>
 #include <game/client/gameclient.h>
@@ -156,6 +157,90 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 		Check(Body, g_Config.m_AvoidDrawTrackPoint, "Track point", "Shows visuals for trackpoint");
 		Check(Body, g_Config.m_AvoidDrawAimbot, "Aimbot", "Shows visuals for aimbot");
 		Check(Body, g_Config.m_AvoidDrawPath, "Path", "Shows visuals for path");
+	}
+	if(OpenKrx::NrxProfileActive())
+	{
+		const auto Choice = [&](int &Value, const char *pTitle, const char **ppNames, int Count, int Index) {
+			static CUi::SDropDownState s_aStates[3];
+			static CScrollRegion s_aRegions[3];
+			Body.HSplitTop(20.0f, &Row, &Body);
+			CUIRect Label;
+			Row.VSplitLeft(80.0f, &Label, &Row);
+			Ui()->DoLabel(&Label, Localize(pTitle), 13.0f, TEXTALIGN_ML);
+			s_aStates[Index].m_SelectionPopupContext.m_pScrollRegion = &s_aRegions[Index];
+			Value = Ui()->DoDropDown(&Row, Value, ppNames, Count, s_aStates[Index]);
+		};
+		const auto Panel = [&](CUIRect &Column, const char *pTitle, int Rows) {
+			return Card(Column, 45.0f + 20.0f * Rows, pTitle, Body);
+		};
+		if(Panel(Left, "Position Hold", g_Config.m_NullGodModeKnockback ? 5 : 1))
+		{
+			Check(Body, g_Config.m_NullGodModeKnockback, "Enable");
+			if(g_Config.m_NullGodModeKnockback)
+			{
+				const char *apHold[] = {Localize("Only when idle"), Localize("Also during a fight")};
+				Choice(g_Config.m_NullGodModeKnockbackMode, "Mode", apHold, 2, 0);
+				Slider(Body, g_Config.m_NullGodModeKnockbackGrip, "Return strength (%)", 0, 2000);
+				Slider(Body, g_Config.m_NullGodModeKnockbackHold, "Return time (ticks)", 1, 300);
+				Slider(Body, g_Config.m_NullGodModeKnockbackClearance, "Freeze clearance", 0, 300);
+			}
+		}
+		if(Panel(Right, "Hook counter", g_Config.m_NullGodModeHookCounter ? 4 : 1))
+		{
+			Check(Body, g_Config.m_NullGodModeHookCounter, "Enable");
+			if(g_Config.m_NullGodModeHookCounter)
+			{
+				Slider(Body, g_Config.m_NullGodModeHookCounterGap, "Hook counter offset", 16, 400);
+				Slider(Body, g_Config.m_NullGodModeHookCounterPull, "Hook counter strength (%)", 0, 300);
+				Slider(Body, g_Config.m_NullGodModeHookCounterArc, "Swing around them (pendulum)", 0, 100);
+			}
+		}
+		if(Panel(Right, "Anchor Hook", g_Config.m_NullAnchorHook ? 3 : 1))
+		{
+			Check(Body, g_Config.m_NullAnchorHook, "Enable");
+			if(g_Config.m_NullAnchorHook)
+			{
+				Slider(Body, g_Config.m_NullAnchorHookTicks, "Anchor duration (ticks)", 2, 50);
+				Check(Body, g_Config.m_NullAnchorHookRehook, "Rehook");
+			}
+		}
+		if(Panel(Left, "Dodging Shots", g_Config.m_NullGodModeWeapons ? 2 : 1))
+		{
+			Check(Body, g_Config.m_NullGodModeWeapons, "Enable");
+			if(g_Config.m_NullGodModeWeapons)
+				Slider(Body, g_Config.m_NullGodModeWeaponRadius, "Watch for shots within", 0, 6000);
+		}
+		struct SWeaponDefense
+		{
+			const char *m_pTitle;
+			const char *m_pAnyone;
+			int &m_Enabled;
+			int &m_Mode;
+			int &m_Ticks;
+			int &m_Cost;
+			int &m_Ring;
+		};
+		const SWeaponDefense aDefenses[] = {
+			{"Avoid hammers", "Anyone holding a hammer", g_Config.m_NullGodModeHammerDodge,
+				g_Config.m_NullGodModeHammerDodgeMode, g_Config.m_NullGodModeHammerLookahead, g_Config.m_NullGodModeHammerCost, g_Config.m_NullGodModeHammerRing},
+			{"Avoid rockets", "Anyone holding a rocket", g_Config.m_NullGodModeAvoidRocket,
+				g_Config.m_NullGodModeAvoidRocketMode, g_Config.m_NullGodModeAvoidRocketLookahead, g_Config.m_NullGodModeAvoidRocketCost, g_Config.m_NullGodModeAvoidRocketRing},
+		};
+		for(int Index = 0; Index < static_cast<int>(std::size(aDefenses)); ++Index)
+		{
+			const auto &Defense = aDefenses[Index];
+			if(!Panel(Left, Defense.m_pTitle, Defense.m_Enabled ? 5 : 1))
+				continue;
+			Check(Body, Defense.m_Enabled, "Enable");
+			if(Defense.m_Enabled)
+			{
+				const char *apTargets[] = {Localize("Only whoever is hooking you"), Localize(Defense.m_pAnyone)};
+				Choice(Defense.m_Mode, "Targets", apTargets, 2, 1 + Index);
+				Slider(Body, Defense.m_Ticks, "Lookahead (ticks)", 0, 60);
+				Slider(Body, Defense.m_Cost, "Penalty", 0, 20000);
+				Check(Body, Defense.m_Ring, "Show the range");
+			}
+		}
 	}
 	s_ScrollRegion.End();
 }

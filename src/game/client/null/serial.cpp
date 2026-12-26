@@ -122,7 +122,7 @@ int CNullSerial::Slot() const
 bool CNullSerial::Armed() const
 {
 	if(m_IsForDummy)
-		return g_Config.m_NullSerialKillerDummy != 0 &&
+		return g_Config.m_NullSerialKillerDummy != 0 && !GameClient()->DummyHookHeld() &&
 		       GameClient()->m_NullAuth.Feature(CNullAuth::FEATURE_DUMMY);
 	if(GameClient()->m_FlyMode.HandsOffActive())
 		return GameClient()->m_FlyMode.HandsOffAttack() >= 0;

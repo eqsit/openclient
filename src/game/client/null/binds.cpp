@@ -15,16 +15,17 @@ const CNullBinds::SBindable *CNullBinds::Table(int &Count)
 	// by adding a row (and its null_bind_* config var); nothing else needs to change.
 	static const SBindable s_aTable[] = {
 		{"Counter hammer", &g_Config.m_NullCounterHammer, &g_Config.m_NullBindCounterHammer, CNullAuth::FEATURE_V4, KIND_TOGGLE, CAT_COMBAT},
-		{"Hook flicker", &g_Config.m_NullHookFlicker, &g_Config.m_NullBindHookFlicker, CNullAuth::FEATURE_PAID_HOOKS, KIND_TOGGLE, CAT_COMBAT},
-		{"Juke", &g_Config.m_NullJuke, &g_Config.m_NullBindJuke, CNullAuth::FEATURE_PAID_HOOKS, KIND_TOGGLE, CAT_COMBAT},
+		{"Hook flicker", &g_Config.m_NullHookFlicker, &g_Config.m_NullBindHookFlicker, CNullAuth::FEATURE_PAID_HOOKS, KIND_TOGGLE, CAT_COMBAT, &g_Config.m_NrxBindHookFlicker},
+		{"Juke", &g_Config.m_NullJuke, &g_Config.m_NullBindJuke, CNullAuth::FEATURE_PAID_HOOKS, KIND_TOGGLE, CAT_COMBAT, &g_Config.m_NrxBindJuke},
 		{"Hook cling", &g_Config.m_NullHookCling, &g_Config.m_NullBindHookCling, CNullAuth::FEATURE_PAID_HOOKS, KIND_TOGGLE, CAT_COMBAT},
-		{"Anchor hook", &g_Config.m_NullAnchorHook, &g_Config.m_NullBindAnchorHook, CNullAuth::FEATURE_PAID_HOOKS, KIND_TOGGLE, CAT_COMBAT},
+		{"Anchor hook", &g_Config.m_NullAnchorHook, &g_Config.m_NullBindAnchorHook, CNullAuth::FEATURE_PAID_HOOKS, KIND_TOGGLE, CAT_COMBAT, &g_Config.m_NrxBindAnchorHook},
 		{"Quick stop", &g_Config.m_NullQuickStop, &g_Config.m_NullBindQuickStop, CNullAuth::FEATURE_V4, KIND_TOGGLE, CAT_COMBAT},
 		{"Auto hammer", &g_Config.m_NullAutoHammer, &g_Config.m_NullBindAutoHammerToggle, CNullAuth::FEATURE_MISC, KIND_TOGGLE, CAT_COMBAT},
 		{"Auto grenade", &g_Config.m_NullAutoGrenade, &g_Config.m_NullBindAutoGrenadeToggle, CNullAuth::FEATURE_AUTOGRENADE, KIND_TOGGLE, CAT_COMBAT},
 		{"Auto weapon boost", &g_Config.m_NullGrenadeBoost, &g_Config.m_NullBindGrenadeBoost, CNullAuth::FEATURE_DODGING, KIND_TOGGLE, CAT_SURVIVAL, &g_Config.m_NrxBindGrenadeBoost},
 		{"Avoid rockets", &g_Config.m_NullGodModeAvoidRocket, &g_Config.m_NullBindAvoidRocket, CNullAuth::FEATURE_V4, KIND_TOGGLE, CAT_SURVIVAL, &g_Config.m_NrxBindAvoidRocket},
 		{"Dummy laser auto unfreeze", &g_Config.m_NullDummyLaserUnfreeze, &g_Config.m_NullBindDummyLaserUnfreeze, CNullAuth::FEATURE_DUMMY, KIND_TOGGLE, CAT_SURVIVAL, &g_Config.m_NrxBindDummyLaserUnfreeze},
+		{"Position Hold", &g_Config.m_NullGodModeKnockback, &g_Config.m_NullBindKnockback, CNullAuth::FEATURE_HOLDING, KIND_TOGGLE, CAT_SURVIVAL, &g_Config.m_NrxBindKnockback},
 		{"Hook counter", &g_Config.m_NullGodModeHookCounter, &g_Config.m_NullBindHookCounter, CNullAuth::FEATURE_SERIAL, KIND_TOGGLE, CAT_COMBAT, &g_Config.m_NrxBindHookCounter},
 		{"Avoid Freeze", &g_Config.m_NullGodMode, &g_Config.m_NullBindGodMode, CNullAuth::FEATURE_NEVERDIE, KIND_TOGGLE, CAT_SURVIVAL},
 		{"Avoid Freeze (dummy)", &g_Config.m_NullGodModeDummy, &g_Config.m_NullBindGodModeDummy, CNullAuth::FEATURE_DUMMY, KIND_TOGGLE, CAT_SURVIVAL, &g_Config.m_NrxBindGodModeDummy},
@@ -132,9 +133,9 @@ bool CNullBinds::OnInput(const IInput::CEvent &Event)
 		const bool Match = Press && Primary && Slot.m_ModifierMask == Modifiers;
 		if(!Match && !EndHold)
 			continue;
-		// A feature outside the account's tier can never fire, even if a key was somehow
-		// assigned - the same gate the feature carries in its own code.
-		if(!Entitled(Bind))
+		// A held key must still release after the UI opens or access changes.
+		// Only activation requires entitlement.
+		if(Match && !Entitled(Bind))
 			continue;
 
 		// Consume repeat events for dedicated binds without toggling again.

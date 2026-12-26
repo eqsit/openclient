@@ -40,6 +40,8 @@ public:
 	CNetObj_PlayerInput m_aLastData[NUM_DUMMIES];
 	// Physical key state stays separate from Avoid's injected hook input.
 	int m_aPhysicalHook[NUM_DUMMIES] = {};
+	int m_aNrxReleaseTick[NUM_DUMMIES] = {};
+	bool m_aFastAutoHook[NUM_DUMMIES] = {};
 	bool m_aPhysicalFire[NUM_DUMMIES]{};
 	bool m_NrxFlyWasSelected = false;
 	bool m_NrxFlyWasActive = false;

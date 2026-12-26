@@ -94,6 +94,7 @@ namespace OpenKrx
 		mutable std::optional<vec2> m_AssistPoint;
 		mutable std::optional<vec2> m_AutoAimPoint;
 		bool m_Dragged = false;
+		bool m_HasForecast = false;
 		int m_LastDecisionLife = -1;
 		bool m_Tracing = false;
 		CBlatantDiagnostic m_Diagnostic;
@@ -125,9 +126,12 @@ namespace OpenKrx
 		std::optional<vec2> AutoAimPoint() const { return m_AutoAimPoint; }
 		void ExpireAimPoints(vec2 Position, float HookLength);
 		const std::vector<CNetObj_PlayerInput> &LastPlan() const { return m_vLastPlan; }
+		bool HasForecast() const { return m_HasForecast; }
 		int LastDecisionLife() const { return m_LastDecisionLife; }
 
 		// Kept accessible for boundary tests and comparisons against recorded KRX decisions.
+		static CNetObj_PlayerInput SelectCombatInput(const IBlatantSimulation &World, const CNetObj_PlayerInput &Base,
+			const CNetObj_PlayerInput &Proposed, int CheckTicks);
 		static CActionGroups ActionGroups(int Direction, bool Hook);
 		static int ConstantLife(const IBlatantSimulation &World, const CNetObj_PlayerInput &Input, int CheckTicks);
 		// Optional user-requested policy; the recovered KRX planner remains intact.

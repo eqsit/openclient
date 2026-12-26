@@ -6,6 +6,7 @@
 #include <base/math.h>
 
 #include <engine/shared/config.h>
+#include <engine/shared/client_profile.h>
 
 #include <game/collision.h>
 #include <game/gamecore.h>
@@ -546,7 +547,8 @@ void CNullCombat::ApplyJuke(CNetObj_PlayerInput *pInput, int Dummy, bool Surviva
 	// off no matter what the mode says - juke only ever runs after a release. The menu shows and
 	// locks this; here is the runtime half of the same rule.
 	const int Mode = g_Config.m_NullJukeMode;
-	const bool AllowWhileHooked = (Mode == 1 || Mode == 2) && !g_Config.m_NullGodModeHookCounter;
+	const bool Counter = g_Config.m_NullGodModeHookCounter && (!OpenKrx::NrxProfileActive() || GameClient()->m_GodMode.NrxDefenseEnabled());
+	const bool AllowWhileHooked = (Mode == 1 || Mode == 2) && !Counter;
 	const bool AllowAfterFreed = (Mode == 0 || Mode == 2);
 
 	// Who has US on their rope right now.
@@ -715,6 +717,22 @@ bool CNullCombat::AutoGrenadeSelfSafe(int Dummy, const CNetObj_PlayerInput &Shot
 			return false;
 	}
 	return true;
+}
+
+void CNullCombat::PrepareNrx(CNetObj_PlayerInput &Input, bool Reserved, bool Releasing)
+{
+	const int Slot = g_Config.m_ClDummy;
+	m_Motion = {};
+	m_Motion.m_BaseDirection = Input.m_Direction;
+	const bool PlayerHook = Input.m_Hook != 0;
+	const bool Defense = GameClient()->m_GodMode.ProposeDefense(Input, Reserved || Releasing);
+	const bool HookBusy = Reserved || (!PlayerHook && Input.m_Hook) || (Input.m_Fire & 1);
+	const bool Anchor = g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 2;
+	// Keep the anchor's user override for the rest of the same grab.
+	if(!Releasing)
+		ApplyAnchorHook(&Input, Slot, HookBusy || !Anchor, PlayerHook);
+	ApplyJuke(&Input, Slot, Defense);
+	ApplyHookFlicker(&Input, Slot, HookBusy || m_Motion.m_AnchorTicks || Defense);
 }
 
 void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool PlayerHook)

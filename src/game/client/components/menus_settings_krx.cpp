@@ -217,8 +217,8 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			color_cast<ColorRGBA>(ColorHSLA(Default)), false);
 	};
 	const auto Choice = [&](int &Value, const char *pText, const char **ppNames, int Count, int Index, bool Indent = false) {
-		static CUi::SDropDownState s_aDropDowns[36];
-		static CScrollRegion s_aDropDownScrolls[36];
+		static CUi::SDropDownState s_aDropDowns[40];
+		static CScrollRegion s_aDropDownScrolls[40];
 		Body.HSplitTop(20.0f, &Row, &Body);
 		if(Indent)
 			Row.VSplitLeft(20.0f, nullptr, &Row);
@@ -267,7 +267,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 	};
 
 	const auto Bind = [&](int &Value, const char *pLabel, int Index, float LabelWidth = 135.0f) {
-		static CButtonContainer s_aReaders[12], s_aClears[12];
+		static CButtonContainer s_aReaders[20], s_aClears[20];
 		CUIRect Label;
 		Body.HSplitTop(20.0f, &Row, &Body);
 		Row.VSplitLeft(LabelWidth, &Label, &Row);
@@ -677,11 +677,28 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				g_Config.m_NrxBoostHookMs = 1000;
 			}
 		}
-		if(Card(Left, 205.0f + 20.0f * (g_Config.m_KrxQuickStop + g_Config.m_KrxAutoJumpSave), "Bots", "https://krxclient.gitbook.io/docs/features/misc"))
+		const float PvpHeight = Nrx ? 40.0f + 20.0f * g_Config.m_NullHookFlicker + 40.0f * g_Config.m_NullJuke : 0.0f;
+		if(Card(Left, 205.0f + PvpHeight + 20.0f * (g_Config.m_KrxQuickStop + g_Config.m_KrxAutoJumpSave), "Bots", "https://krxclient.gitbook.io/docs/features/misc"))
 		{
 			Check(g_Config.m_KrxMoonwalk, "Moonwalk");
 			Check(g_Config.m_KrxAutoFire, "Auto Fire");
 			Check(g_Config.m_KrxAutoRehook, "Auto Rehook");
+			if(Nrx)
+			{
+				Check(g_Config.m_NullHookFlicker, "Hook Flicker");
+				if(g_Config.m_NullHookFlicker)
+				{
+					const char *apDelays[] = {Localize("Slow"), Localize("Medium"), Localize("Fast")};
+					Choice(g_Config.m_NullHookFlickerDelay, "Delay", apDelays, 3, 38, true);
+				}
+				Check(g_Config.m_NullJuke, "Juke");
+				if(g_Config.m_NullJuke)
+				{
+					const char *apModes[] = {Localize("After release"), Localize("While hooked"), Localize("Both")};
+					Choice(g_Config.m_NullJukeMode, "Mode", apModes, 3, 39, true);
+					Slider(g_Config.m_NullJukeTicks, "Juke duration (ticks)", 2, 100, true);
+				}
+			}
 			Check(g_Config.m_KrxAutoJumpSave, "Auto jump save", false, "Automatically jumps when it can save you");
 			if(g_Config.m_KrxAutoJumpSave)
 			{
@@ -1606,7 +1623,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 	}
 	else if(MenuTab == 5)
 	{
-		if(Card(Left, 290.0f, "Hotkeys"))
+		if(Card(Left, 290.0f + (Nrx ? 8 * 22.0f : 0.0f), "Hotkeys"))
 		{
 			Key(0, "Balance Bot:", "+toggle krx_balancebot 1 0");
 			Key(1, "Emote Spam:", "+toggle krx_emotespam 1 0");
@@ -1619,6 +1636,17 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			Key(8, "Avoid Freeze:", "toggle krx_avoidfreeze 1 0");
 			Key(9, "Auto Edge:", "+toggle krx_autoedge 1 0", "toggle krx_autoedge 1 0");
 			Key(10, "Laser Unfreeze Bot:", "toggle krx_unfreezebot 1 0");
+			if(Nrx)
+			{
+				Bind(g_Config.m_NullBindKnockback, "Position Hold:", 12);
+				Bind(g_Config.m_NullBindDodging, "Dodging Shots:", 13);
+				Bind(g_Config.m_NullBindHammerDodge, "Avoid Hammers:", 14);
+				Bind(g_Config.m_NullBindAvoidRocket, "Avoid Rockets:", 15);
+				Bind(g_Config.m_NullBindHookCounter, "Hook Counter:", 16);
+				Bind(g_Config.m_NullBindAnchorHook, "Anchor Hook:", 17);
+				Bind(g_Config.m_NullBindHookFlicker, "Hook Flicker:", 18);
+				Bind(g_Config.m_NullBindJuke, "Juke:", 19);
+			}
 		}
 		if(Card(Right, g_Config.m_KrxPredictionAdvancedSettings ? 225.0f : 125.0f, "Settings", "https://krxclient.gitbook.io/docs/features/settings"))
 		{

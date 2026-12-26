@@ -36,6 +36,9 @@
 
 namespace {
 
+constexpr int NRX_DEFENSE_US = 5000;
+constexpr int NRX_RESCUE_RESERVE_US = 3000;
+
 // A step in velocity big enough that something acted on the tee rather than the
 // tee acting on itself. Nothing a player can press moves them this much in one
 // tick from a standing start; a hammer, a blast or a hook catching all do.
@@ -127,6 +130,7 @@ void CGodMode::OnReset()
 	m_Sim.Clear();
 	m_HasOutput = false;
 	m_LastThinkTick = -1;
+	m_NrxDefenseSlot = m_NrxDefenseClient = -1;
 	m_Forecast = {};
 	m_CorrectionTick = -1000;
 	m_RescueJumpTick = m_RescueHookTick = -1;
@@ -198,13 +202,72 @@ void CGodMode::OnConsoleInit()
 	Console()->Register("null_trace_clear", "", CFGFLAG_CLIENT, ConDeleteBlackBox, this, "Clear the saved Avoid trace");
 }
 
+bool CGodMode::NrxPvp() const
+{
+	return !m_IsForDummy && OpenKrx::NrxProfileActive();
+}
+
+bool CGodMode::NrxDefenseEnabled() const
+{
+	return NrxPvp() && g_Config.m_AvoidAgentType == 2 && g_Config.m_AvoidFreeze &&
+		(g_Config.m_NullGodModeKnockback || g_Config.m_NullGodModeWeapons || g_Config.m_NullGodModeHammerDodge ||
+			g_Config.m_NullGodModeAvoidRocket || g_Config.m_NullGodModeHookCounter) &&
+		!GameClient()->m_Menus.IsActive() && !GameClient()->m_Tas.Active() &&
+		!g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay && !OpenKrx::NrxFlySelected();
+}
+
+void CGodMode::ReleaseNrxHook()
+{
+	m_HookCommit = 0;
+	m_HookOpportunistic = false;
+	m_HookAimNeeded = false;
+	if(m_HasOutput && m_Output.m_Hook)
+	{
+		m_HasOutput = m_HasLast = false;
+		m_PlanTick = m_PlanLen = 0;
+		m_Planner.DropPlan();
+	}
+}
+
+// Only propose motion. Blatant evaluates the actual packet, and Rocket Save owns rescue fire.
+bool CGodMode::ProposeDefense(CNetObj_PlayerInput &Input, bool HookReserved)
+{
+	const int Age = Client()->PredGameTick(g_Config.m_ClDummy) - m_LastThinkTick;
+	if(!NrxDefenseEnabled() || !m_Watching || Age < 0 || Age > 1 ||
+		m_NrxDefenseSlot != g_Config.m_ClDummy || m_NrxDefenseClient != GameClient()->m_aLocalIds[g_Config.m_ClDummy])
+		return false;
+	if(!m_HasOutput && m_HookCommit > 0 && !HookReserved && !Input.m_Hook && !(Input.m_Fire & 1))
+	{
+		Input.m_Hook = 1;
+		if(m_HookAimNeeded)
+		{
+			Input.m_TargetX = m_HookAimX;
+			Input.m_TargetY = m_HookAimY;
+		}
+		return true;
+	}
+	if(!m_HasOutput ||
+		(!Knockback() && !Dodging() && !(m_Hooked && EffHookCounter()) &&
+			!(g_Config.m_NullGodModeWeapons && m_Sim.HasExternalWeapon())))
+		return false;
+	Input.m_Direction = m_Output.m_Direction;
+	Input.m_Jump |= m_Output.m_Jump;
+	if(!HookReserved && !Input.m_Hook && !(Input.m_Fire & 1) && m_Output.m_Hook)
+	{
+		Input.m_Hook = 1;
+		Input.m_TargetX = m_Output.m_TargetX;
+		Input.m_TargetY = m_Output.m_TargetY;
+	}
+	return true;
+}
+
 bool CGodMode::Armed() const
 {
 	if(GameClient()->m_NullHud.SuspendAvoid())
 		return false;
 	if(m_IsForDummy)
 #if NULL_BUILD_DUMMY
-		return (g_Config.m_NullGodModeDummy || (OpenKrx::NrxProfileActive() && g_Config.m_NullSerialKillerDummy)) &&
+		return !GameClient()->DummyHookHeld() && (g_Config.m_NullGodModeDummy || (OpenKrx::NrxProfileActive() && g_Config.m_NullSerialKillerDummy)) &&
 			(!OpenKrx::NrxProfileActive() || (!OpenKrx::NrxManualDummy() && !GameClient()->NrxPairFlyOwnsDummy() &&
 				!GameClient()->m_Tas.Active() && !g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay)) &&
 		       GameClient()->m_NullAuth.Feature(CNullAuth::FEATURE_DUMMY);
@@ -213,6 +276,8 @@ bool CGodMode::Armed() const
 		// so the dummy instance is never armed here.
 		return false;
 #endif
+	if(NrxPvp())
+		return NrxDefenseEnabled();
 	return g_Config.m_NullGodMode != 0 || GameClient()->m_FlyMode.HandsOffActive();
 }
 
@@ -374,7 +439,7 @@ bool CGodMode::CanAnswerRocket(const CNetObj_PlayerInput &Input, int Weapon, int
 	// An optional counter must not borrow a manual press, change weapons,
 	// or take over the other tee. Check again at send time.
 	auto *pClient = GameClient();
-	if(m_IsForDummy || m_WasHandsOff || m_RestoreWeapon >= 0 || !g_Config.m_NullGodModeRocketDodge ||
+	if(NrxPvp() || m_IsForDummy || m_WasHandsOff || m_RestoreWeapon >= 0 || !g_Config.m_NullGodModeRocketDodge ||
 		!g_Config.m_NullGodModeRocketAnswer || !g_Config.m_NullGodModeWeapons ||
 		!((Weapon == WEAPON_GRENADE && g_Config.m_NullGodModeGrenade) ||
 			(Weapon == WEAPON_HAMMER && g_Config.m_NullGodModeHammer)) ||
@@ -889,7 +954,7 @@ bool CGodMode::FinalizeRescue(const CNetObj_PlayerInput &Input, int Slot)
 		if(m_Output.m_Hook && Input.m_Hook && !Last.m_Hook)
 			m_RescueHookTick = Tick;
 	}
-	if(g_Config.m_NullGodModeTrace && m_TraceCount)
+	if(!NrxPvp() && g_Config.m_NullGodModeTrace && m_TraceCount)
 	{
 		auto &Trace = m_aTrace[(m_TraceHead + TRACE_LENGTH - 1) % TRACE_LENGTH];
 		if(Trace.m_Tick == Tick - 1)
@@ -903,6 +968,8 @@ bool CGodMode::FinalizeRescue(const CNetObj_PlayerInput &Input, int Slot)
 
 void CGodMode::Think(bool Refresh)
 {
+	// Leave time for Blatant and the input packet. Finish in-flight candidates.
+	const int64_t Deadline = NrxPvp() ? time_get_nanoseconds().count() + NRX_DEFENSE_US * 1000 : 0;
 	m_EarlyRescue = false;
 	m_AutonomousPlanSafe = false;
 	// The survival machine is a paid feature like the rest, so it runs only for a
@@ -1043,7 +1110,7 @@ void CGodMode::Think(bool Refresh)
 		// hole the dummy's deaths were falling through: it fights hard, dies hard, and the
 		// black box recorded everything except the moment that mattered. Catch it here so
 		// the ticks leading in are kept. Timed on the steered clock like every other dump.
-		if(g_Config.m_NullGodModeTrace && m_WasAlive && m_TraceCount > 0)
+		if(!NrxPvp() && g_Config.m_NullGodModeTrace && m_WasAlive && m_TraceCount > 0)
 		{
 			const int NowTick = Client()->PredGameTick(g_Config.m_ClDummy);
 			if(NowTick > m_LastDumpTick + 10)
@@ -1102,7 +1169,7 @@ void CGodMode::Think(bool Refresh)
 	// almost always empty or one long. (Idle players were marked above, before the prune.)
 	m_Sim.SetHammerThreats(HammerThreatMode());
 	m_Sim.SetAvoidRocketThreats(AvoidRocketThreatMode());
-	m_Sim.SetRocketThreats(g_Config.m_NullGodModeRocketDodge ?
+	m_Sim.SetRocketThreats((!NrxPvp() && g_Config.m_NullGodModeRocketDodge) ?
 				       (float)g_Config.m_NullGodModeRocketRange :
 				       0.0f,
 		(float)g_Config.m_NullGodModeRocketNear, g_Config.m_NullGodModeRocketLookahead);
@@ -1205,7 +1272,7 @@ void CGodMode::Think(bool Refresh)
 	const bool FrozenNow = m_Sim.Frozen();
 	const bool Corrected = !m_IsForDummy && TrackForecast(NowTick, Dummy, ClientId, Refresh);
 	const bool DeadNow = m_Sim.Dead();
-	if(g_Config.m_NullGodModeTrace && m_TraceCount > 0 &&
+	if(!NrxPvp() && g_Config.m_NullGodModeTrace && m_TraceCount > 0 &&
 		((FrozenNow && !m_WasFrozen) || (DeadNow && m_WasAlive)) &&
 		NowTick > m_LastDumpTick + 10)
 	{
@@ -1452,9 +1519,23 @@ void CGodMode::Think(bool Refresh)
 	m_OurDoing = OurJump || OurRope || m_OwnShell;
 	m_SpeedUp = SpeedUp;
 
+	// Blatant already checks the terrain. Without a hold point to maintain,
+	// an active plan or a combat threat, no NRX action needs a second rollout.
+	if(NrxPvp() && !EffKnockback() && !(Dragged && EffHookCounter()) &&
+		!m_NumHammerThreats && !m_NumAvoidRocketThreats &&
+		!(g_Config.m_NullGodModeWeapons && m_Sim.HasExternalWeapon()) &&
+		!m_HookCommit && !m_CutCommit && m_PlanTick >= m_PlanLen)
+	{
+		m_Engaged = m_Urgent = m_Resisting = false;
+		m_Standby = STANDBY_CALM;
+		m_Hold = Pos;
+		return;
+	}
+
 	// Shot visualization rewinds and advances the working world. All reads
 	// from its original character must be finished before this rollout.
-	TraceShots(Held);
+	if(!NrxPvp())
+		TraceShots(Held);
 
 	// Watch first.
 	//
@@ -1628,7 +1709,7 @@ void CGodMode::Think(bool Refresh)
 	// the full horizon); lowering it trades "cuts too early" for the opposite risk if taken too far.
 	const int CutTicks = g_Config.m_NullGodModeCutTicks > 0 ? g_Config.m_NullGodModeCutTicks : g_Config.m_NullGodModeHorizon;
 	PhaseBegin();
-	const bool LetGoNow = g_Config.m_NullGodModeLetGo && Held.m_Hook != 0 &&
+	const bool LetGoNow = !NrxPvp() && g_Config.m_NullGodModeLetGo && Held.m_Hook != 0 &&
 			      m_Watch.m_Ticks < CutTicks &&
 			      CutSurvives(Held, CUT_HOOK, FailOnFreeze, false, true, CutTicks) &&
 			      !CutSurvives(Held, CUT_HOOK, FailOnFreeze, true, false, CutTicks);
@@ -1687,6 +1768,7 @@ void CGodMode::Think(bool Refresh)
 	// scoring. The anchor is re-read further down, after the player has had their
 	// chance to steer it.
 	CNullGoal Goal;
+	Goal.m_DeadlineNs = Deadline;
 	// Dummy avoidance promises not to freeze, including at the end of a rescue.
 	// A finite freeze penalty otherwise permits an alive-but-frozen winner.
 	Goal.m_MustEndSafe = m_IsForDummy || m_WasHandsOff;
@@ -1803,7 +1885,7 @@ void CGodMode::Think(bool Refresh)
 	// is worth against everything else - so it is a weight, and it can only ever
 	// decide between moves that already survive. When holding position is what
 	// kills us, it loses, because staying alive was never in the same competition.
-	if(Pushed)
+	if(Pushed && !NrxPvp())
 		Goal.m_HoldWeight *= g_Config.m_NullGodModeAntiKnockback / 100.0f;
 
 	// A hook the player is holding onto somebody is not just a key they pressed.
@@ -1968,7 +2050,11 @@ void CGodMode::Think(bool Refresh)
 	m_PlanTick = 0;
 	m_PlanLen = 0;
 
-	if(m_Watch.m_Ticks >= Release)
+	// Terrain-only interventions belong to Blatant. Keep the original quiet
+	// return and spacing searches, including their moving anchor and safety veto.
+	const bool CombatOnly = NrxPvp() && !(m_Hooked && EffHookCounter()) &&
+		!(g_Config.m_NullGodModeWeapons && m_Sim.HasExternalWeapon());
+	if(CombatOnly || m_Watch.m_Ticks >= Release)
 	{
 		m_Engaged = false;
 		m_Urgent = false;
@@ -1986,7 +2072,9 @@ void CGodMode::Think(bool Refresh)
 		// that crosses a line, and placed here rather than above the threshold so it
 		// can never pre-empt the survival path.
 		PhaseBegin();
-		const bool OnBrink = BuildVeto(Held, FailOnFreeze);
+		// NRX consumes only the anchor decision here. A push or resistance
+		// already pins the anchor, and Blatant checks the outgoing input.
+		const bool OnBrink = (NrxPvp() && (Pushed || m_Resisting)) || BuildVeto(Held, FailOnFreeze);
 		PhaseEnd(PHASE_VETO);
 
 		// The anchor first, before anything can consume the tick.
@@ -2003,6 +2091,15 @@ void CGodMode::Think(bool Refresh)
 		// the tee is standing this tick, which is true whether or not anything else
 		// goes on to use the tick.
 		UpdateAnchor(Pos, OnBrink, Pushed);
+
+		// Counter-positioning can be the only enabled NRX defense. Use the
+		// redirected goal even when there is no imminent terrain emergency.
+		if(NrxPvp() && m_Hooked && EffHookCounter())
+		{
+			m_Sim.Rewind();
+			TakeOpportunity(Held, Goal, REASON_SURVIVAL);
+			return;
+		}
 
 		// Then the three, in the order of how soon each stops being possible.
 		// Resisting a shove and staying out of a swing can both be done a tick later
@@ -2066,7 +2163,8 @@ void CGodMode::Think(bool Refresh)
 	PhaseBegin();
 	// Engaged path: no doom probe. The search owns the tick here, and OverrideInput drops the table
 	// on any tick a plan produced output, so the probe's rollouts would be paid for and thrown away.
-	BuildVeto(Held, FailOnFreeze, false);
+	if(!NrxPvp())
+		BuildVeto(Held, FailOnFreeze, false);
 	PhaseEnd(PHASE_VETO);
 
 	// The player steers the anchor, since they can no longer steer the tee.
@@ -2154,7 +2252,7 @@ void CGodMode::Think(bool Refresh)
 	// a step in velocity that already happened, or trouble already inside half the
 	// margin. Nothing here is an opinion about the next tick.
 	m_Urgent = m_Watch.m_Ticks * 2 <= m_React || Pushed ||
-		   (g_Config.m_NullGodModeWeapons && m_Sim.HasWeaponEntities());
+		   (g_Config.m_NullGodModeWeapons && (NrxPvp() ? m_Sim.HasExternalWeapon() : m_Sim.HasWeaponEntities()));
 
 	// The last moment, asked of the engine instead of guessed at.
 	//
@@ -2187,7 +2285,7 @@ void CGodMode::Think(bool Refresh)
 	const int Margin = std::min(6, std::max(1, g_Config.m_NullGodModeGrace) + std::clamp(Lead - 1, 0, 2));
 	m_EarlyRescue = LiveAvoid() && Unstable && Lead > 1 && m_Watch.m_Ticks <= Margin &&
 		m_Watch.m_Ticks < EffHorizon();
-	const bool Deferrable = !m_EarlyRescue && g_Config.m_NullGodModeLastMoment && m_Watch.m_Ticks > 0 &&
+	const bool Deferrable = !Goal.Expired() && !m_EarlyRescue && g_Config.m_NullGodModeLastMoment && m_Watch.m_Ticks > 0 &&
 				RescuableAfter(Held, Goal, FailOnFreeze, g_Config.m_NullGodModeGrace);
 	PhaseEnd(PHASE_DEFER);
 	if(Deferrable)
@@ -2264,7 +2362,7 @@ void CGodMode::Think(bool Refresh)
 	// by "a tick from now nothing saves us", HOW is answered by the smallest cut
 	// first and the search when that is not enough. So the timing test is gone and
 	// this is only asked once the moment has already arrived.
-	if(g_Config.m_NullGodModeLetGo)
+	if(!NrxPvp() && g_Config.m_NullGodModeLetGo)
 	{
 		PhaseBegin();
 		const int Cut = FindMinimalCut(Held, FailOnFreeze);
@@ -2340,6 +2438,12 @@ void CGodMode::Think(bool Refresh)
 	// a grenade in it - so before settling for the least bad way to die, the tee
 	// is asked what it could do with the weapon it is carrying. In every other
 	// case this costs nothing at all, because it does not run.
+	if(NrxPvp() && !m_Planner.HasPlan())
+	{
+		m_HookCommit = 0;
+		m_HasOutput = false;
+		return;
+	}
 	if(m_Doomed && m_Planner.NumWeaponMoves() == 0)
 	{
 		AddWeaponMoves(Pos, CanFire ? ActiveWeapon : -1, CanJump, pHammerTarget, true);
@@ -2356,7 +2460,7 @@ void CGodMode::Think(bool Refresh)
 	// from it, bouncing a shot off a wall so it returns and unfreezes us. Elite, opt-in, and
 	// only ever here, after everything else has failed. On success it fills m_Output and the
 	// pending shot itself, so FireWeapon/HookHold below are left as they are.
-	if(m_Doomed && TryLaserWake(Held, Pos, CanFire ? ActiveWeapon : -1))
+	if(!NrxPvp() && m_Doomed && TryLaserWake(Held, Pos, CanFire ? ActiveWeapon : -1))
 	{
 		FireWeapon = m_PendingFireWeapon;
 		HookHold = 0;
@@ -2638,6 +2742,14 @@ bool CGodMode::RescuableAfter(const CNetObj_PlayerInput &Held, const CNullGoal &
 	// the tee a little earlier than it strictly had to - which costs a handover,
 	// not a life.
 	Strict.m_ChainSeeds = 0;
+	// Reserve the last 3 ms for the actual rescue instead of spending
+	// the entire tick proving that the rescue cannot be postponed.
+	if(Strict.m_DeadlineNs)
+	{
+		Strict.m_DeadlineNs -= NRX_RESCUE_RESERVE_US * 1000;
+		if(Strict.Expired())
+			return false;
+	}
 
 	// Only whether anything survived. What it was is not worth keeping: it is the
 	// answer to next tick's question, and next tick gets to ask it against a world
@@ -3285,7 +3397,7 @@ bool CGodMode::DodgeRocket(const CNetObj_PlayerInput &Player, const CNetObj_Play
 	// not part of the Plus survival core.
 	if(!GameClient()->m_NullAuth.Feature(CNullAuth::FEATURE_EDGE))
 		return false;
-	if(!g_Config.m_NullGodModeRocketDodge || g_Config.m_NullGodModeRocketCost <= 0)
+	if(NrxPvp() || !g_Config.m_NullGodModeRocketDodge || g_Config.m_NullGodModeRocketCost <= 0)
 		return false;
 
 	// Nobody carrying one, before anything is copied.
@@ -3450,7 +3562,7 @@ bool CGodMode::TakeOpportunity(const CNetObj_PlayerInput &Held, const CNullGoal 
 	bool AllowWeapons)
 {
 	CCharacter *pChar = m_Sim.Char();
-	if(pChar == nullptr)
+	if(pChar == nullptr || Goal.Expired())
 		return false;
 
 	const bool CanJump = pChar->IsGrounded() || !(pChar->GetJumped() & 2);
@@ -4171,8 +4283,8 @@ void CGodMode::AddWeaponMoves(vec2 Pos, int ActiveWeapon, bool CanJump, const ve
 	const bool CanFire = ActiveWeapon >= 0;
 	const bool HaveGrenade = CanFire && (ActiveWeapon == WEAPON_GRENADE || (AutoWeapon && Owns(WEAPON_GRENADE)));
 	const bool HaveHammer = CanFire && (ActiveWeapon == WEAPON_HAMMER || (AutoWeapon && Owns(WEAPON_HAMMER)));
-	const bool Grenade = g_Config.m_NullGodModeGrenade && HaveGrenade;
-	const bool Hammer = g_Config.m_NullGodModeHammer && HaveHammer && pHammerTarget != nullptr;
+	const bool Grenade = !NrxPvp() && g_Config.m_NullGodModeGrenade && HaveGrenade;
+	const bool Hammer = !NrxPvp() && g_Config.m_NullGodModeHammer && HaveHammer && pHammerTarget != nullptr;
 
 	if(!Grenade && !Hammer)
 		return;
@@ -4541,6 +4653,51 @@ void CGodMode::SyncAvoidMode()
 
 void CGodMode::OnRender()
 {
+	if(NrxPvp())
+	{
+		if(!NrxDefenseEnabled() || Client()->State() != IClient::STATE_ONLINE || GameClient()->m_Snap.m_SpecInfo.m_Active)
+		{
+			if(m_LastThinkTick >= 0)
+				OnReset();
+			return;
+		}
+		const int Slot = g_Config.m_ClDummy;
+		const int Local = GameClient()->m_aLocalIds[Slot];
+		const int Tick = Client()->PredGameTick(Slot);
+		if(m_LastThinkTick >= 0 && (Tick < m_LastThinkTick || Tick > m_LastThinkTick + 1 ||
+			Slot != m_NrxDefenseSlot || Local != m_NrxDefenseClient))
+			OnReset();
+		if(Tick != m_LastThinkTick)
+		{
+			// In solo play Blatant already owns terrain safety. Avoid copying
+			// and simulating the world again just to react to our own launch.
+			auto &World = GameClient()->NullPredictionWorld(Slot);
+			auto *pLocal = World.GetCharacterById(Local);
+			const bool Alone = pLocal && World.FindFirst(CGameWorld::ENTTYPE_CHARACTER) == pLocal && !pLocal->TypeNext();
+			if(!pLocal || (Alone && !(g_Config.m_NullGodModeWeapons && CNullSim::HasExternalWeapon(World, Local))))
+			{
+				if(m_LastThinkTick >= 0)
+					OnReset();
+				return;
+			}
+			m_NrxDefenseSlot = Slot;
+			m_NrxDefenseClient = Local;
+			m_LastThinkTick = Tick;
+			// Only continue a defense if the final packet retained its movement.
+			const auto &Sent = GameClient()->m_Controls.m_aLastData[g_Config.m_ClDummy];
+			m_HasLast = m_HasOutput && Sent.m_Direction == m_Output.m_Direction &&
+				Sent.m_Jump == m_Output.m_Jump && Sent.m_Hook == m_Output.m_Hook;
+			if(m_HasLast)
+				m_Last = Sent;
+			Think(false);
+		}
+		if(m_Watching)
+		{
+			DrawHammerReach();
+			DrawAvoidRocketReach();
+		}
+		return;
+	}
 	SyncAvoidMode();
 	if(Client()->State() == IClient::STATE_DEMOPLAYBACK)
 	{
@@ -4672,7 +4829,7 @@ void CGodMode::OnRender()
 		// dummy to null_trace_dummy.txt (see DumpTrace). Kept apart so the two never
 		// interleave, but both are kept - the dummy's deaths are exactly what the
 		// fine-tuning reads.
-		if(g_Config.m_NullGodModeTrace && m_Watching)
+		if(!NrxPvp() && g_Config.m_NullGodModeTrace && m_Watching)
 		{
 			Record(NullHeldInput(GameClient(), m_IsForDummy ? (1 - g_Config.m_ClDummy) : g_Config.m_ClDummy));
 

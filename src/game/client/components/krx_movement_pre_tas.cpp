@@ -27,8 +27,8 @@ void CKrxMovementPreTas::OnReset()
 
 bool CKrxMovementPreTas::UpdateFastInput()
 {
-		if(!OpenKrx::KrxProfileActive())
-			return false;
+	if(!OpenKrx::KrxProfileActive())
+		return false;
 	// Original 23e070 copies all ten input words, derives direction from physical
 	// keys, and compares the seven non-aim action fields with the old cache.
 	const int Slot = g_Config.m_ClDummy;
@@ -40,6 +40,8 @@ bool CKrxMovementPreTas::UpdateFastInput()
 		Input.m_TargetX = (int)Controls.m_aMousePos[Slot].x;
 		Input.m_TargetY = (int)Controls.m_aMousePos[Slot].y;
 	}
+	if(OpenKrx::NrxProfileActive() && Controls.m_aFastAutoHook[Slot])
+		Input.m_Hook = 1;
 	const bool Changed = Input.m_Direction != m_FastInput.m_Direction ||
 			     Input.m_Jump != m_FastInput.m_Jump || Input.m_Fire != m_FastInput.m_Fire ||
 			     Input.m_Hook != m_FastInput.m_Hook || Input.m_WantedWeapon != m_FastInput.m_WantedWeapon ||

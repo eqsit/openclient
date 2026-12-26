@@ -506,6 +506,8 @@ public:
 	 * decide what the shot will do - that is what simulating it is for.
 	 */
 	bool HasWeaponEntities();
+	static bool HasExternalWeapon(CGameWorld &World, int Local);
+	bool HasExternalWeapon() { return HasExternalWeapon(m_Base, m_ClientId); }
 	bool HasProjectile(CProjectile *pShot);
 
 	/**

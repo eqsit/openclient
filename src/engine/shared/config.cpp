@@ -302,6 +302,8 @@ bool SharedNrxSetting(const char *pName, int Flags)
 	// Only the Null features used by NRX keep the same values as NullClient.
 	return Is("null_aimbot") || Starts("null_aimbot_") || Is("null_ping_lead") || Starts("null_bind_aimbot") ||
 	       Starts("null_flymode") || Starts("null_bind_fly") || Starts("null_hands_off") ||
+	       Starts("null_juke") || Starts("null_hook_flicker") || Starts("null_anchor_hook") ||
+	       Is("null_bind_juke") || Is("null_bind_hook_flicker") || Is("null_bind_anchor_hook") || Is("null_bind_knockback") ||
 	       Is("null_godmode_dummy") || Is("null_bind_godmode_dummy") ||
 	       (Starts("null_godmode_") && !Starts("null_godmode_visual") && !Starts("null_godmode_shot_path")) ||
 	       Is("null_bind_dodging") || Is("null_bind_avoid_rocket") || Is("null_bind_hammer_dodge") || Is("null_bind_hook_counter") ||

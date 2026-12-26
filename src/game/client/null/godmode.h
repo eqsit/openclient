@@ -75,6 +75,10 @@ public:
 	void FilterAutonomousJump(CNetObj_PlayerInput *pInput) const;
 
 	/** Whether god mode is currently steering rather than watching. */
+	bool NrxPvp() const;
+	bool NrxDefenseEnabled() const;
+	void ReleaseNrxHook();
+	bool ProposeDefense(CNetObj_PlayerInput &Input, bool HookReserved);
 	bool IsEngaged() const { return m_Engaged; }
 
 	/**
@@ -551,6 +555,8 @@ private:
 	CNetObj_PlayerInput m_Output;
 	bool m_HasOutput = false;
 	int m_LastThinkTick = -1;
+	int m_NrxDefenseSlot = -1;
+	int m_NrxDefenseClient = -1;
 	bool m_WasHandsOff = false;
 	int m_HandsOffSlot = -1;
 

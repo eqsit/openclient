@@ -14,6 +14,7 @@
 #include <game/collision.h>
 #include <game/mapitems.h>
 
+#include <algorithm>
 #include <chrono>
 
 namespace OpenKrx
@@ -150,16 +151,44 @@ namespace OpenKrx
 		return EAvoidGate::Pass;
 	}
 
+	// LastPlan also stores NSIF history. Only use a continuation verified by
+	// this decision, and only if later helpers preserved the evaluated motion.
+	int CAvoid::CopyMovementForecast(const CNetObj_PlayerInput &Current, CNetObj_PlayerInput *pOut, int Capacity) const
+	{
+		if(!Active() || !m_Planner.HasForecast() || !m_Diagnostic.m_Proposed)
+			return 0;
+		const auto &First = *m_Diagnostic.m_Proposed;
+		if(First.m_Direction != Current.m_Direction || First.m_Jump != Current.m_Jump ||
+			First.m_Hook != Current.m_Hook || (First.m_Hook &&
+				(First.m_TargetX != Current.m_TargetX || First.m_TargetY != Current.m_TargetY)))
+			return 0;
+		const auto &Plan = m_Planner.LastPlan();
+		int Count = 0;
+		for(size_t i = 1; i < Plan.size() && Count < Capacity; ++i)
+		{
+			auto &Next = pOut[Count++];
+			Next = Current;
+			Next.m_Direction = Plan[i].m_Direction;
+			Next.m_Jump = Plan[i].m_Jump;
+			Next.m_Hook = Plan[i].m_Hook;
+			Next.m_TargetX = Plan[i].m_TargetX;
+			Next.m_TargetY = Plan[i].m_TargetY;
+		}
+		return Count;
+	}
+
 	void CAvoid::OnReset()
 	{
 		m_Planner.Reset();
+		m_Diagnostic = {};
 		m_WasActive = false;
 		m_LastClientId = -1;
 		m_LastSlot = -1;
 		m_OwnsHook = false;
 	}
 
-	CNetObj_PlayerInput CAvoid::AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, vec2 MouseAim, bool ManualHook, CQuickStop &QuickStop)
+	CNetObj_PlayerInput CAvoid::AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, vec2 MouseAim, bool ManualHook, CQuickStop &QuickStop,
+		const CNetObj_PlayerInput *pBeforeCombat)
 	{
 		m_Diagnostic = {};
 		m_Diagnostic.m_ManualHook = ManualHook;
@@ -196,12 +225,20 @@ namespace OpenKrx
 		m_LastSlot = g_Config.m_ClDummy;
 		const CBlatantSettings Settings = SettingsFromConfig();
 		m_Planner.SetSettings(Settings);
-		m_Planner.ReleaseAutoDrag(Input);
+		const bool Released = m_Planner.ReleaseAutoDrag(Input);
 		auto pSimulation = CreateSimulation(pGameClient, ClientId, Settings.m_PlayerPrediction);
 		if(!pSimulation->Valid())
 		{
 			m_Diagnostic.m_pGate = "invalid_simulation";
 			m_OwnsHook = false;
+			// A PvP proposal must not bypass validation when prediction
+			// disappears between the controls gate and simulation creation.
+			if(pBeforeCombat)
+			{
+				Input = *pBeforeCombat;
+				if(Released)
+					Input.m_Hook = 0;
+			}
 			return Input;
 		}
 		m_Diagnostic.m_pGate = "evaluated";
@@ -211,7 +248,20 @@ namespace OpenKrx
 		// after Rocket has already retired its release timer.
 		m_Planner.SynchronizeFireCounter(Input.m_Fire);
 		// Blatant may deliberately choose neutral to coast past a freeze tile.
+		auto BaseStop = QuickStop;
 		QuickStop.Apply(Input);
+		if(pBeforeCombat)
+		{
+			auto Base = *pBeforeCombat;
+			if(Released)
+				Base.m_Hook = 0;
+			BaseStop.Apply(Base);
+			const auto Selected = CBlatantPlanner::SelectCombatInput(*pSimulation, Base, Input,
+				std::max(Settings.m_CheckTicks, Settings.m_KickInTicks));
+			m_Diagnostic.m_FilteredHook = Selected.m_Hook != Input.m_Hook;
+			m_Diagnostic.m_KeptDirection = Selected.m_Direction != Input.m_Direction;
+			Input = Selected;
+		}
 		auto Decision = m_Planner.Decide(*pSimulation, Input, MouseAim);
 		m_Diagnostic.m_Proposed = Decision;
 		int DecisionLife = m_Planner.LastDecisionLife();

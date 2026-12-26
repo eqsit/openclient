@@ -10,6 +10,7 @@
 
 #include "flypath.h"
 
+#include <base/time.h>
 #include <base/vmath.h>
 
 #include <generated/protocol.h>
@@ -367,6 +368,9 @@ public:
 	 * deeper look can add nothing, so it does not run. 0 turns it off.
 	 */
 	int m_ChainSeeds = 0;
+	// Shared across the NRX probe, search and chained continuations. Zero is unlimited.
+	int64_t m_DeadlineNs = 0;
+	bool Expired() const { return m_DeadlineNs && time_get_nanoseconds().count() >= m_DeadlineNs; }
 
 	/**
 	 * How many ticks past the end of a plan the tee is coasted, to see where the
@@ -713,6 +717,7 @@ public:
 	 * Zero for a move with no schedule to speak of. Holding one key until the plan
 	 * ends is the same thing on every tick of it, so there is nothing to owe.
 	 */
+	bool HasPlan() const { return m_HasPlan; }
 	int PlanTicks() const { return m_HasPlan ? m_PlanTicks : 0; }
 	bool PlanPulseFinished(int Tick) const
 	{

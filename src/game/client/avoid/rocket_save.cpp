@@ -334,6 +334,73 @@ namespace OpenKrx
 				return Life(ExistingOnly, m_ClientId, Input, 21);
 			}
 		};
+
+		// A hook takes its aim only at launch. Check both the intended
+		// separation and a one-tick slip, using the actual fire pulse.
+		bool SplitSurvives(const CGameWorld &Source, int ClientId, CNetObj_PlayerInput Hook,
+			const CNetObj_PlayerInput &Shot, bool HookFirst, int Delay)
+		{
+			CGameWorld World;
+			World.CopyWorldIsolated(&Source);
+			auto *pLocal = World.GetCharacterById(ClientId);
+			const int Attack = pLocal->GetAttackTick();
+			const int FireAt = HookFirst ? Delay : 0;
+			const int HookAt = HookFirst ? 0 : Delay;
+			// Count the full rescue horizon from the shot, even when delayed.
+			for(int Step = 0; Step <= 21 + FireAt; ++Step)
+			{
+				auto Sample = Step < FireAt ? Hook : Shot;
+				Sample.m_Hook = Step >= HookAt;
+				if(Step > FireAt)
+				{
+					Sample.m_Fire = (Shot.m_Fire + 1) & INPUT_STATE_MASK;
+					Sample.m_TargetX = Hook.m_TargetX;
+					Sample.m_TargetY = Hook.m_TargetY;
+				}
+				Tick(World, ClientId, Sample);
+				pLocal = World.GetCharacterById(ClientId);
+				if(Frozen(pLocal))
+					return false;
+				if(Step == FireAt && (pLocal->GetAttackTick() == Attack || pLocal->GetActiveWeapon() != WEAPON_GRENADE))
+					return false;
+				if(Step == HookAt && pLocal->Core()->m_HookState == HOOK_IDLE)
+					return false;
+			}
+			return true;
+		}
+
+		enum class ERescueOrder { TOGETHER, HOOK_FIRST, SHOT_FIRST };
+
+		ERescueOrder RescueOrder(const CGameWorld &Source, int ClientId, const CNetObj_PlayerInput &Hook,
+			CNetObj_PlayerInput &Shot, float Radius)
+		{
+			const auto Start = std::chrono::steady_clock::now();
+			// Interleave coarse and fine directions. Preserve the native shot
+			// on timeout or if neither sequence clears the full horizon.
+			for(bool HookFirst : {true, false})
+			{
+				const auto Deadline = Start + std::chrono::microseconds(HookFirst ? 850 : 1500);
+				auto Trial = Shot;
+				for(int i = -1; i < 32; ++i)
+				{
+					if(std::chrono::steady_clock::now() >= Deadline)
+						return ERescueOrder::TOGETHER;
+					if(i >= 0)
+					{
+						const float Angle = ((i % 16) * 2 + i / 16) * pi / 16.f;
+						Trial.m_TargetX = (int)(std::cos(Angle) * Radius);
+						Trial.m_TargetY = (int)(std::sin(Angle) * Radius);
+					}
+					if(SplitSurvives(Source, ClientId, Hook, Trial, HookFirst, 1) &&
+						SplitSurvives(Source, ClientId, Hook, Trial, HookFirst, 2))
+					{
+						Shot = Trial;
+						return HookFirst ? ERescueOrder::HOOK_FIRST : ERescueOrder::SHOT_FIRST;
+					}
+				}
+			}
+			return ERescueOrder::TOGETHER;
+		}
 	}
 
 	bool RocketShotReady(const CCharacter *pPredicted, const CCharacter *pAuthoritative)
@@ -627,6 +694,10 @@ namespace OpenKrx
 
 	CNetObj_PlayerInput CRocketSave::AdjustInputCore(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, bool ManualJump, bool &DefensiveIntent)
 	{
+		const int ActiveSlot = g_Config.m_ClDummy;
+		const int PredTick = pGameClient->Client()->PredGameTick(ActiveSlot);
+		const auto Pending = m_Sequence;
+		m_Sequence = {};
 		const auto *pAuthoritative = pGameClient->KrxGameWorld().GetCharacterById(ClientId);
 		// Reference fire pulses; the requested manual-jump extension is applied below.
 		bool CanFire = true;
@@ -635,7 +706,18 @@ namespace OpenKrx
 		// if the feature has since been disabled.
 		if(m_ReleaseModulo != 0)
 		{
-			if(!OwnsPendingFire(Input.m_Fire, ClientId, g_Config.m_ClDummy))
+			const int Slot = g_Config.m_ClDummy;
+			const bool NrxPulse = NrxProfileActive() && ClientId == m_GeneratedClientId && Slot == m_GeneratedSlot;
+			if(NrxPulse && pGameClient->m_Controls.m_aPhysicalFire[Slot])
+				ClearPulse();
+			else if(NrxPulse && (Input.m_Fire & 1) && Input.m_Fire != m_GeneratedFire)
+			{
+				// A helper may have advanced the counter since we generated the
+				// pulse. Release it without dropping physical Fire.
+				Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+				ClearPulse();
+			}
+			else if(!OwnsPendingFire(Input.m_Fire, ClientId, Slot))
 				ClearPulse();
 			else if(!ShouldReleaseFire(pGameClient->KrxGameWorld().GameTick(), m_ReleaseModulo, Input.m_Fire))
 				CanFire = false;
@@ -668,10 +750,44 @@ namespace OpenKrx
 		thread_local std::mt19937 Generator(std::random_device{}());
 		const bool TimedPulse = ManualJump || NrxProfileActive();
 		const auto ImmediateSwitch = CanFire ? ImmediateWeaponSwitch(*pGameClient, ClientId, Input, WEAPON_GRENADE) : std::nullopt;
-		const int ReleaseModulo = ImmediateSwitch ? 1 : std::uniform_int_distribution<int>(1, 5)(Generator);
+		int ReleaseModulo = ImmediateSwitch ? 1 : std::uniform_int_distribution<int>(1, 5)(Generator);
 		const int ReleaseClock = pGameClient->KrxGameWorld().GameTick();
 		auto Decision = SearchWorld(Snapshot, ClientId, Input, pGameClient->m_Controls.GetMaxMouseDistance(),
 			ManualJump, CanFire, ReleaseModulo, ReleaseClock, ImmediateSwitch ? &*ImmediateSwitch : nullptr);
+		const auto &Last = pGameClient->m_Controls.m_aLastData[ActiveSlot];
+		const int HookState = Source.GetCharacterById(ClientId)->Core()->m_HookState;
+		const bool ManualHook = NrxProfileActive() && CanFire && Input.m_Hook && pGameClient->m_Controls.m_aPhysicalHook[ActiveSlot] &&
+			!pGameClient->NrxNullFlyActive() && !pGameClient->m_Tas.Active() && !g_Config.m_KrxRecordReplay && !g_Config.m_KrxLoadReplay;
+		const bool Follow = ManualHook && Pending.m_Tick == PredTick && Pending.m_Client == ClientId && Pending.m_Slot == ActiveSlot;
+		// The first grenade can still be in flight while an older snapshot
+		// reports a ready weapon. Do not steal the launch with a second pulse.
+		if(Follow && Pending.m_ShotFirst && !Last.m_Hook && HookState == HOOK_IDLE)
+		{
+			DefensiveIntent = true;
+			return Input;
+		}
+		const bool HookEstablished = Last.m_Hook && (HookState == HOOK_GRABBED || HookState == HOOK_FLYING);
+		if(Follow && !Pending.m_ShotFirst && HookEstablished && (!Decision.m_Fired || Decision.m_BestLife < 9999) && !ManualJump && Last.m_NextWeapon == Input.m_NextWeapon &&
+			Last.m_PrevWeapon == Input.m_PrevWeapon && Last.m_WantedWeapon == Input.m_WantedWeapon)
+		{
+			// The ordinary danger threshold can expire after the hook. Recheck
+			// the hint from scratch and skip it if the hook alone now saves us.
+			auto Shot = Input;
+			++Shot.m_Fire;
+			Shot.m_TargetX = Pending.m_X;
+			Shot.m_TargetY = Pending.m_Y;
+			Shot.m_WantedWeapon = WEAPON_GRENADE + 1;
+			const CWorldRocketProbe Probe(Snapshot, ClientId, 1, ReleaseClock, ImmediateSwitch ? &*ImmediateSwitch : nullptr);
+			if((Decision.m_Fired || Probe.NoShotLife(Input) < 9999) && Probe.ShotLife(Shot) == 9999)
+			{
+				if(ImmediateSwitch)
+					ImmediateSwitch->Apply(Shot);
+				Decision.m_Input = Shot;
+				Decision.m_Fired = Decision.m_Triggered = true;
+				Decision.m_BestLife = 9999;
+				ReleaseModulo = 1;
+			}
+		}
 		if(Decision.m_Fired && !ImmediateSwitch && !pGameClient->m_Tas.Active())
 		{
 			const auto *pSnap = pGameClient->m_Snap.m_pLocalCharacter;
@@ -682,8 +798,28 @@ namespace OpenKrx
 				WeaponOnDirectInput(pGameClient->KrxGameWorld(), ClientId, Decision.m_Input) == WEAPON_GRENADE;
 			Decision = RequireReadyShot(Decision, Input, Ready);
 		}
+		bool SplitShot = false;
+		if(Decision.m_Fired && ManualHook && !Last.m_Hook && HookState == HOOK_IDLE && !Decision.m_KeptManualJump &&
+			(Input.m_TargetX || Input.m_TargetY) &&
+			dot(normalize(vec2(Input.m_TargetX, Input.m_TargetY)), normalize(vec2(Decision.m_Input.m_TargetX, Decision.m_Input.m_TargetY))) < 0.99999f)
+		{
+			const auto Order = RescueOrder(Snapshot, ClientId, Input, Decision.m_Input, pGameClient->m_Controls.GetMaxMouseDistance());
+			if(Order == ERescueOrder::HOOK_FIRST)
+			{
+				m_Sequence = {PredTick + 1, ClientId, ActiveSlot, Decision.m_Input.m_TargetX, Decision.m_Input.m_TargetY, false};
+				DefensiveIntent = true;
+				return Input;
+			}
+			if(Order == ERescueOrder::SHOT_FIRST)
+			{
+				m_Sequence = {PredTick + 1, ClientId, ActiveSlot, 0, 0, true};
+				Decision.m_Input.m_Hook = 0;
+				ReleaseModulo = 1;
+				SplitShot = true;
+			}
+		}
 		// Only refine a ready shot. Rocket Save owns the pulse, jump and switch.
-		if(Decision.m_Fired && NrxProfileActive() && g_Config.m_NullGrenadeBoost && g_Config.m_NrxBoostSave &&
+		if(Decision.m_Fired && !SplitShot && NrxProfileActive() && g_Config.m_NullGrenadeBoost && g_Config.m_NrxBoostSave &&
 			!pGameClient->NrxNullFlyActive() && !pGameClient->m_Tas.Active() &&
 			!g_Config.m_KrxRecordReplay && !g_Config.m_KrxLoadReplay)
 		{

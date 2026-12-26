@@ -77,6 +77,47 @@ namespace OpenKrx
 		return CBlatantPlan::SAFE;
 	}
 
+	// A greedy escape can depend on releasing a hook next tick. A combat
+	// helper can request it again, so compare sustained inputs before search.
+	CNetObj_PlayerInput CBlatantPlanner::SelectCombatInput(const IBlatantSimulation &World,
+		const CNetObj_PlayerInput &Base, const CNetObj_PlayerInput &Proposed, int CheckTicks)
+	{
+		const bool MovementChanged = Base.m_Direction != Proposed.m_Direction || Base.m_Jump != Proposed.m_Jump;
+		const bool HookChanged = Base.m_Hook != Proposed.m_Hook ||
+			(Proposed.m_Hook && InputAim(Base) != InputAim(Proposed));
+		if(!MovementChanged && !HookChanged)
+			return Proposed;
+
+		int BestLife = ConstantLife(World, Proposed, CheckTicks);
+		if(BestLife == CBlatantPlan::SAFE)
+			return Proposed;
+
+		auto Best = Proposed;
+		if(MovementChanged && HookChanged)
+		{
+			// Test the two independent actions separately. Keep the original
+			// aim with the original hook, including a manual hold.
+			auto Movement = Base;
+			Movement.m_Direction = Proposed.m_Direction;
+			Movement.m_Jump = Proposed.m_Jump;
+			auto Hook = Proposed;
+			Hook.m_Direction = Base.m_Direction;
+			Hook.m_Jump = Base.m_Jump;
+			for(const auto &Partial : {Movement, Hook})
+			{
+				const int Life = ConstantLife(World, Partial, CheckTicks);
+				if(Life == CBlatantPlan::SAFE)
+					return Partial;
+				if(Life > BestLife)
+				{
+					BestLife = Life;
+					Best = Partial;
+				}
+			}
+		}
+		return ConstantLife(World, Base, CheckTicks) >= BestLife ? Base : Best;
+	}
+
 	CNetObj_PlayerInput CBlatantPlanner::FilterEmergencyHook(const IBlatantSimulation &World, CNetObj_PlayerInput Proposed, int CheckTicks, bool ManualHook)
 	{
 		if(ManualHook || Proposed.m_Hook == 0)
@@ -367,6 +408,7 @@ namespace OpenKrx
 	std::optional<CNetObj_PlayerInput> CBlatantPlanner::Decide(IBlatantSimulation &World,
 		CNetObj_PlayerInput Input, vec2 MouseAim)
 	{
+		m_HasForecast = false;
 		m_LastDecisionLife = -1;
 		m_Diagnostic = {};
 		const bool Released = ReleaseAutoDrag(Input);
@@ -399,6 +441,8 @@ namespace OpenKrx
 			m_LastDecisionLife = CBlatantPlan::SAFE;
 			m_Diagnostic.m_pReason = "greedy_safe";
 			m_vLastPlan = std::move(Guard.m_vInputs);
+			m_HasForecast = !m_vLastPlan.empty() && m_vLastPlan.front().m_Direction == Input.m_Direction &&
+				m_vLastPlan.front().m_Hook == Input.m_Hook && !m_Settings.m_AutoDrag;
 			return m_Settings.m_AutoDrag ? AutoDrag(World, Input, MouseAim) : Input;
 		}
 
@@ -453,6 +497,7 @@ namespace OpenKrx
 					return std::nullopt;
 				}
 				m_LastDecisionLife = CBlatantPlan::SAFE;
+				m_HasForecast = true;
 				return m_vLastPlan.front();
 			}
 			if(Plan.m_Life > Best.m_Life)
@@ -483,6 +528,7 @@ namespace OpenKrx
 			const CNetObj_PlayerInput Output = m_vLastPlan[1];
 			// KRX keeps plan[0] as an anchor and erases only the consumed element.
 			m_vLastPlan.erase(m_vLastPlan.begin() + 1);
+			m_HasForecast = true;
 			return Output;
 		}
 		// NSIF failed: hand out the first input of the best partial plan.
@@ -505,6 +551,7 @@ namespace OpenKrx
 
 	void CBlatantPlanner::Reset()
 	{
+		m_HasForecast = false;
 		m_vLastPlan.clear();
 		m_TrackPoint.reset();
 		m_AssistPoint.reset();

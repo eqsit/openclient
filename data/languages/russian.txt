@@ -5501,3 +5501,63 @@ Minimum speed to trigger: %d
 
 Nearby tees needed for the crowd check. 0 disables it.
 == Сколько игроков рядом считать толпой. 0 — отключить проверку.
+
+Position Hold
+== Удержание позиции
+
+Dodging Shots
+== Уклонение от выстрелов
+
+Position Hold:
+== Удержание позиции:
+
+Dodging Shots:
+== Уклонение от выстрелов:
+
+Avoid Hammers:
+== Уход от молотков:
+
+Avoid Rockets:
+== Уход от гранат:
+
+Hook Counter:
+== Контр-крюк:
+
+Targets
+== Цели
+
+Lookahead (ticks)
+== Прогноз (тики)
+
+Anchor duration (ticks)
+== Удержание (тики)
+
+Rehook
+== Повторный зацеп
+
+Anyone holding a rocket
+== Любой с гранатомётом
+
+Slow
+== Медленно
+
+Medium
+== Средне
+
+Fast
+== Быстро
+
+Delay
+== Задержка
+
+After release
+== После отпускания
+
+While hooked
+== Пока держат хуком
+
+Both
+== В обоих случаях
+
+Juke duration (ticks)
+== Длительность Juke (тики)

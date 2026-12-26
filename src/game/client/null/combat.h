@@ -101,6 +101,8 @@ public:
 	 * Apply movement before the boost search, then arbitrate reflex actions on the final packet.
 	 */
 	void OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool PlayerHook);
+	void PrepareNrx(CNetObj_PlayerInput &Input, bool Reserved, bool Releasing);
+	void ClearNrxMotion() { m_Motion = {}; }
 	void ApplyActions(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool FireReserved, bool AimReserved);
 
 	/** The Auto hammer HOLD key sets this; auto hammer only acts while it is true (or no key is bound). */

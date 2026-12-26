@@ -1215,6 +1215,12 @@ void CNullPlanner::Evaluate(CNullSim *pSim, const CMove &Move, const CNetObj_Pla
 	pVerdict->m_Cost = Cost;
 }
 
+// Keep capacity for rendering and input prediction during deadline-bound NRX searches.
+static int SearchWorkers(const CNullGoal &Goal, const CNullParallel &Parallel)
+{
+	return Goal.m_DeadlineNs ? std::min(6, Parallel.Count()) : Parallel.Count();
+}
+
 const CNullPlanner::CMove *CNullPlanner::Chain(CNullSim *pSim, const CNetObj_PlayerInput &Held, const CNullGoal &Goal, int Horizon, int SeededWorkers)
 {
 	// The few worth continuing from. Only the ones that live through their own
@@ -1264,10 +1270,16 @@ const CNullPlanner::CMove *CNullPlanner::Chain(CNullSim *pSim, const CNetObj_Pla
 	CNullParallel &Parallel = NullParallel();
 	if(Items >= 2 * MOVES_PER_WORKER)
 		Parallel.Init();
-	const int Workers = std::clamp(Items / MOVES_PER_WORKER, 1, Parallel.Count());
+	const int Workers = std::clamp(Items / MOVES_PER_WORKER, 1, SearchWorkers(Goal, Parallel));
 	for(int Worker = SeededWorkers; Worker < Workers; ++Worker)
 		Parallel.WorkerSim(Worker - 1)->SeedFrom(*pSim);
 	const auto EvalNext = [&](int Worker, int Index) {
+		if(Goal.Expired())
+		{
+			// Never reuse a verdict from the preceding seed.
+			m_vChainResults[Index].m_DeathTick = 0;
+			return;
+		}
 		CNullSim *pWork = Worker == 0 ? pSim : Parallel.WorkerSim(Worker - 1);
 		pWork->Restore(0);
 		Evaluate(pWork, m_vMoves[m_vChainNext[Index]], Held, Second, Horizon, &m_vChainResults[Index]);
@@ -1280,6 +1292,8 @@ const CNullPlanner::CMove *CNullPlanner::Chain(CNullSim *pSim, const CNetObj_Pla
 
 	for(const int Seed : m_vChainSeeds)
 	{
+		if(Goal.Expired())
+			break;
 		const CMove &First = m_vMoves[Seed];
 
 		pSim->Rewind();
@@ -1303,7 +1317,7 @@ const CNullPlanner::CMove *CNullPlanner::Chain(CNullSim *pSim, const CNetObj_Pla
 			// Leave the caller's working world at the last serial rollout.
 			// Earlier prefixes rewind before the next batch anyway.
 			const bool Last = Seed == m_vChainSeeds.back();
-			Parallel.Run(Items - (Last ? 1 : 0), Workers, EvalNext);
+			Parallel.Run(Items - (Last ? 1 : 0), Workers, EvalNext, Goal.m_DeadlineNs != 0);
 			if(Last)
 				EvalNext(0, Items - 1);
 		}
@@ -5531,7 +5545,7 @@ bool CNullPlanner::ProbeSurvivors(CNullSim *pSim, const CNetObj_PlayerInput &Hel
 	// it is right the probe is one rollout rather than dozens. When it is wrong it
 	// has cost one rollout and the answer is the same either way.
 	const int Remembered = m_LastSurvivor >= 0 && m_LastSurvivor < (int)m_vMoves.size() ? m_LastSurvivor : -1;
-	if(Remembered >= 0)
+	if(Remembered >= 0 && !Goal.Expired())
 	{
 		CVerdict Verdict;
 		Reset();
@@ -5542,6 +5556,8 @@ bool CNullPlanner::ProbeSurvivors(CNullSim *pSim, const CNetObj_PlayerInput &Hel
 
 	for(int Index = 0; Index < (int)m_vMoves.size(); Index++)
 	{
+		if(Goal.Expired())
+			return false;
 		if(Index == Remembered)
 			continue;
 
@@ -5578,7 +5594,7 @@ bool CNullPlanner::Search(CNullSim *pSim, const CNetObj_PlayerInput &Held, const
 	m_Chained = false;
 	m_WonSafe = false;
 	m_HasPlan = false;
-	if(m_vMoves.empty())
+	if(m_vMoves.empty() || Goal.Expired())
 		return false;
 
 	// Three questions asked in order, rather than one sum with three things in it.
@@ -5696,6 +5712,8 @@ bool CNullPlanner::Search(CNullSim *pSim, const CNetObj_PlayerInput &Held, const
 	const int Items = (int)m_vOrder.size();
 	for(int Begin = 0; Begin < Items;)
 	{
+		if(Goal.Expired())
+			return false;
 		int End = Begin + 1;
 		while(End < Items && m_vClaims[m_vOrder[End]] == m_vClaims[m_vOrder[Begin]])
 			++End;
@@ -5703,7 +5721,7 @@ bool CNullPlanner::Search(CNullSim *pSim, const CNetObj_PlayerInput &Held, const
 		if(BandItems >= PARALLEL_MIN_MOVES)
 			Parallel.Init();
 		const int Workers = BandItems >= PARALLEL_MIN_MOVES ?
-			std::clamp(BandItems / MOVES_PER_WORKER, 1, Parallel.Count()) : 1;
+			std::clamp(BandItems / MOVES_PER_WORKER, 1, SearchWorkers(Goal, Parallel)) : 1;
 		// Seed each participating worker only once for the entire search.
 		for(int Worker = SeededWorkers; Worker < Workers; Worker++)
 			Parallel.WorkerSim(Worker - 1)->SeedFrom(*pSim);
@@ -5711,17 +5729,25 @@ bool CNullPlanner::Search(CNullSim *pSim, const CNetObj_PlayerInput &Held, const
 		const auto EvalOne = [&](int Worker, int Offset) {
 			CNullSim *pWork = Worker == 0 ? pSim : Parallel.WorkerSim(Worker - 1);
 			const int Index = m_vOrder[Begin + Offset];
+			if(Goal.Expired())
+			{
+				// Each worker owns this index until Parallel.Run joins.
+				m_vClaims[Index] = -1;
+				return;
+			}
 			pWork->Rewind();
 			Evaluate(pWork, m_vMoves[Index], Held, Goal, Horizon, &m_vVerdicts[Index], 0.0f, m_CaptureVisuals ? &m_vVisualSamples[Index] : nullptr);
 		};
 		if(Workers > 1)
-			Parallel.Run(BandItems, Workers, EvalOne);
+			Parallel.Run(BandItems, Workers, EvalOne, Goal.m_DeadlineNs != 0);
 		else
 			for(int Offset = 0; Offset < BandItems; Offset++)
 				EvalOne(0, Offset);
 		for(int Pos = Begin; Pos < End; Pos++)
 		{
 			const int Index = m_vOrder[Pos];
+			if(m_vClaims[Index] < 0)
+				continue;
 			const CVerdict &Verdict = m_vVerdicts[Index];
 			if(Verdict.m_DeathTick < 0 && Verdict.m_EndsSafe &&
 				(pBestSafe == nullptr || Better(Verdict, BestSafe)))
@@ -5735,6 +5761,10 @@ bool CNullPlanner::Search(CNullSim *pSim, const CNetObj_PlayerInput &Held, const
 			Complete = End == Items;
 			break;
 		}
+		// An incomplete band can supply a fully checked safe move only.
+		// Avoid reading old verdicts or chaining a partial search.
+		if(Goal.Expired())
+			return false;
 		Begin = End;
 	}
 
@@ -5812,7 +5842,7 @@ bool CNullPlanner::Search(CNullSim *pSim, const CNetObj_PlayerInput &Held, const
 	// Only from here. While something already ends safe there is nothing a deeper
 	// look can add, so it is not paid for; this is the case where the tee is
 	// otherwise choosing how to lose.
-	if(pBestSafe == nullptr && Complete && Goal.m_ChainSeeds > 0 && !m_vVerdicts.empty())
+	if(pBestSafe == nullptr && Complete && Goal.m_ChainSeeds > 0 && !m_vVerdicts.empty() && !Goal.Expired())
 	{
 		const CMove *pChained = Chain(pSim, Held, Goal, Horizon, SeededWorkers);
 		if(pChained != nullptr)

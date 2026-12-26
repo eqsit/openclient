@@ -34,8 +34,10 @@ namespace OpenKrx
 		const CDiagnostic &Diagnostic() const { return m_Diagnostic; }
 		// Called inside CControls::SnapInput after preparing player input and before
 		// send detection/last-input bookkeeping, matching KRX's overridden SnapInput.
-		CNetObj_PlayerInput AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, vec2 MouseAim, bool ManualHook, CQuickStop &QuickStop);
+		CNetObj_PlayerInput AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, vec2 MouseAim, bool ManualHook, CQuickStop &QuickStop,
+			const CNetObj_PlayerInput *pBeforeCombat = nullptr);
 		bool Active() const;
+		int CopyMovementForecast(const CNetObj_PlayerInput &Current, CNetObj_PlayerInput *pOut, int Capacity) const;
 
 		CBlatantPlanner &Planner() { return m_Planner; }
 		const CBlatantPlanner &Planner() const { return m_Planner; }
