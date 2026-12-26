@@ -381,6 +381,8 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 
 int CControls::SnapInput(int *pData)
 {
+	if(!g_Config.m_KrxRecordReplay)
+		GameClient()->m_Tas.RestoreLiveInput();
 	CScopedInputRestore InputRestore;
 	m_aFastAutoHook[g_Config.m_ClDummy] = false;
 	bool NullFakeAimSend = false;
@@ -850,10 +852,6 @@ int CControls::SnapInput(int *pData)
 	// GoodCrack 23e670 -> 2f7750: TAS update precedes final packet copy.
 	if(OpenKrx::KrxProfileActive())
 		GameClient()->m_Fent.Update();
-	// Copy Moves consumes the change since the preceding editor input.
-	// The packet sent to the server during recording has different counters.
-	if(OpenKrx::KrxProfileActive() && g_Config.m_KrxRecordReplay)
-		m_aLastData[g_Config.m_ClDummy] = m_aInputData[g_Config.m_ClDummy];
 	const bool TasRecording = GameClient()->m_Tas.ProcessInput();
 	if(TasRecording)
 	{

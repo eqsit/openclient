@@ -38,6 +38,7 @@ namespace OpenKrx
 		void OnShutdown() override;
 		// Called once at the end of the original SnapInput pipeline, before send.
 		bool ProcessInput();
+		void RestoreLiveInput();
 		CNetObj_PlayerInput NetworkInput() const;
 		const CNetObj_PlayerInput *PlaybackInput(int Slot, int Tick) const;
 		bool Active() const;
