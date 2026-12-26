@@ -780,7 +780,9 @@ int CControls::SnapInput(int *pData)
 					if(!SharesAim(KrxInput, Aimed))
 						GameClient()->m_NullAimbot.ClearTarget();
 					DeferredFakeAim = !Reserved && CanBoost;
-					if(!Reserved && !DeferredFakeAim)
+					// A quick click can start and end within one packet. Its even
+					// counter still fires a shot, so keep the real aim.
+					if(!Reserved && !DeferredFakeAim && (!FireReserved || (KrxInput.m_Fire & 1)))
 						KrxInput = GameClient()->m_MediumBots.FakeAim(GameClient(), KrxInput);
 				}
 
