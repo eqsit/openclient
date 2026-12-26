@@ -644,7 +644,7 @@ int CControls::SnapInput(int *pData)
 				const bool RehookPending = m_aKrxInput[0].m_RehookPending;
 				m_aKrxInput[0].ApplyAutoRehook(m_aInputData[KrxSlot],
 					pKrxCore ? pKrxCore->HookedPlayer() : -1, pKrxCore ? pKrxCore->m_HookTick : 0,
-					g_Config.m_KrxAutoRehook, pKrxCharacter != nullptr);
+					g_Config.m_KrxAutoRehook, pRehookCharacter != nullptr);
 				RehookStarted = RehookPending && !m_aKrxInput[0].m_RehookPending;
 				GameClient()->m_KrxMisc.BeforeAvoid(GameClient());
 				m_aKrxInput[0].ApplyHookSpam(m_aInputData[KrxSlot], g_Config.m_KrxHookSpam);
@@ -850,6 +850,10 @@ int CControls::SnapInput(int *pData)
 	// GoodCrack 23e670 -> 2f7750: TAS update precedes final packet copy.
 	if(OpenKrx::KrxProfileActive())
 		GameClient()->m_Fent.Update();
+	// Copy Moves consumes the change since the preceding editor input.
+	// The packet sent to the server during recording has different counters.
+	if(OpenKrx::KrxProfileActive() && g_Config.m_KrxRecordReplay)
+		m_aLastData[g_Config.m_ClDummy] = m_aInputData[g_Config.m_ClDummy];
 	const bool TasRecording = GameClient()->m_Tas.ProcessInput();
 	if(TasRecording)
 	{
