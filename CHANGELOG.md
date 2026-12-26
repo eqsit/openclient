@@ -1,5 +1,12 @@
 # Changes
 
+## v2.4.1
+
+- Fixed extra shots and weapon changes when leaving TAS.
+- Fixed Forward with a dummy and replay startup from the wrong position.
+- Restored the autosave toggle and kept existing interval settings.
+- Adjusted rewind history to available system memory.
+
 ## v2.4.0
 
 - NullClient now uses NRX boost timing and angle search with its own Avoid settings.
