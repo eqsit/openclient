@@ -1143,7 +1143,8 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	}
 	// A predicted shot can precede both reload timers by a snapshot.
 	// Keep manual fire, rescue and the weapon return above independent.
-	if(!Save && State.m_BoostTick >= 0 && Tick >= State.m_BoostTick && Tick - State.m_BoostTick <= 3 &&
+	if(!Save && State.m_BoostTick >= 0 && Tick >= State.m_BoostTick &&
+		(Tick - State.m_BoostTick <= 3 || (Tick - State.m_BoostTick <= 8 && Client()->GameTick(Slot) <= State.m_BoostTick + 1)) &&
 		State.m_BoostClientId == Local && State.m_ReturnMap == MapCrc())
 		return false;
 	if(pSelf->GetReloadTimer() || (!Save && pServer->GetReloadTimer()))

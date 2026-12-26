@@ -38,6 +38,16 @@ public:
 	int64_t m_LastSendTime;
 	CNetObj_PlayerInput m_aInputData[NUM_DUMMIES];
 	CNetObj_PlayerInput m_aLastData[NUM_DUMMIES];
+	// One outgoing packet can be lost. Keep the shot's aim for one
+	// more prediction tick without repeating the press or delaying input.
+	struct CShotBackup
+	{
+		int m_Tick = -1;
+		int m_Slot = -1;
+		int m_ClientId = -1;
+		int m_Profile = -1;
+	};
+	CShotBackup m_ShotBackup;
 	// Physical key state stays separate from Avoid's injected hook input.
 	int m_aPhysicalHook[NUM_DUMMIES] = {};
 	int m_aNrxReleaseTick[NUM_DUMMIES] = {};

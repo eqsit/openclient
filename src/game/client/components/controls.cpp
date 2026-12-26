@@ -86,6 +86,8 @@ void CControls::OnReset()
 
 void CControls::ResetInput(int Dummy)
 {
+	if(m_ShotBackup.m_Slot == Dummy)
+		m_ShotBackup = {};
 	m_aPhysicalHook[Dummy] = 0;
 	m_aNrxReleaseTick[Dummy] = 0;
 	m_aFastAutoHook[Dummy] = false;
@@ -105,6 +107,7 @@ void CControls::ResetInput(int Dummy)
 
 void CControls::OnPlayerDeath()
 {
+	m_ShotBackup = {};
 	m_aFastAutoHook[g_Config.m_ClDummy] = false;
 	if(OpenKrx::NullProfileActive())
 		GameClient()->m_GodMode.ManualWeapon();
@@ -236,6 +239,7 @@ void CControls::ConKeyInputSet(IConsole::IResult *pResult, void *pUserData)
 	CInputSet *pSet = (CInputSet *)pUserData;
 	if(pResult->GetInteger(0))
 	{
+		pSet->m_pControls->m_ShotBackup = {};
 		pSet->m_pControls->GameClient()->m_RocketSave.CancelWeaponRestore();
 		if(OpenKrx::NullProfileActive())
 			pSet->m_pControls->GameClient()->m_GodMode.ManualWeapon();
@@ -250,6 +254,7 @@ void CControls::ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUse
 	auto *pSet = static_cast<CInputState *>(pUserData);
 	if(pResult->GetInteger(0))
 	{
+		pSet->m_pControls->m_ShotBackup = {};
 		pSet->m_pControls->GameClient()->m_RocketSave.CancelWeaponRestore();
 		if(OpenKrx::NullProfileActive())
 			pSet->m_pControls->GameClient()->m_GodMode.ManualWeapon();
@@ -383,6 +388,9 @@ int CControls::SnapInput(int *pData)
 {
 	if(!g_Config.m_KrxRecordReplay)
 		GameClient()->m_Tas.RestoreLiveInput();
+	const auto Backup = m_ShotBackup;
+	m_ShotBackup = {};
+	bool AutomaticShot = false;
 	CScopedInputRestore InputRestore;
 	m_aFastAutoHook[g_Config.m_ClDummy] = false;
 	bool NullFakeAimSend = false;
@@ -743,6 +751,7 @@ int CControls::SnapInput(int *pData)
 			bool RocketBusy = false;
 			m_aInputData[g_Config.m_ClDummy] = GameClient()->m_RocketSave.AdjustInput(
 				GameClient(), m_aInputData[g_Config.m_ClDummy], GameClient()->m_aLocalIds[g_Config.m_ClDummy], m_PhysicalJump && !m_ManualJumpConsumed, &RocketBusy);
+			AutomaticShot = Nrx && RocketBusy && CountInput(BeforeRocket.m_Fire, KrxInput.m_Fire).m_Presses;
 			// A shot-first rescue only withholds Hook for this packet. A key
 			// release before the next tick must still cancel the launch.
 			if(Nrx && RocketBusy && BeforeRocket.m_Hook && !KrxInput.m_Hook && m_aPhysicalHook[KrxSlot])
@@ -807,6 +816,7 @@ int CControls::SnapInput(int *pData)
 					}
 					if(Combat.ApplyGrenadeBoost(Boosted, BoostHeld, KrxSlot, false))
 					{
+						AutomaticShot = true;
 						InputRestore.CaptureIfEmpty(KrxInput);
 						InputRestore.PreserveWeapon();
 						DeferredFakeAim = false;
@@ -824,7 +834,9 @@ int CControls::SnapInput(int *pData)
 			auto &Input = m_aInputData[g_Config.m_ClDummy];
 			InputRestore.Capture(Input);
 			bool Boosted = false;
+			const int BeforeFire = Input.m_Fire;
 			NullFakeAimSend = GameClient()->ApplyNullInput(Input, g_Config.m_ClDummy, Boosted);
+			AutomaticShot = CountInput(BeforeFire, Input.m_Fire).m_Presses != 0;
 			if(Boosted)
 				InputRestore.PreserveWeapon();
 		}
@@ -863,7 +875,43 @@ int CControls::SnapInput(int *pData)
 	// Scoped restoration returns the controls to manual input after this packet.
 	// Keep an automatic hold for the visual tick, until the next input or key edge.
 	const int Slot = g_Config.m_ClDummy;
-	m_aLastData[Slot] = m_aInputData[Slot];
+	const auto &Live = m_aInputData[Slot];
+	auto &Packet = m_aLastData[Slot];
+	const auto Previous = Packet;
+	Packet = Live;
+	if((AutomaticShot || Backup.m_Slot == Slot) && (PlayerFlags & PLAYERFLAG_PLAYING) &&
+		!m_aPhysicalFire[Slot] && GameClient()->m_Snap.m_pLocalCharacter && !GameClient()->m_Snap.m_SpecInfo.m_Active &&
+		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() &&
+		!GameClient()->m_Tas.Active() && !g_Config.m_KrxRecordReplay && !g_Config.m_KrxLoadReplay &&
+		!GameClient()->m_NullTas.Editing() && !GameClient()->m_NullTas.Replaying() &&
+		!GameClient()->m_NullSerial.Driving() && !GameClient()->m_FlyMode.HandsOffActive() && !NrxFlySelected)
+	{
+		const int Tick = Client()->PredGameTick(Slot);
+		const int Local = GameClient()->m_aLocalIds[Slot];
+		const int Profile = g_Config.m_OpenKrxAvoidProvider;
+		const bool Press = CountInput(Previous.m_Fire, Live.m_Fire).m_Presses != 0;
+		if(AutomaticShot && Press && Send)
+			m_ShotBackup = {Tick, Slot, Local, Profile};
+		else if(!Press && !AutomaticShot && Backup.m_Slot == Slot && Backup.m_ClientId == Local &&
+			Backup.m_Profile == Profile && Tick == Backup.m_Tick + 1 &&
+			Live.m_NextWeapon == Previous.m_NextWeapon && Live.m_PrevWeapon == Previous.m_PrevWeapon &&
+			(Live.m_Fire == Previous.m_Fire || ((Previous.m_Fire & 1) && Live.m_Fire == ((Previous.m_Fire + 1) & INPUT_STATE_MASK))))
+		{
+			// A new hook uses this same aim. Only a hook already in flight
+			// or attached can safely share the packet with the shot.
+			const auto *pChr = GameClient()->NullPredictionWorld(Slot).GetCharacterById(Local);
+			const int State = pChr ? pChr->Core()->m_HookState : HOOK_IDLE;
+			if(!Live.m_Hook || (Previous.m_Hook && (State == HOOK_FLYING || State == HOOK_GRABBED)))
+			{
+				Packet.m_TargetX = Previous.m_TargetX;
+				Packet.m_TargetY = Previous.m_TargetY;
+				// Keep an automatic weapon return out of the backup packet.
+				// Live retains the return request for the following tick.
+				Packet.m_WantedWeapon = Previous.m_WantedWeapon;
+				Send = true;
+			}
+		}
+	}
 	m_aFastAutoHook[Slot] = OpenKrx::NrxProfileActive() && !NrxFlySelected &&
 		(PlayerFlags & PLAYERFLAG_PLAYING) && !m_aPhysicalHook[Slot] && m_aLastData[Slot].m_Hook;
 
@@ -871,8 +919,8 @@ int CControls::SnapInput(int *pData)
 		return 0;
 
 	m_LastSendTime = time_get();
-	mem_copy(pData, &m_aInputData[g_Config.m_ClDummy], sizeof(m_aInputData[0]));
-	return sizeof(m_aInputData[0]);
+	mem_copy(pData, &Packet, sizeof(Packet));
+	return sizeof(Packet);
 }
 
 void CControls::OnRender()
