@@ -557,6 +557,8 @@ private:
 	int m_LastThinkTick = -1;
 	int m_NrxDefenseSlot = -1;
 	int m_NrxDefenseClient = -1;
+	bool m_NrxShotThreat = false;
+	CNetObj_PlayerInput m_NrxShotInput{};
 	bool m_WasHandsOff = false;
 	int m_HandsOffSlot = -1;
 

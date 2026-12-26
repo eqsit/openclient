@@ -22,6 +22,7 @@
 
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
+#include <game/client/prediction/entities/laser.h>
 #include <game/client/prediction/entities/projectile.h>
 #include <game/client/projectile_data.h>
 #include <game/collision.h>
@@ -115,6 +116,39 @@ float NullPlayerRadius()
 	return std::min((float)g_Config.m_NullGodModePlayerRadius, NullReachIn(20.0f, 380.0f + 200.0f));
 }
 
+// The normal watch already found a failure. Replay the same held input
+// through that tick without foreign shots. Keep players, their hooks, map
+// physics and our own boosts identical. Only edit the disposable working copy.
+bool ExternalShotAdvancesFailure(CNullSim &Sim, const CNetObj_PlayerInput &Held, int FailureTick, bool FailOnFreeze)
+{
+	Sim.Rewind();
+	if(!Sim.Char())
+		return false;
+	auto *pWorld = Sim.Char()->GameWorld();
+	const int Local = Sim.Char()->GetCid();
+	for(int Type : {CGameWorld::ENTTYPE_PROJECTILE, CGameWorld::ENTTYPE_LASER})
+	{
+		for(CEntity *p = pWorld->FindFirst(Type), *pNext; p; p = pNext)
+		{
+			pNext = p->TypeNext();
+			if(Type == CGameWorld::ENTTYPE_PROJECTILE)
+			{
+				if(static_cast<CProjectile *>(p)->GetOwner() != Local)
+					p->Destroy();
+			}
+			else
+			{
+				auto *pLaser = static_cast<CLaser *>(p);
+				if(pLaser->GetOwner() != Local && pLaser->GetEnergy() > 0.f)
+					p->Destroy();
+			}
+		}
+	}
+	CNullPlanner::COutcome Without;
+	const bool Survived = CNullPlanner::Survives(&Sim, Held, FailureTick + 1, FailOnFreeze, &Without);
+	Sim.Rewind();
+	return Survived;
+}
 } // namespace
 
 void CGodMode::OnReset()
@@ -131,6 +165,7 @@ void CGodMode::OnReset()
 	m_HasOutput = false;
 	m_LastThinkTick = -1;
 	m_NrxDefenseSlot = m_NrxDefenseClient = -1;
+	m_NrxShotThreat = false;
 	m_Forecast = {};
 	m_CorrectionTick = -1000;
 	m_RescueJumpTick = m_RescueHookTick = -1;
@@ -246,9 +281,12 @@ bool CGodMode::ProposeDefense(CNetObj_PlayerInput &Input, bool HookReserved)
 		}
 		return true;
 	}
-	if(!m_HasOutput ||
-		(!Knockback() && !Dodging() && !(m_Hooked && EffHookCounter()) &&
-			!(g_Config.m_NullGodModeWeapons && m_Sim.HasExternalWeapon())))
+	// Think runs before the next packet. A changed key invalidates the
+	// shot-only prediction, even when the previous decision is one tick old.
+	const bool Shots = m_NrxShotThreat && g_Config.m_NullGodModeWeapons &&
+		Input.m_Direction == m_NrxShotInput.m_Direction && Input.m_Jump == m_NrxShotInput.m_Jump &&
+		Input.m_Hook == m_NrxShotInput.m_Hook;
+	if(!m_HasOutput || (!Knockback() && !Dodging() && !(m_Hooked && EffHookCounter()) && !Shots))
 		return false;
 	Input.m_Direction = m_Output.m_Direction;
 	Input.m_Jump |= m_Output.m_Jump;
@@ -969,6 +1007,7 @@ bool CGodMode::FinalizeRescue(const CNetObj_PlayerInput &Input, int Slot)
 void CGodMode::Think(bool Refresh)
 {
 	// Leave time for Blatant and the input packet. Finish in-flight candidates.
+	m_NrxShotThreat = false;
 	const int64_t Deadline = NrxPvp() ? time_get_nanoseconds().count() + NRX_DEFENSE_US * 1000 : 0;
 	m_EarlyRescue = false;
 	m_AutonomousPlanSafe = false;
@@ -2000,6 +2039,16 @@ void CGodMode::Think(bool Refresh)
 				    std::min(m_React + g_Config.m_NullGodModeHysteresis, g_Config.m_NullGodModeHorizon) :
 				    m_React;
 
+	// Validate before reusing a multi-tick plan as well as before searching.
+	// An unrelated projectile must not activate a second terrain controller.
+	if(NrxPvp() && m_Watch.m_Ticks < Release && m_Watch.m_Ticks < EffHorizon() &&
+		g_Config.m_NullGodModeWeapons && m_Sim.HasExternalWeapon())
+	{
+		m_NrxShotInput = Player;
+		m_NrxShotThreat = ExternalShotAdvancesFailure(m_Sim, Held, m_Watch.m_Ticks, FailOnFreeze);
+	}
+	const bool CombatOnly = NrxPvp() && !(m_Hooked && EffHookCounter()) && !m_NrxShotThreat;
+
 	// The rest of the manoeuvre that won last tick.
 	//
 	// A move is not one input, it is a short schedule: step out for three ticks,
@@ -2037,7 +2086,7 @@ void CGodMode::Think(bool Refresh)
 	// A fresh impact invalidates the previous route's starting conditions.
 	// Keep the normal search and all its attack options available.
 	const bool Impact = LiveAvoid() && m_Shock >= SHOCK_THRESHOLD && (m_SpeedUp || Dragged) && !OurJump && !m_OwnShell;
-	if(!Impact && m_PlanTick < m_PlanLen && m_Watch.m_Ticks < Release &&
+	if(!CombatOnly && !Impact && m_PlanTick < m_PlanLen && m_Watch.m_Ticks < Release &&
 		m_Planner.PlanSurvives(&m_Sim, Held, m_PlanTick, EffPlanHorizon(), FailOnFreeze))
 	{
 		m_Output = m_Planner.PlanInput(Held, m_PlanTick);
@@ -2052,8 +2101,6 @@ void CGodMode::Think(bool Refresh)
 
 	// Terrain-only interventions belong to Blatant. Keep the original quiet
 	// return and spacing searches, including their moving anchor and safety veto.
-	const bool CombatOnly = NrxPvp() && !(m_Hooked && EffHookCounter()) &&
-		!(g_Config.m_NullGodModeWeapons && m_Sim.HasExternalWeapon());
 	if(CombatOnly || m_Watch.m_Ticks >= Release)
 	{
 		m_Engaged = false;
@@ -2252,7 +2299,7 @@ void CGodMode::Think(bool Refresh)
 	// a step in velocity that already happened, or trouble already inside half the
 	// margin. Nothing here is an opinion about the next tick.
 	m_Urgent = m_Watch.m_Ticks * 2 <= m_React || Pushed ||
-		   (g_Config.m_NullGodModeWeapons && (NrxPvp() ? m_Sim.HasExternalWeapon() : m_Sim.HasWeaponEntities()));
+		   (g_Config.m_NullGodModeWeapons && (NrxPvp() ? m_NrxShotThreat : m_Sim.HasWeaponEntities()));
 
 	// The last moment, asked of the engine instead of guessed at.
 	//

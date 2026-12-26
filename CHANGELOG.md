@@ -2,6 +2,9 @@
 
 ## v2.4.1
 
+- NRX now checks whether an incoming shot actually shortens survival before changing movement.
+- NRX drops stale dodge movement when the player changes direction, jump or hook input.
+
 - Fixed extra shots and weapon changes when leaving TAS.
 - Fixed Forward with a dummy and replay startup from the wrong position.
 - Restored the autosave toggle and kept existing interval settings.
