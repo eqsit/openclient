@@ -302,7 +302,7 @@ struct CBoostSearch
 	float m_UpperScore = 0.0f;
 	float m_ReloadCost = 0.f;
 	bool m_LongRun = false;
-	bool m_NrxBoost = false;
+	bool m_RouteBoost = false;
 	bool m_FlyingHook = false;
 	bool m_SteepLift = false;
 
@@ -310,7 +310,7 @@ struct CBoostSearch
 	{
 		if(!At)
 			return 0.f;
-		if(!m_NrxBoost)
+		if(!m_RouteBoost)
 			return 4.f;
 		// Lower bound until we know which actions the rollout actually used.
 		return 1.f + std::clamp((40 - At) / 20.f, 0.f, 1.f);
@@ -409,13 +409,13 @@ struct CBoostSearch
 		bool UsedHook = false;
 		bool Escaped = false;
 		int EdgeTicks = 0;
-		// NRX scores only the closest near miss below the safety margin.
+		// Route scoring uses only the closest near miss below the safety margin.
 		// Count neither time alongside the same edge nor spare clearance.
 		// Keep the pruning bound and final score on the same scale.
 		const auto PathPenalty = [&]() {
-			const float Edge = m_NrxBoost ? 0.08f * std::max(0, SAFE_GAP - m_Clearance) :
+			const float Edge = m_RouteBoost ? 0.08f * std::max(0, SAFE_GAP - m_Clearance) :
 				0.08f * (12 - m_Clearance) + 0.15f * EdgeTicks;
-			const float Actions = m_NrxBoost && RecoverAt ? (Jumped ? 0.75f : 0.f) + (UsedHook ? 1.25f : 0.f) : 0.f;
+			const float Actions = m_RouteBoost && RecoverAt ? (Jumped ? 0.75f : 0.f) + (UsedHook ? 1.25f : 0.f) : 0.f;
 			return Edge + RecoveryCost(RecoverAt) + Actions;
 		};
 		float Squeeze = 0.f;
@@ -632,7 +632,7 @@ struct CBoostSearch
 			}
 			if(m_Vertical && (Gap < SAFE_GAP || (Velocity.y < -3.f && std::abs(pSelf->Core()->m_Vel.y) < 0.1f)))
 				return false;
-			if(!m_NrxBoost && Gap < SAFE_GAP)
+			if(!m_RouteBoost && Gap < SAFE_GAP)
 				++EdgeTicks;
 			m_Clearance = std::min(m_Clearance, Gap);
 			if(RecoverAt && !InAir && Step >= RecoverAt)
@@ -693,7 +693,7 @@ struct CBoostSearch
 					return false;
 				// A held direction does not make a nearly vertical return horizontal.
 				// Do not accept a lift that relies on a later rescue or a planned hook.
-				if(m_NrxBoost && !Guard && !Original)
+				if(m_RouteBoost && !Guard && !Original)
 				{
 					m_SteepLift = m_Vertical || (After.y < -5.f && Delta.y <= -3.f && -Delta.y > std::abs(Delta.x));
 					if(m_SteepLift && (RecoverAt || m_Clearance < SAFE_GAP))
@@ -716,7 +716,7 @@ struct CBoostSearch
 				Gain = Along;
 				// Keep the full ascent and reversal checks. Reward horizontal
 				// impulse only when steering, never for a vertical jump boost.
-				if(m_NrxBoost && !m_Vertical && m_Held.m_Direction == m_Side)
+				if(m_RouteBoost && !m_Vertical && m_Held.m_Direction == m_Side)
 					ForwardBonus = 0.3f * std::clamp(Delta.x * m_Side - Along, -5.f, 5.f);
 				// Rocket Save already checked the baseline with its own release clock.
 				// Measure only its impulse here. The replacement still needs both
@@ -1143,7 +1143,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	}
 	// A predicted shot can precede both reload timers by a snapshot.
 	// Keep manual fire, rescue and the weapon return above independent.
-	if(Nrx && !Save && State.m_BoostTick >= 0 && Tick >= State.m_BoostTick && Tick - State.m_BoostTick <= 3 &&
+	if(!Save && State.m_BoostTick >= 0 && Tick >= State.m_BoostTick && Tick - State.m_BoostTick <= 3 &&
 		State.m_BoostClientId == Local && State.m_ReturnMap == MapCrc())
 		return false;
 	if(pSelf->GetReloadTimer() || (!Save && pServer->GetReloadTimer()))
@@ -1162,11 +1162,14 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	}
 	// A launch shares aim with the shot. Wait until both worlds see
 	// the same established flight, never borrow a fresh hook press.
-	const bool RouteBoost = Nrx && !Save && (!g_Config.m_AvoidFreeze ||
+	// Both profiles search the same launch routes. Only NRX has KRX agents;
+	// Null contributes its own movement forecast and recovery limits below.
+	const bool RouteBoost = !Save && (!Nrx || !g_Config.m_AvoidFreeze ||
 		!OpenKrx::KrxAvoidAgentsActive() || g_Config.m_AvoidAgentType <= 2);
+	const bool HookOwned = Nrx ? Game.m_Avoid.Diagnostic().m_OwnedHookAfter : Game.m_GodMode.ReservesInput();
 	const bool FlyingHook = RouteBoost && Input.m_Hook && Held.m_Hook && Last.m_Hook &&
 		pSelf->Core()->m_HookState == HOOK_FLYING && pServer->Core()->m_HookState == HOOK_FLYING &&
-		!pSelf->Core()->m_NewHook && !Game.m_Avoid.Diagnostic().m_OwnedHookAfter;
+		!pSelf->Core()->m_NewHook && !HookOwned;
 	if(Input.m_Hook && pSelf->Core()->m_HookState != HOOK_GRABBED && !FlyingHook)
 		return false;
 	auto Shot = Input;
@@ -1182,7 +1185,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	if(!Save)
 	{
 		State.m_BoostSearchTick = Tick;
-		const bool Auto = Nrx ? g_Config.m_NrxBoostAuto : (g_Config.m_NullBoostAuto && g_Config.m_NullGodModeAutoWeapon);
+		const bool Auto = Nrx ? g_Config.m_NrxBoostAuto : g_Config.m_NullBoostAuto;
 		const auto Prepare = [&](int Weapon, CNetObj_PlayerInput &Packet) {
 			if(Current != Weapon)
 			{
@@ -1229,8 +1232,9 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	}
 	// Leave time for the three parallel safety checks, including on crowded
 	// servers where a single complete world tick costs considerably more.
-	const bool ManualPath = Nrx && !Save && (!g_Config.m_AvoidFreeze ||
-		!OpenKrx::KrxAvoidAgentsActive() || g_Config.m_AvoidAgentType <= 1);
+	const bool ManualPath = !Save && (Nrx ?
+		(!g_Config.m_AvoidFreeze || !OpenKrx::KrxAvoidAgentsActive() || g_Config.m_AvoidAgentType <= 1) :
+		(!g_Config.m_NullGodMode || Game.m_NullHud.SuspendAvoid()));
 	const bool PeakDue = RouteBoost && State.m_TimingClient == Local && State.m_TimingSide == Side &&
 		State.m_TimingDue == Tick && State.m_TimingLast == Tick - 1;
 	const int RouteBudget = PeakDue || Players > 5 ? 1500 :
@@ -1337,8 +1341,10 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 		Search.m_CanManeuver = true;
 		Search.m_FastRun = ClearRun && Steady && !Blend && Velocity.x * Side > 20.f;
 	}
-	Search.m_ManualGrip = Nrx && !Save && Input.m_Hook && Held.m_Hook &&
-		pSelf->Core()->m_HookState == HOOK_GRABBED && !Game.m_Avoid.Diagnostic().m_OwnedHookAfter;
+	Search.m_ManualGrip = !Save && Input.m_Hook && Held.m_Hook &&
+		pSelf->Core()->m_HookState == HOOK_GRABBED && !HookOwned;
+	if(!Nrx && ClearRun && Steady && !Blend && Search.m_CanManeuver && Velocity.x * Side > 20.f)
+		Search.m_FastRun = true;
 	if(Vertical)
 		Search.m_React = 0;
 	if(Nrx && !Save && !Search.m_Motion.Active())
@@ -1650,7 +1656,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	// position[0] belongs to impact tick one. Include both sides of a ledge.
 	const float Muzzle = pSelf->GetProximityRadius() * 0.75f;
 	const float PerTick = (float)LocalTune.m_GrenadeSpeed / Source.GameTickSpeed();
-	const bool AirFaces = Nrx && Steady && !Input.m_Hook && !Vertical && !pSelf->IsGrounded() && Velocity.y < 0.f && Velocity.x * Side > PerTick;
+	const bool AirFaces = Steady && !Input.m_Hook && !Vertical && !pSelf->IsGrounded() && Velocity.y < 0.f && Velocity.x * Side > PerTick;
 	for(int Step = 0; Grenade && Step < FlightLimit; ++Step)
 	{
 		const vec2 Future = Search.m_aPosition[Step];
@@ -2084,7 +2090,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 	// Keep a terrain blast in contention until the return is verified.
 	// A second bounce, a long wait or a grazing ray makes a predicted
 	// self-hit sensitive to even a small change of position in the air.
-	const bool AirborneLaunch = Nrx && !Save && !Vertical && !pSelf->IsGrounded();
+	const bool AirborneLaunch = !Save && !Vertical && !pSelf->IsGrounded();
 	const bool AirMix = AirborneLaunch && Grenade && Shotgun;
 	const auto Fragile = [&](const CAngle &A, int Arrival) {
 		return AirMix && A.m_Weapon == WEAPON_SHOTGUN &&
@@ -2171,7 +2177,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 			Work.m_CoastTravel = Search.m_CoastTravel;
 			Work.m_CoastEndY = Search.m_CoastEndY;
 			Work.m_LongRun = !Save;
-			Work.m_NrxBoost = RouteBoost;
+			Work.m_RouteBoost = RouteBoost;
 			Work.m_FlyingHook = FlyingHook;
 			Work.m_NextGrenade = Grenade;
 			Work.m_NextBeam = Shotgun;
@@ -2570,7 +2576,7 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 					if(Later.m_CheckCorridor)
 						Later.m_aPosition = Search.m_aPosition;
 					Later.m_LongRun = true;
-					Later.m_NrxBoost = RouteBoost;
+					Later.m_RouteBoost = RouteBoost;
 					Later.m_NextGrenade = Grenade;
 					Later.m_NextBeam = Shotgun;
 					Later.m_Eval = Search.m_Eval;
@@ -2802,11 +2808,8 @@ bool CNullCombat::ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_Pl
 		State.m_ReturnFrom = Winner.m_Weapon;
 		State.m_BoostReturn = Current;
 	}
-	if(Nrx || State.m_BoostReturn >= 0)
-	{
-		State.m_BoostClientId = Local;
-		State.m_BoostTick = Tick;
-		State.m_ReturnMap = MapCrc();
-	}
+	State.m_BoostClientId = Local;
+	State.m_BoostTick = Tick;
+	State.m_ReturnMap = MapCrc();
 	return true;
 }

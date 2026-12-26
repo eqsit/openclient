@@ -390,7 +390,8 @@ void CNullCombat::ApplyAnchorHook(CNetObj_PlayerInput *pInput, int Dummy, bool S
 		const float Ang = Base + (float)k * 0.20f; // a ~+-34 degree cone facing away from the puller
 		const vec2 Dir(std::cos(Ang), std::sin(Ang));
 		vec2 Hit(0.0f, 0.0f);
-		if(Collision()->IntersectLine(Pos, Pos + Dir * HookLength, &Hit, nullptr) != 0)
+		int TeleNr = 0;
+		if(Collision()->IntersectLineTeleHook(Pos, Pos + Dir * HookLength, &Hit, nullptr, &TeleNr) == TILE_SOLID && !TeleNr)
 		{
 			const float Dist = distance(Pos, Hit);
 			if(Dist < BestDist)
@@ -547,9 +548,11 @@ void CNullCombat::ApplyJuke(CNetObj_PlayerInput *pInput, int Dummy, bool Surviva
 	// off no matter what the mode says - juke only ever runs after a release. The menu shows and
 	// locks this; here is the runtime half of the same rule.
 	const int Mode = g_Config.m_NullJukeMode;
-	const bool Counter = g_Config.m_NullGodModeHookCounter && (!OpenKrx::NrxProfileActive() || GameClient()->m_GodMode.NrxDefenseEnabled());
+	const bool Counter = g_Config.m_NullGodModeHookCounter && pClient->m_NullAuth.Feature(CNullAuth::FEATURE_SERIAL) &&
+		(OpenKrx::NrxProfileActive() ? pClient->m_GodMode.NrxDefenseEnabled() :
+			(g_Config.m_NullGodMode && g_Config.m_NullAvoidMode != CNullAvoidModes::LEGIT && !pClient->m_NullHud.SuspendAvoid()));
 	const bool AllowWhileHooked = (Mode == 1 || Mode == 2) && !Counter;
-	const bool AllowAfterFreed = (Mode == 0 || Mode == 2);
+	const bool AllowAfterFreed = Counter || Mode == 0 || Mode == 2;
 
 	// Who has US on their rope right now.
 	int Puller = -1;
@@ -599,7 +602,7 @@ void CNullCombat::ApplyJuke(CNetObj_PlayerInput *pInput, int Dummy, bool Surviva
 		return;
 
 	// Twitch this tick? While hooked (if that trigger is allowed), or inside the after-hook window.
-	if(!((AllowWhileHooked && BeingHooked) || m_JukeLeft > 0))
+	if(!(BeingHooked ? AllowWhileHooked : (AllowAfterFreed && m_JukeLeft > 0)))
 		return;
 
 	m_Motion.m_JukeTicks = m_JukeLeft;
@@ -727,7 +730,7 @@ void CNullCombat::PrepareNrx(CNetObj_PlayerInput &Input, bool Reserved, bool Rel
 	const bool PlayerHook = Input.m_Hook != 0;
 	const bool Defense = GameClient()->m_GodMode.ProposeDefense(Input, Reserved || Releasing);
 	const bool HookBusy = Reserved || (!PlayerHook && Input.m_Hook) || (Input.m_Fire & 1);
-	const bool Anchor = g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 2;
+	const bool Anchor = OpenKrx::KrxAvoidAgentsActive() && g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 2;
 	// Keep the anchor's user override for the rest of the same grab.
 	if(!Releasing)
 		ApplyAnchorHook(&Input, Slot, HookBusy || !Anchor, PlayerHook);

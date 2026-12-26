@@ -925,6 +925,7 @@ void CGameClient::OnDummySwap()
 	}
 	else if(OpenKrx::NullProfileActive())
 	{
+		m_NrxDummyWasManual = false;
 		// Avoid and Serial instances follow the active/inactive role after a swap.
 		ResetNullComponents(true);
 		m_GodMode.OnReset();
@@ -1053,6 +1054,19 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 					(m_NrxDummyWasPair && !NrxPairFlyOwnsDummy())))
 				m_DummyInput = IdleDummyInput();
 		}
+		else if(OpenKrx::NullProfileActive() && (m_NrxDummyWasManual || OpenKrx::NrxManualDummy()))
+		{
+			// Never feed a copied button back as a physical key after leaving manual control.
+			m_DummyInput = IdleDummyInput();
+			if(g_Config.m_ClDummyControl && !g_Config.m_ClDummyCopyMoves &&
+				(m_LastDummyPacket.m_TargetX || m_LastDummyPacket.m_TargetY))
+			{
+				m_DummyInput.m_TargetX = m_LastDummyPacket.m_TargetX;
+				m_DummyInput.m_TargetY = m_LastDummyPacket.m_TargetY;
+			}
+			if(m_NrxDummyWasManual && !OpenKrx::NrxManualDummy())
+				m_Controls.m_aInputData[!g_Config.m_ClDummy] = m_DummyInput;
+		}
 		return m_Controls.SnapInput(pData);
 	}
 	if(m_aLocalIds[!g_Config.m_ClDummy] < 0)
@@ -1080,6 +1094,26 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	if(OpenKrx::NrxProfileActive() && ValidDummy)
 		return SnapNrxDummyInput(pData, Slot, Force);
 	const bool NullSelected = OpenKrx::NullProfileActive();
+	if(NullSelected)
+	{
+		m_NrxDummyWasManual = OpenKrx::NrxManualDummy();
+		if(m_NrxDummyWasManual)
+		{
+			// Direct and copied input own the dummy until the player releases control.
+			m_DummyFire = 0;
+			auto Output = m_DummyInput;
+			if(g_Config.m_ClDummyControl)
+			{
+				const unsigned Fire = m_LastDummyPacket.m_Fire;
+				Output.m_Fire = (Fire + ((Fire ^ static_cast<unsigned>(g_Config.m_ClDummyFire != 0)) & 1U)) & INPUT_STATE_MASK;
+			}
+			if(!Force && mem_comp(&Output, &m_LastDummyPacket, sizeof(Output)) == 0)
+				return 0;
+			m_LastDummyPacket = Output;
+			mem_copy(pData, &Output, sizeof(Output));
+			return sizeof(Output);
+		}
+	}
 	const bool AvoidHammer = NullSelected && ValidDummy && g_Config.m_ClDummyHammer && g_Config.m_NullGodModeDummy;
 	const bool LaserReady = NullSelected && m_NullAimbot.DummyUnfreezeReady();
 	if(!g_Config.m_ClDummyHammer || AvoidHammer || LaserReady)
@@ -1092,18 +1126,15 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 
 		if(NullSelected)
 		{
-			if(!g_Config.m_ClDummyCopyMoves && !g_Config.m_ClDummyControl)
-			{
-				const auto &Raw = m_Controls.m_aInputData[Slot];
-				m_DummyInput.m_Direction = (m_Controls.m_aInputDirectionRight[Slot] != 0) - (m_Controls.m_aInputDirectionLeft[Slot] != 0);
-				m_DummyInput.m_Jump = Raw.m_Jump;
-				m_DummyInput.m_Hook = Raw.m_Hook;
-				m_DummyInput.m_TargetX = Raw.m_TargetX;
-				m_DummyInput.m_TargetY = Raw.m_TargetY;
-				m_DummyInput.m_WantedWeapon = Raw.m_WantedWeapon;
-				if(g_Config.m_NullSerialKillerDummy && !DummyHookHeld())
-					m_DummyInput.m_Direction = m_DummyInput.m_Jump = m_DummyInput.m_Hook = 0;
-			}
+			const auto &Raw = m_Controls.m_aInputData[Slot];
+			m_DummyInput.m_Direction = (m_Controls.m_aInputDirectionRight[Slot] != 0) - (m_Controls.m_aInputDirectionLeft[Slot] != 0);
+			m_DummyInput.m_Jump = Raw.m_Jump;
+			m_DummyInput.m_Hook = Raw.m_Hook;
+			m_DummyInput.m_TargetX = Raw.m_TargetX;
+			m_DummyInput.m_TargetY = Raw.m_TargetY;
+			m_DummyInput.m_WantedWeapon = Raw.m_WantedWeapon;
+			if(g_Config.m_NullSerialKillerDummy && !DummyHookHeld())
+				m_DummyInput.m_Direction = m_DummyInput.m_Jump = m_DummyInput.m_Hook = 0;
 		}
 		if(AvoidHammer && !LaserReady)
 		{

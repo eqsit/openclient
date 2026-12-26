@@ -2,6 +2,8 @@
 
 ## v2.4.0
 
+- NullClient now uses NRX boost timing and angle search with its own Avoid settings.
+- Fixed stuck dummy inputs in NullClient, Anchor Hook on no-hook tiles and Juke with Hook Counter.
 - NRX adds eight PvP hotkeys and checks defensive moves with Blatant.
 - Rocket Save can now fire a tick before or after a manual hook in NRX.
 - Updated grenade and shotgun boosts in NRX and NullClient. Switching to dummy keeps your hook held.

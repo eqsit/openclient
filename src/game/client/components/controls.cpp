@@ -557,9 +557,9 @@ int CControls::SnapInput(int *pData)
 				const auto &Current = m_aInputData[g_Config.m_ClDummy];
 				const auto &Previous = m_aLastData[g_Config.m_ClDummy];
 				const bool CopyFire = !g_Config.m_ClDummyControl;
-				const bool CopyNrxFire = CopyFire && OpenKrx::NrxProfileActive() && !g_Config.m_KrxRecordReplay;
-				CopyInputCounters(*pDummyInput, Current, Previous, CopyFire && !CopyNrxFire);
-				if(CopyNrxFire)
+				const bool SyncDummyFire = CopyFire && (OpenKrx::NullProfileActive() || (OpenKrx::NrxProfileActive() && !g_Config.m_KrxRecordReplay));
+				CopyInputCounters(*pDummyInput, Current, Previous, CopyFire && !SyncDummyFire);
+				if(SyncDummyFire)
 				{
 					unsigned Fire = GameClient()->m_LastDummyPacket.m_Fire;
 					const unsigned PreviousFire = Previous.m_Fire;

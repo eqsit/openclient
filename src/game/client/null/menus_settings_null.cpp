@@ -1524,7 +1524,8 @@ void CMenus::RenderSettingsNull(CUIRect MainView)
 				      .m_Feature = CNullAuth::FEATURE_PAID_HOOKS, .m_ComingSoon = !NULL_BUILD_V4_HOOK_ACTIONS},
 			Lines(4) + LINE_SIZE, {"null_juke", "null_juke_mode", "null_juke_ticks"},
 			[&](CUIRect View) {
-				const bool HookCounterOwns = g_Config.m_NullGodModeHookCounter != 0;
+				const bool HookCounterOwns = g_Config.m_NullGodMode && g_Config.m_NullAvoidMode != CNullAvoidModes::LEGIT &&
+					g_Config.m_NullGodModeHookCounter && GameClient()->m_NullAuth.Feature(CNullAuth::FEATURE_SERIAL);
 				if(HookCounterOwns)
 				{
 					// Hook counter owns movement while an enemy holds us, so the while-hooked

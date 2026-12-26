@@ -384,7 +384,7 @@ namespace OpenKrx
 				for(int i = -1; i < 32; ++i)
 				{
 					if(std::chrono::steady_clock::now() >= Deadline)
-						return ERescueOrder::TOGETHER;
+						break;
 					if(i >= 0)
 					{
 						const float Angle = ((i % 16) * 2 + i / 16) * pi / 16.f;

@@ -694,8 +694,17 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				Check(g_Config.m_NullJuke, "Juke");
 				if(g_Config.m_NullJuke)
 				{
-					const char *apModes[] = {Localize("After release"), Localize("While hooked"), Localize("Both")};
-					Choice(g_Config.m_NullJukeMode, "Mode", apModes, 3, 39, true);
+					if(OpenKrx::KrxAvoidAgentsActive() && g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 2 &&
+						g_Config.m_NullGodModeHookCounter && GameClient()->m_NullAuth.Feature(CNullAuth::FEATURE_SERIAL))
+					{
+						Body.HSplitTop(20.0f, &Row, &Body);
+						Ui()->DoLabel(&Row, Localize("Trigger: only after a hook lets go"), 13.0f, TEXTALIGN_ML);
+					}
+					else
+					{
+						const char *apModes[] = {Localize("After release"), Localize("While hooked"), Localize("Both")};
+						Choice(g_Config.m_NullJukeMode, "Mode", apModes, 3, 39, true);
+					}
 					Slider(g_Config.m_NullJukeTicks, "Juke duration (ticks)", 2, 100, true);
 				}
 			}
