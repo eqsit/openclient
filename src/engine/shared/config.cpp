@@ -86,6 +86,7 @@ void SIntConfigVariable::CommandCallback(IConsole::IResult *pResult, void *pUser
 		}
 
 		*pData->m_pVariable = Value;
+		pData->m_InheritOnLoad = false;
 		if(pResult->m_ClientId != IConsole::CLIENT_ID_GAME)
 			pData->m_OldValue = Value;
 	}
@@ -296,11 +297,23 @@ namespace
 {
 bool MatchesConfigName(const char *pName, const char *pRequested)
 {
+	// toggle, +toggle and reset look up variables, not console aliases.
+	if(str_comp(pRequested, "openkrx_autosavereplay_enabled") == 0)
+		pRequested = "krx_autosavereplay";
+	else if(str_comp(pRequested, "nrx_openkrx_autosavereplay_enabled") == 0 || str_comp(pRequested, "nlrx_openkrx_autosavereplay_enabled") == 0)
+		pRequested = "nrx_krx_autosavereplay";
 	if(str_comp(pName, pRequested) == 0)
 		return true;
 	const char *pLegacy = str_startswith(pRequested, "nlrx_");
 	const char *pNrx = str_startswith(pName, "nrx_");
 	return pLegacy && pNrx && str_comp(pLegacy, pNrx) == 0;
+}
+
+bool FormerlySharedNrxCombat(const char *pName)
+{
+	return str_startswith(pName, "null_juke") || str_startswith(pName, "null_hook_flicker") || str_startswith(pName, "null_anchor_hook") ||
+	       str_comp(pName, "null_bind_juke") == 0 || str_comp(pName, "null_bind_hook_flicker") == 0 ||
+	       str_comp(pName, "null_bind_anchor_hook") == 0 || str_comp(pName, "null_bind_knockback") == 0;
 }
 
 bool SharedNrxSetting(const char *pName, int Flags)
@@ -320,8 +333,6 @@ bool SharedNrxSetting(const char *pName, int Flags)
 	// Only the Null features used by NRX keep the same values as NullClient.
 	return Is("null_aimbot") || Starts("null_aimbot_") || Is("null_ping_lead") || Starts("null_bind_aimbot") ||
 	       Starts("null_flymode") || Starts("null_bind_fly") || Starts("null_hands_off") ||
-	       Starts("null_juke") || Starts("null_hook_flicker") || Starts("null_anchor_hook") ||
-	       Is("null_bind_juke") || Is("null_bind_hook_flicker") || Is("null_bind_anchor_hook") || Is("null_bind_knockback") ||
 	       Is("null_godmode_dummy") || Is("null_bind_godmode_dummy") ||
 	       (Starts("null_godmode_") && !Starts("null_godmode_visual") && !Starts("null_godmode_shot_path")) ||
 	       Is("null_bind_dodging") || Is("null_bind_avoid_rocket") || Is("null_bind_hammer_dodge") || Is("null_bind_hook_counter") ||
@@ -413,6 +424,11 @@ void CConfigManager::Init()
 			const bool Shared = SharedNrxSetting(pScriptName, Flags);
 			auto *pNrx = m_ConfigHeap.Allocate<SIntConfigVariable>(
 				m_pConsole, pName, SConfigVariable::VAR_INT, Shared ? Flags & ~CFGFLAG_SAVE : Flags, pHelp, Shared ? pVariable : pNrxVariable, Default, Min, Max);
+			if(FormerlySharedNrxCombat(pScriptName))
+			{
+				pNrx->m_pLegacyBase = pBase;
+				pNrx->m_InheritOnLoad = true;
+			}
 			AddVariable(pNrx);
 			if(!Shared)
 				m_vNrxVariables.push_back({pBase, pNrx});
@@ -496,6 +512,18 @@ void CConfigManager::Reset(const char *pScriptName)
 
 void CConfigManager::SetNrxSettingsActive(bool Active)
 {
+	// Also initialize the inactive bank when starting in KRX or Null.
+	for(const auto &Pair : m_vNrxVariables)
+	{
+		if(Pair.m_pNrx->m_Type != SConfigVariable::VAR_INT)
+			continue;
+		auto &Nrx = *static_cast<SIntConfigVariable *>(Pair.m_pNrx);
+		if(Nrx.m_InheritOnLoad)
+		{
+			*Nrx.m_pVariable = Nrx.m_OldValue = *Nrx.m_pLegacyBase->m_pVariable;
+			Nrx.m_InheritOnLoad = false;
+		}
+	}
 	if(m_NrxSettingsActive == Active)
 		return;
 	m_NrxSettingsActive = Active;
@@ -581,7 +609,12 @@ bool CConfigManager::Save()
 	char aLineBuf[4096];
 	for(const SConfigVariable *pVariable : m_vpAllVariables)
 	{
-		if((pVariable->m_Flags & CFGFLAG_SAVE) != 0 && !pVariable->IsDefault())
+		if((pVariable->m_Flags & CFGFLAG_SAVE) == 0)
+			continue;
+		// A default NRX value must override a non-default Null value on reload.
+		const auto *pBase = pVariable->m_Type == SConfigVariable::VAR_INT ?
+			static_cast<const SIntConfigVariable *>(pVariable)->m_pLegacyBase : nullptr;
+		if(!pVariable->IsDefault() || (pBase && !pBase->IsDefault()))
 		{
 			pVariable->Serialize(aLineBuf, sizeof(aLineBuf));
 			WriteLine(aLineBuf);

@@ -377,6 +377,7 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 		{
 			if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
 				GameClient()->m_NullCombat.ManualWeapon(Client()->PredGameTick(g_Config.m_ClDummy));
+			m_ShotBackup = {};
 			m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = pMsg->m_Weapon + 1;
 		}
 		// We don't really know ammo count, until we'll switch to that weapon, but any non-zero count will suffice here
@@ -386,6 +387,7 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 
 int CControls::SnapInput(int *pData)
 {
+	GameClient()->m_NullCombat.BeginInputPacket();
 	if(!g_Config.m_KrxRecordReplay)
 		GameClient()->m_Tas.RestoreLiveInput();
 	const auto Backup = m_ShotBackup;
@@ -625,6 +627,8 @@ int CControls::SnapInput(int *pData)
 			const int KrxClientId = GameClient()->m_aLocalIds[KrxSlot];
 			auto &KrxInput = m_aInputData[KrxSlot];
 			const auto ManualInput = KrxInput;
+			// A click can start and end between packets, leaving an even Fire counter.
+			const bool ManualPress = CountInput(m_aLastData[KrxSlot].m_Fire, ManualInput.m_Fire).m_Presses > 0;
 			const bool Nrx = OpenKrx::NrxProfileActive();
 			const bool Fly = NrxFlyActive;
 			CNetObj_PlayerInput AfterAvoid{};
@@ -702,7 +706,7 @@ int CControls::SnapInput(int *pData)
 					{
 						GameClient()->m_GodMode.ReleaseNrxHook();
 					}
-					GameClient()->m_NullCombat.PrepareNrx(Candidate, RehookStarted || GameClient()->m_Avoid.Diagnostic().m_OwnedHookAfter, Releasing);
+					GameClient()->m_NullCombat.PrepareNrx(Candidate, RehookStarted || GameClient()->m_Avoid.Diagnostic().m_OwnedHookAfter, Releasing, ManualPress || (ManualInput.m_Fire & 1));
 					if(Candidate.m_Direction != KrxInput.m_Direction || Candidate.m_Jump != KrxInput.m_Jump || !SharesAim(Candidate, KrxInput))
 					{
 						InputRestore.CaptureIfEmpty(KrxInput);
@@ -772,8 +776,7 @@ int CControls::SnapInput(int *pData)
 					ManualInput.m_TargetY != BeforeRocket.m_TargetY || ExpectedHook != BeforeRocket.m_Hook ||
 					ManualInput.m_WantedWeapon != BeforeRocket.m_WantedWeapon || !SharesAim(BeforeRocket, KrxInput) ||
 					GameClient()->m_RocketSave.OwnsPendingFire(KrxInput.m_Fire, KrxClientId, KrxSlot);
-				const bool FireReserved = ManualInput.m_Fire != BeforeRocket.m_Fire ||
-					CountInput(m_aLastData[KrxSlot].m_Fire, ManualInput.m_Fire).m_Presses > 0;
+				const bool FireReserved = ManualInput.m_Fire != BeforeRocket.m_Fire || ManualPress;
 				const bool RocketReturning = GameClient()->m_RocketSave.HasPendingWeaponRestore();
 				const bool CanBoost = g_Config.m_NullGrenadeBoost != 0 && !RocketBusy && !RocketReturning &&
 					!FireReserved && ManualInput.m_WantedWeapon == KrxInput.m_WantedWeapon &&
@@ -894,6 +897,7 @@ int CControls::SnapInput(int *pData)
 			m_ShotBackup = {Tick, Slot, Local, Profile};
 		else if(!Press && !AutomaticShot && Backup.m_Slot == Slot && Backup.m_ClientId == Local &&
 			Backup.m_Profile == Profile && Tick == Backup.m_Tick + 1 &&
+			(Live.m_WantedWeapon == Previous.m_WantedWeapon || GameClient()->m_NullCombat.IsBoostReturn(Slot, Live.m_WantedWeapon)) &&
 			Live.m_NextWeapon == Previous.m_NextWeapon && Live.m_PrevWeapon == Previous.m_PrevWeapon &&
 			(Live.m_Fire == Previous.m_Fire || ((Previous.m_Fire & 1) && Live.m_Fire == ((Previous.m_Fire + 1) & INPUT_STATE_MASK))))
 		{
@@ -919,6 +923,7 @@ int CControls::SnapInput(int *pData)
 		return 0;
 
 	m_LastSendTime = time_get();
+	GameClient()->m_NullCombat.ConfirmAnchorThrow(Packet, Slot);
 	mem_copy(pData, &Packet, sizeof(Packet));
 	return sizeof(Packet);
 }
@@ -950,6 +955,7 @@ void CControls::OnRender()
 			{
 				if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
 					GameClient()->m_NullCombat.ManualWeapon(Client()->PredGameTick(g_Config.m_ClDummy));
+				m_ShotBackup = {};
 				m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = Weapon + 1;
 			}
 		}

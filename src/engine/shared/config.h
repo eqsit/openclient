@@ -153,6 +153,10 @@ struct SIntConfigVariable : public SConfigVariable
 	int m_Min;
 	int m_Max;
 	int m_OldValue;
+	// A formerly shared NRX option inherits the Null value once at startup,
+	// unless its own command was present (even with the default value).
+	SIntConfigVariable *m_pLegacyBase = nullptr;
+	bool m_InheritOnLoad = false;
 
 	SIntConfigVariable(IConsole *pConsole, const char *pScriptName, EVariableType Type, int Flags, const char *pHelp, int *pVariable, int Default, int Min, int Max) :
 		SConfigVariable(pConsole, pScriptName, Type, Flags, pHelp),

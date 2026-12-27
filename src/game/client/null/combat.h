@@ -91,6 +91,7 @@ public:
 	void ResetForSlot();
 	void ManualWeapon(int Tick);
 	void OnNewSnapshot() override;
+	bool IsBoostReturn(int Slot, int Wanted) const { return Wanted > 0 && m_aBoost[Slot].m_BoostReturn == Wanted - 1; }
 	bool BoostReturnPending(int Slot) const { return m_aBoost[Slot].m_BoostReturn >= 0; }
 	bool ApplyGrenadeBoost(CNetObj_PlayerInput &Input, const CNetObj_PlayerInput &Held, int Slot, bool Save, CNullInputSimulation *pSimulation = nullptr,
 		const std::function<bool(const CNetObj_PlayerInput &)> &ValidateSave = {}, int ReleaseAfter = 0);
@@ -100,9 +101,11 @@ public:
 	 *
 	 * Apply movement before the boost search, then arbitrate reflex actions on the final packet.
 	 */
-	void OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool PlayerHook);
-	void PrepareNrx(CNetObj_PlayerInput &Input, bool Reserved, bool Releasing);
+	void OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool PlayerHook, bool ManualFire);
+	void PrepareNrx(CNetObj_PlayerInput &Input, bool Reserved, bool Releasing, bool ManualFire);
 	void ClearNrxMotion() { m_Motion = {}; }
+	void BeginInputPacket() { m_AnchorProposalSlot = -1; }
+	void ConfirmAnchorThrow(const CNetObj_PlayerInput &Input, int Dummy);
 	void ApplyActions(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool FireReserved, bool AimReserved);
 
 	/** The Auto hammer HOLD key sets this; auto hammer only acts while it is true (or no key is bound). */
@@ -178,6 +181,9 @@ private:
 	// left again without holding, the default mode stops - it does not re-throw every tick, which is
 	// what looked like an endless spam of hooks even with rehook off.
 	int m_AnchorThrownTick = -1;
+	int m_AnchorProposalSlot = -1;
+	int m_AnchorProposalX = 0;
+	int m_AnchorProposalY = 0;
 
 	// Juke state: last pred tick stepped, ticks left in the after-release window (0 = none), the
 	// current left/right sign and how long until it flips, and whether an enemy had us hooked last

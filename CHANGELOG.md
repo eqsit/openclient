@@ -1,5 +1,13 @@
 # Changes
 
+## v2.4.2
+
+- Fixed quick clicks losing their aim to Anchor Hook or NRX defense. Anchor Hook now checks the hook and aim in the outgoing packet before counting a throw.
+- Anchor Hook and Juke no longer treat your own dummy as an opponent.
+- Fixed automatic shot backups overriding weapon pickups and empty-weapon switches.
+- Null and NRX now save Juke, Anchor Hook, Hook Flicker and related binds separately. Existing shared values are used when no NRX override is saved.
+- Restored legacy TAS autosave binds, including toggle, +toggle and reset. Existing autosave intervals are preserved.
+
 ## v2.4.1
 
 - NRX now checks whether an incoming shot actually shortens survival before changing movement.

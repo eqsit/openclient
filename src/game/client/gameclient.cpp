@@ -594,18 +594,18 @@ bool CGameClient::ApplyNullInput(CNetObj_PlayerInput &Input, int Slot, bool &Boo
 	// a planned stop must survive late Balance, Cling and Quick Stop passes.
 	const bool Steered = Fly || Serial || m_GodMode.OwnsMovement() || Aimed ||
 		Input.m_Direction != Player.m_Direction || Input.m_Jump != Player.m_Jump;
+	const auto &Last = m_Controls.m_aLastData[Slot];
+	const bool ManualFire = m_Controls.m_aPhysicalFire[Slot] || (Player.m_Fire & 1) ||
+		CountInput(Last.m_Fire, Player.m_Fire).m_Presses > 0;
 	const bool Fired = Input.m_Fire != BeforeFire;
 	if(!Replay && !HandsOff)
 	{
 		const bool HookVeto = !Fly && m_GodMode.VetoesHook();
 		m_NullAimbot.OverrideInput(&Input, Slot, Steered || Fired, HookVeto);
 		m_NullMisc.OverrideInput(&Input, Slot, Steered || HookVeto, Fired || Fly || Serial || m_GodMode.VetoesFire());
-		m_NullCombat.OverrideInput(&Input, Slot, Steered, Player.m_Hook != 0);
+		m_NullCombat.OverrideInput(&Input, Slot, Steered, Player.m_Hook != 0, ManualFire);
 	}
 	Boosted = false;
-	const auto &Last = m_Controls.m_aLastData[Slot];
-	const bool ManualFire = m_Controls.m_aPhysicalFire[Slot] || (Player.m_Fire & 1) ||
-		CountInput(Last.m_Fire, Player.m_Fire).m_Presses > 0;
 	const bool AimTaken = Aimed || Input.m_TargetX != Player.m_TargetX || Input.m_TargetY != Player.m_TargetY ||
 		Input.m_Hook != Player.m_Hook || (Input.m_Hook && !Last.m_Hook);
 	const bool WeaponTaken = Fired || Input.m_Fire != Player.m_Fire || Input.m_WantedWeapon != Player.m_WantedWeapon ||

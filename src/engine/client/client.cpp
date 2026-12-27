@@ -5303,6 +5303,9 @@ int main(int argc, const char **argv)
 	if(!OpenKrx::g_NullStandalone)
 		g_Config.m_KrxAvoidDefaultsVersion = 3;
 
+	// Migrate legacy shared combat settings before autoexec or CLI overrides.
+	pConfigManager->SetNrxSettingsActive(false);
+
 	// execute autoexec file
 	if(pStorage->FileExists(AUTOEXEC_CLIENT_FILE, IStorage::TYPE_ALL))
 	{

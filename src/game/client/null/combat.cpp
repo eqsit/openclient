@@ -280,9 +280,12 @@ void CNullCombat::ApplyAnchorHook(CNetObj_PlayerInput *pInput, int Dummy, bool S
 
 	// Who has US on their rope? The first enemy whose grabbed hook points at us.
 	int Hooker = -1;
+	const auto IsOwnLocal = [&](int Id) {
+		return Id == pClient->m_aLocalIds[0] || Id == pClient->m_aLocalIds[1];
+	};
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
-		if(i == ClientId || !pClient->m_Snap.m_aCharacters[i].m_Active)
+		if(IsOwnLocal(i) || !pClient->m_Snap.m_aCharacters[i].m_Active)
 			continue;
 		const CCharacter *pOther = pClient->m_PredictedWorld.GetCharacterById(i);
 		if(pOther != nullptr && pOther->Core()->m_HookState == HOOK_GRABBED && pOther->Core()->HookedPlayer() == ClientId)
@@ -413,12 +416,27 @@ void CNullCombat::ApplyAnchorHook(CNetObj_PlayerInput *pInput, int Dummy, bool S
 		pInput->m_TargetX = (int)(Dir.x * Len);
 		pInput->m_TargetY = (int)(Dir.y * Len);
 	}
+	m_AnchorProposalSlot = Dummy;
+	m_AnchorProposalX = pInput->m_TargetX;
+	m_AnchorProposalY = pInput->m_TargetY;
 	m_Motion.m_AnchorTicks = m_AnchorHold;
 	m_Motion.m_AnchorPuller = Hooker;
 	pInput->m_Hook = 1; // throw / hold our hook at the wall behind us, bracing against the drag
+#endif
+}
+
+void CNullCombat::ConfirmAnchorThrow(const CNetObj_PlayerInput &Input, int Dummy)
+{
+#if NULL_BUILD_V4_HOOK_ACTIONS
+	// Movement can be rejected independently of the hook and its aim.
+	if(m_AnchorProposalSlot != Dummy || Input.m_Hook != 1 ||
+		Input.m_TargetX != m_AnchorProposalX || Input.m_TargetY != m_AnchorProposalY)
+		return;
 	if(m_AnchorThrownTick < 0)
-		m_AnchorThrownTick = Tick; // remember when the one anchor went out, so a later miss is not re-thrown
+		m_AnchorThrownTick = Client()->PredGameTick(Dummy); // confirmed on the final packet
 #else
+	(void)Input;
+	(void)Dummy;
 #endif
 }
 
@@ -556,9 +574,12 @@ void CNullCombat::ApplyJuke(CNetObj_PlayerInput *pInput, int Dummy, bool Surviva
 
 	// Who has US on their rope right now.
 	int Puller = -1;
+	const auto IsOwnLocal = [&](int Id) {
+		return Id == pClient->m_aLocalIds[0] || Id == pClient->m_aLocalIds[1];
+	};
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
-		if(i == ClientId || !pClient->m_Snap.m_aCharacters[i].m_Active)
+		if(IsOwnLocal(i) || !pClient->m_Snap.m_aCharacters[i].m_Active)
 			continue;
 		const CCharacter *pOther = pClient->m_PredictedWorld.GetCharacterById(i);
 		if(pOther != nullptr && pOther->Core()->m_HookState == HOOK_GRABBED && pOther->Core()->HookedPlayer() == ClientId)
@@ -722,25 +743,25 @@ bool CNullCombat::AutoGrenadeSelfSafe(int Dummy, const CNetObj_PlayerInput &Shot
 	return true;
 }
 
-void CNullCombat::PrepareNrx(CNetObj_PlayerInput &Input, bool Reserved, bool Releasing)
+void CNullCombat::PrepareNrx(CNetObj_PlayerInput &Input, bool Reserved, bool Releasing, bool ManualFire)
 {
 	const int Slot = g_Config.m_ClDummy;
-	m_Motion = {};
+	ClearNrxMotion();
 	m_Motion.m_BaseDirection = Input.m_Direction;
 	const bool PlayerHook = Input.m_Hook != 0;
-	const bool Defense = GameClient()->m_GodMode.ProposeDefense(Input, Reserved || Releasing);
-	const bool HookBusy = Reserved || (!PlayerHook && Input.m_Hook) || (Input.m_Fire & 1);
+	const bool Defense = GameClient()->m_GodMode.ProposeDefense(Input, Reserved || Releasing || ManualFire);
+	const bool HookBusy = ManualFire || Reserved || (!PlayerHook && Input.m_Hook) || (Input.m_Fire & 1);
 	const bool Anchor = OpenKrx::KrxAvoidAgentsActive() && g_Config.m_AvoidFreeze && g_Config.m_AvoidAgentType == 2;
 	// Keep the anchor's user override for the rest of the same grab.
-	if(!Releasing)
+	if(!Releasing && !ManualFire)
 		ApplyAnchorHook(&Input, Slot, HookBusy || !Anchor, PlayerHook);
 	ApplyJuke(&Input, Slot, Defense);
 	ApplyHookFlicker(&Input, Slot, HookBusy || m_Motion.m_AnchorTicks || Defense);
 }
 
-void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool PlayerHook)
+void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool PlayerHook, bool ManualFire)
 {
-	m_Motion = {};
+	ClearNrxMotion();
 	m_Motion.m_BaseDirection = pInput->m_Direction;
 	// Balance bot runs ahead of the shared tier gate below - its key is only ever set while the
 	// account is entitled (CNullBinds), so it needs no second check here, and it must not be held
@@ -749,7 +770,8 @@ void CNullCombat::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Sur
 
 	// Anchor hook (Survival) also runs ahead of the combat-tab gate, with its own survival
 	// entitlement, and never over a tick god mode steered.
-	ApplyAnchorHook(pInput, Dummy, SurvivalWrote || GameClient()->m_GodMode.VetoesHook(), PlayerHook);
+	if(!ManualFire)
+		ApplyAnchorHook(pInput, Dummy, SurvivalWrote || GameClient()->m_GodMode.VetoesHook(), PlayerHook);
 
 	if(!GameClient()->m_NullAuth.Feature(CNullAuth::FEATURE_MISC) ||
 		Dummy != (m_IsForDummy ? (1 - g_Config.m_ClDummy) : g_Config.m_ClDummy) ||
