@@ -123,7 +123,6 @@ CClient::CClient() :
 	for(auto &DemoRecorder : m_aDemoRecordersSixup)
 		DemoRecorder = CDemoRecorder(&m_SnapshotDeltaSixup);
 	m_LastRenderTime = time_get();
-	mem_zero(m_aInputs, sizeof(m_aInputs));
 	mem_zero(m_aapSnapshots, sizeof(m_aapSnapshots));
 	for(auto &SnapshotStorage : m_aSnapshotStorage)
 		SnapshotStorage.Init();
@@ -507,8 +506,9 @@ void CClient::OnEnterGame(bool Dummy)
 	m_aSnapshotParts[Dummy] = 0;
 	m_aSnapshotIncomingDataSize[Dummy] = 0;
 	m_SnapCrcErrors = 0;
-	// Also make gameclient aware that snapshots have been purged
-	GameClient()->InvalidateSnapshot();
+	// A background dummy joins while the main world is still valid.
+	if(!Dummy || g_Config.m_ClDummy)
+		GameClient()->InvalidateSnapshot();
 
 	// reset times
 	m_aAckGameTick[Dummy] = -1;
@@ -521,7 +521,8 @@ void CClient::OnEnterGame(bool Dummy)
 	m_aPredTick[Dummy] = 0;
 	m_aPredIntraTick[Dummy] = 0.0f;
 	m_aGameTime[Dummy].Init(0);
-	m_PredictedTime.Init(0);
+	if(!Dummy || g_Config.m_ClDummy)
+		m_PredictedTime.Init(0);
 
 	if(!Dummy)
 	{
@@ -1956,6 +1957,11 @@ void CClient::ProcessServerPacket(CNetChunk *pPacket, int Conn, bool Dummy)
 		{
 			m_DummyConnected = true;
 			m_DummyConnecting = false;
+			if(m_DummyDeactivateOnReconnect)
+			{
+				m_DummyDeactivateOnReconnect = false;
+				return;
+			}
 			g_Config.m_ClDummy = 1;
 			Rcon("crashmeplx");
 			if(m_aRconAuthed[0] && !m_aRconAuthed[1])
@@ -2992,15 +2998,26 @@ void CClient::Update()
 				m_aGameTickTime[g_Config.m_ClDummy] = (Now - PrevTickStart) / (float)time_freq();
 				m_aGameIntraTickSincePrev[g_Config.m_ClDummy] = (Now - PrevTickStart) / (float)(time_freq() / GameTickSpeed());
 
-				int64_t CurPredTickStart = NewPredTick * time_freq() / GameTickSpeed();
-				int64_t PrevPredTickStart = PrevPredTick * time_freq() / GameTickSpeed();
-				m_aPredIntraTick[g_Config.m_ClDummy] = (PredNow - PrevPredTickStart) / (float)(CurPredTickStart - PrevPredTickStart);
-
 				if(absolute(NewPredTick - m_aapSnapshots[g_Config.m_ClDummy][SNAP_PREV]->m_Tick) > MaxLatencyTicks())
 				{
 					m_pConsole->Print(IConsole::OUTPUT_LEVEL_ADDINFO, "client", "prediction time reset!");
-					m_PredictedTime.Init(CurTickStart + 2 * time_freq() / GameTickSpeed());
+					PrevPredTick = m_aapSnapshots[g_Config.m_ClDummy][SNAP_CURRENT]->m_Tick + 2;
+					NewPredTick = PrevPredTick + 1;
+					PredNow = PrevPredTick * time_freq() / GameTickSpeed();
+					m_PredictedTime.Init(PredNow);
+					// Both slots use the same predicted clock. Discard future
+					// packets so a rewind cannot replay stale input counters.
+					for(int Slot = 0; Slot < NUM_DUMMIES; ++Slot)
+					{
+						m_aPredTick[Slot] = std::min(m_aPredTick[Slot], PrevPredTick);
+						for(auto &Input : m_aInputs[Slot])
+							if(Input.m_Tick >= NewPredTick)
+								Input.m_Tick = -1;
+					}
 				}
+				const int64_t CurPredTickStart = NewPredTick * time_freq() / GameTickSpeed();
+				const int64_t PrevPredTickStart = PrevPredTick * time_freq() / GameTickSpeed();
+				m_aPredIntraTick[g_Config.m_ClDummy] = (PredNow - PrevPredTickStart) / (float)(CurPredTickStart - PrevPredTickStart);
 
 				if(NewPredTick > m_aPredTick[g_Config.m_ClDummy])
 				{
@@ -3055,16 +3072,6 @@ void CClient::Update()
 				m_CurrentServerCurrentPingTime = NowPing;
 				m_CurrentServerNextPingTime = NowPing + 600 * Freq; // ping every 10 minutes
 			}
-		}
-
-		if(m_DummyDeactivateOnReconnect && g_Config.m_ClDummy == 1)
-		{
-			m_DummyDeactivateOnReconnect = false;
-			g_Config.m_ClDummy = 0;
-		}
-		else if(!m_DummyConnected && !m_DummyConnecting && m_DummyDeactivateOnReconnect)
-		{
-			m_DummyDeactivateOnReconnect = false;
 		}
 
 		m_LastDummy = (bool)g_Config.m_ClDummy;
@@ -3133,30 +3140,27 @@ void CClient::Update()
 		}
 	}
 
-	if(State() == IClient::STATE_ONLINE)
+	if(!m_EditJobs.empty())
 	{
-		if(!m_EditJobs.empty())
+		std::shared_ptr<CDemoEdit> pJob = m_EditJobs.front();
+		if(pJob->State() == IJob::STATE_DONE)
 		{
-			std::shared_ptr<CDemoEdit> pJob = m_EditJobs.front();
-			if(pJob->State() == IJob::STATE_DONE)
+			char aBuf[IO_MAX_PATH_LENGTH + 64];
+			if(pJob->Success())
 			{
-				char aBuf[IO_MAX_PATH_LENGTH + 64];
-				if(pJob->Success())
-				{
-					str_format(aBuf, sizeof(aBuf), "Successfully saved the replay to '%s'!", pJob->Destination());
-					m_pConsole->Print(IConsole::OUTPUT_LEVEL_STANDARD, "replay", aBuf);
+				str_format(aBuf, sizeof(aBuf), "Successfully saved the replay to '%s'!", pJob->Destination());
+				m_pConsole->Print(IConsole::OUTPUT_LEVEL_STANDARD, "replay", aBuf);
 
-					GameClient()->Echo(Localize("Successfully saved the replay!"));
-				}
-				else
-				{
-					str_format(aBuf, sizeof(aBuf), "Failed saving the replay to '%s'...", pJob->Destination());
-					m_pConsole->Print(IConsole::OUTPUT_LEVEL_STANDARD, "replay", aBuf);
-
-					GameClient()->Echo(Localize("Failed saving the replay!"));
-				}
-				m_EditJobs.pop_front();
+				GameClient()->Echo(Localize("Successfully saved the replay!"));
 			}
+			else
+			{
+				str_format(aBuf, sizeof(aBuf), "Failed saving the replay to '%s'...", pJob->Destination());
+				m_pConsole->Print(IConsole::OUTPUT_LEVEL_STANDARD, "replay", aBuf);
+
+				GameClient()->Echo(Localize("Failed saving the replay!"));
+			}
+			m_EditJobs.pop_front();
 		}
 	}
 
@@ -4086,14 +4090,13 @@ void CClient::SaveReplay(const int Length, const char *pFilename)
 		else
 		{
 			str_format(aFilename, sizeof(aFilename), "demos/replays/%s.demo", pFilename);
-			IOHANDLE Handle = m_pStorage->OpenFile(aFilename, IOFLAG_WRITE, IStorage::TYPE_SAVE);
-			if(!Handle)
-			{
-				m_pConsole->Print(IConsole::OUTPUT_LEVEL_STANDARD, "replay", "ERROR: invalid filename. Try a different one!");
-				return;
-			}
-			io_close(Handle);
-			m_pStorage->RemoveFile(aFilename, IStorage::TYPE_SAVE);
+		}
+		// A write probe would truncate an existing replay before the slice.
+		if(m_pStorage->FileExists(aFilename, IStorage::TYPE_SAVE) ||
+			std::any_of(m_EditJobs.begin(), m_EditJobs.end(), [&](const auto &pJob) { return str_comp(pJob->Destination(), aFilename) == 0; }))
+		{
+			m_pConsole->Print(IConsole::OUTPUT_LEVEL_STANDARD, "replay", "Replay name already in use. Choose another filename.");
+			return;
 		}
 
 		// Stop the recorder to correctly slice the demo after

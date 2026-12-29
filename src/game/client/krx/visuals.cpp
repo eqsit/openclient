@@ -152,7 +152,7 @@ namespace OpenKrx
 													       ColorRGBA(1, .3f, .6f);
 		Color.a = g_Config.m_KrxDrawBulletLinesAlpha / 100.f;
 		if(Projectile.m_ExtraInfo && Projectile.m_Owner >= 0 && GameClient()->IsOtherTeam(Projectile.m_Owner))
-			Color.a = g_Config.m_ClShowOthersAlpha / 100.f;
+			Color.a *= g_Config.m_ClShowOthersAlpha / 100.f;
 		// Keep the actual projectile's tune-zone curvature/speed, not global aim tuning.
 		const auto *pTune = GameClient()->GetTuning(Projectile.m_TuneZone);
 		float Lifetime = Weapon == WEAPON_GUN ? pTune->m_GunLifetime : Weapon == WEAPON_GRENADE ? pTune->m_GrenadeLifetime :

@@ -10,12 +10,17 @@
 
 void CNullMisc::OnReset()
 {
+	ResetHook();
+	m_LastKillTick = -1000;
+}
+
+void CNullMisc::ResetHook()
+{
 	m_LastHooked = -1;
 	m_RehookReleaseTick = -1;
 	m_RehookTicks = 0;
 	m_RehookTarget = -1;
 	m_RehookLastTick = -1;
-	m_LastKillTick = -1000;
 }
 
 void CNullMisc::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool SurvivalWrote, bool SurvivalFired)
@@ -69,26 +74,13 @@ void CNullMisc::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Survi
 	// It is a two step move. A hook that is not idle has to be released for a tick
 	// before it can fire again, so pressing on the very next tick achieves nothing
 	// and pressing every tick is a key held down that never throws.
-	if(pChar != nullptr)
+	// Only count a lost grip while this helper owns a continuous hook press.
+	if(pChar != nullptr && !SurvivalWrote && g_Config.m_NullAutoRehook && pInput->m_Hook)
 	{
 		const int Hooked = pChar->Core()->HookedPlayer();
 		const int Tick = Client()->PredGameTick(Dummy);
 
-		// Silent while god mode has the tee, and silent while a cut is running.
-		//
-		// The cut is the important half. It takes the rope on purpose, and something
-		// that presses it again a tick later does not merely undo the cut - it
-		// produces the alternating grab and release this file has already spent a
-		// round removing, which is worse than either choice made consistently.
-		const bool Yield = SurvivalWrote || !g_Config.m_NullAutoRehook;
-
-		if(Yield || pInput->m_Hook == 0)
-		{
-			m_RehookReleaseTick = -1;
-			m_RehookTicks = 0;
-			m_RehookTarget = -1;
-		}
-		else if(m_LastHooked >= 0 && Hooked < 0)
+		if(m_LastHooked >= 0 && Hooked < 0)
 		{
 			// They are still asking for it and it is gone. One tick of release
 			// first: a hook that is not idle cannot fire again until it has been
@@ -147,10 +139,7 @@ void CNullMisc::OverrideInput(CNetObj_PlayerInput *pInput, int Dummy, bool Survi
 	}
 	else
 	{
-		m_LastHooked = -1;
-		m_RehookReleaseTick = m_RehookLastTick = -1;
-		m_RehookTicks = 0;
-		m_RehookTarget = -1;
+		ResetHook();
 	}
 
 	// ---------------------------------------------------- hide chat bubble --

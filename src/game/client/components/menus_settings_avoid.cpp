@@ -88,7 +88,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 		Check(Body, g_Config.m_AvoidNsif, "NSIF", "Uses last best known input if No Safe Input is Found");
 		Check(Body, g_Config.m_AvoidAfkProtection, "Afk protection", "Disables your bot in x seconds. Doesn't work if you are gonna freeze before x seconds passes.");
 		if(g_Config.m_AvoidAfkProtection)
-			Slider(Body, g_Config.m_AvoidAfkTime, "Seconds", 1, 300, nullptr, true);
+			Slider(Body, g_Config.m_AvoidAfkTime, "Seconds", 5, 300, nullptr, true);
 	}
 	if(Card(Left, g_Config.m_AvoidTrackPoints ? 165.0f : 145.0f, "Settings", Body))
 	{
@@ -139,7 +139,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 		Check(Body, g_Config.m_AvoidBlatantDeath, "Death");
 		Check(Body, g_Config.m_AvoidBlatantUnfreezeTile, "Unfreeze", "Amount of ticks to simulate to find an unfreeze tile");
 		if(g_Config.m_AvoidBlatantUnfreezeTile)
-			Slider(Body, g_Config.m_AvoidBlatantUnfreezeTicks, "Ticks", 1, 50, "How many ticks to simulate forward to check for unfreeze", true);
+			Slider(Body, g_Config.m_AvoidBlatantUnfreezeTicks, "Ticks", 0, 30, "How many ticks to simulate forward to check for unfreeze", true);
 	}
 	if(Card(Right, g_Config.m_AvoidBlatantAimbot ? 145.0f : 65.0f, "Aimbot", Body))
 	{

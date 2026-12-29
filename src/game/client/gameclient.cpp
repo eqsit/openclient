@@ -895,7 +895,18 @@ void CGameClient::OnDummySwap()
 	if(m_RocketSave.OwnsPendingFire(OldInput.m_Fire, m_aLocalIds[OldSlot], OldSlot))
 		OldInput.m_Fire = (OldInput.m_Fire + 1) & INPUT_STATE_MASK;
 	m_RocketSave.OnReset();
-	const auto PreviousDummyPacket = m_LastDummyPacket;
+	auto PreviousDummyPacket = m_LastDummyPacket;
+	const bool LostDummy = !Client()->DummyConnected() && !g_Config.m_ClDummy;
+	if(LostDummy && (OpenKrx::NrxProfileActive() || OpenKrx::NullProfileActive()))
+	{
+		// OnDummyDisconnect already cleared the inactive packet. Preserve
+		// the main tee's counter to avoid a synthetic press on takeover.
+		PreviousDummyPacket = m_Controls.m_aLastData[0];
+		if(const int *pMain = Client()->GetInput(std::numeric_limits<int>::max(), false))
+			mem_copy(&PreviousDummyPacket, pMain, sizeof(PreviousDummyPacket));
+	}
+	if(OpenKrx::NrxProfileActive())
+		m_Controls.m_aKrxInput[0] = {};
 	m_LastDummyPacket = m_Controls.m_aLastData[OldSlot];
 	if(OpenKrx::NrxProfileActive())
 	{
@@ -954,6 +965,8 @@ void CGameClient::OnDummySwap()
 		m_Controls.m_LastSendTime = 0;
 	}
 	m_Controls.m_aInputData[g_Config.m_ClDummy].m_Fire = PrevDummyFire;
+	if(LostDummy)
+		m_LastDummyPacket = {};
 	m_IsDummySwapping = 1;
 }
 

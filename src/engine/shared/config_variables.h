@@ -840,7 +840,7 @@ MACRO_CONFIG_INT(KrxKillOnFreeze, krx_killonfreeze, 0, 0, 1, CFGFLAG_CLIENT | CF
 MACRO_CONFIG_INT(KrxHideBubble, krx_hidebubble, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Keep the previous player state while chatting")
 MACRO_CONFIG_INT(KrxMoonwalk, krx_moonwalk, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Moonwalk Bot")
 MACRO_CONFIG_INT(KrxAutoTeam, krx_auto_team, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Auto team on join on/off")
-MACRO_CONFIG_INT(KrxAutoTeamPreferred, krx_auto_team_preferred, 1, 1, 63, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Auto team on join preferred team number 1-63")
+MACRO_CONFIG_INT(KrxAutoTeamPreferred, krx_auto_team_preferred, 1, 0, 63, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Auto team on join preferred team number 1-63 (0 random)")
 MACRO_CONFIG_INT(KrxAntiAfk, krx_anti_afk, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Anti afk on/off")
 MACRO_CONFIG_INT(KrxAntiAfkSeconds, krx_anti_afk_seconds, 100, 1, 300, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Anti afk when client goes afk on server 1-300")
 MACRO_CONFIG_INT(KrxEmoteSpam, krx_emotespam, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Emote Spam")

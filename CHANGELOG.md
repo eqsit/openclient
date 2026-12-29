@@ -1,5 +1,13 @@
 # Changes
 
+## v2.4.3
+
+- Saving a replay now rejects names already in use or queued for saving. Existing recordings are preserved.
+- Fixed prediction clock resets and stale inputs when reconnecting a dummy or resynchronizing both characters.
+- Fixed stale Auto Rehook state after switching characters in NRX and Null. Disconnecting a dummy no longer carries its fire counter over to the main character.
+- Fake Aim no longer forces extra input packets when disabled in KRX and NRX.
+- Matched slider ranges to saved settings, preserved random team selection (0), warned about conflicting NRX binds and corrected projectile trail opacity.
+
 ## v2.4.2
 
 - Fixed quick clicks losing their aim to Anchor Hook or NRX defense. Anchor Hook now checks the hook and aim in the outgoing packet before counting a throw.

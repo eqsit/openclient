@@ -24,6 +24,7 @@ class CNullMisc : public CComponent
 public:
 	int Sizeof() const override { return sizeof(*this); }
 	void OnReset() override;
+	void ResetHook();
 	void OnRender() override;
 
 	/**

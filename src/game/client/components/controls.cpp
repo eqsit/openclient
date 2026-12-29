@@ -76,8 +76,8 @@ void CControls::OnReset()
 {
 	ResetInput(0);
 	ResetInput(1);
-	// The new KRX leaf consumers retain process-wide hook/pixel latches.
-	// Reset the actual player inputs above without resetting those statics.
+	if(OpenKrx::NrxProfileActive())
+		m_aKrxInput[0] = {};
 
 	std::fill(std::begin(m_aAmmoCount), std::end(m_aAmmoCount), 0);
 
@@ -99,6 +99,8 @@ void CControls::ResetInput(int Dummy)
 	const unsigned Fire = m_aLastData[Dummy].m_Fire;
 	m_aLastData[Dummy].m_Fire = (Fire + (Fire & 1U)) & INPUT_STATE_MASK;
 	m_aLastData[Dummy].m_Jump = 0;
+	if(OpenKrx::NrxProfileActive())
+		m_aLastData[Dummy].m_Hook = 0;
 	m_aInputData[Dummy] = m_aLastData[Dummy];
 
 	m_aInputDirectionLeft[Dummy] = 0;
@@ -107,10 +109,15 @@ void CControls::ResetInput(int Dummy)
 
 void CControls::OnPlayerDeath()
 {
+	if(OpenKrx::NrxProfileActive())
+		m_aKrxInput[0] = {};
 	m_ShotBackup = {};
 	m_aFastAutoHook[g_Config.m_ClDummy] = false;
 	if(OpenKrx::NullProfileActive())
+	{
+		GameClient()->m_NullMisc.ResetHook();
 		GameClient()->m_GodMode.ManualWeapon();
+	}
 	if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
 		GameClient()->m_NullCombat.ManualWeapon(Client()->PredGameTick(g_Config.m_ClDummy));
 	// Keep a generated fire release alive through death, like the reference's
@@ -655,6 +662,8 @@ int CControls::SnapInput(int *pData)
 					m_aInputDirectionLeft[KrxSlot] != 0, m_aInputDirectionRight[KrxSlot] != 0, g_Config.m_KrxMoonwalk);
 				GameClient()->m_KrxMovementPreTas.GhostMove(m_aInputData[KrxSlot]);
 				m_aKrxInput[0].ApplyAutoFire(m_aInputData[KrxSlot], g_Config.m_KrxAutoFire && (!Nrx || m_aPhysicalFire[KrxSlot]));
+				if(Nrx && (!g_Config.m_KrxAutoRehook || !pRehookCharacter))
+					m_aKrxInput[0].m_RehookPending = false;
 				const bool RehookPending = m_aKrxInput[0].m_RehookPending;
 				m_aKrxInput[0].ApplyAutoRehook(m_aInputData[KrxSlot],
 					pKrxCore ? pKrxCore->HookedPlayer() : -1, pKrxCore ? pKrxCore->m_HookTick : 0,
@@ -849,7 +858,7 @@ int CControls::SnapInput(int *pData)
 			m_ManualJumpConsumed = true;
 
 		// check if we need to send input
-		Send = Send || (OpenKrx::KrxProfileActive() ? g_Config.m_KrxFakeAimSendAlways : NullFakeAimSend);
+		Send = Send || (OpenKrx::KrxProfileActive() ? (g_Config.m_KrxFakeAim && g_Config.m_KrxFakeAimSendAlways) : NullFakeAimSend);
 		if(OpenKrx::NrxProfileActive() && GameClient()->m_NullAimbot.Target() >= 0)
 			Send = Send || m_aInputData[g_Config.m_ClDummy].m_TargetX != m_aLastData[g_Config.m_ClDummy].m_TargetX ||
 				m_aInputData[g_Config.m_ClDummy].m_TargetY != m_aLastData[g_Config.m_ClDummy].m_TargetY;

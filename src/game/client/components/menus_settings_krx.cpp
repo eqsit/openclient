@@ -258,6 +258,22 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		const auto Result = GameClient()->m_KeyBinder.DoKeyReader(&s_aKeys[Index], &s_aClear[Index], &Row, Current, false, false);
 		if(!Result.m_Aborted && Result.m_Bind != Current)
 		{
+			if(Nrx && Result.m_Bind != EMPTY_BIND_SLOT)
+			{
+				int Count = 0;
+				const auto *pTable = CNullBinds::Table(Count);
+				for(int I = 0; I < Count; ++I)
+				{
+					const auto &Entry = pTable[I];
+					if(Entry.m_pNrxOverride && (Entry.m_Kind == CNullBinds::KIND_TOGGLE || Entry.m_Kind == CNullBinds::KIND_FLY_HOLD) &&
+						Entry.NrxSlot() == Result.m_Bind && GameClient()->m_NullBinds.Entitled(Entry))
+					{
+						PopupMessage(Localize("Key already used by NRX"), Localize(Entry.m_pName), Localize("OK"));
+						Body.HSplitTop(2.0f, nullptr, &Body);
+						return;
+					}
+				}
+			}
 			if(Current != EMPTY_BIND_SLOT)
 				GameClient()->m_Binds.Bind(Current.m_Key, "", false, Current.m_ModifierMask);
 			if(Result.m_Bind != EMPTY_BIND_SLOT)
@@ -841,7 +857,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			}
 			Check(g_Config.m_KrxAutoTeam, "Auto team", false, "Automatically joins a team and locks it");
 			if(g_Config.m_KrxAutoTeam)
-				FlatSlider(g_Config.m_KrxAutoTeamPreferred, "Team", 0, 63, "Preferred team number");
+				FlatSlider(g_Config.m_KrxAutoTeamPreferred, "Team", 0, 63, "Preferred team number (0 for random)");
 			Check(g_Config.m_KrxAntiAfk, "Anti afk");
 			if(g_Config.m_KrxAntiAfk)
 				LogSlider(g_Config.m_KrxAntiAfkSeconds, "Seconds", 1, 300, true, "Duration in seconds for getting afk on a server");
@@ -1018,8 +1034,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				Check(g_Config.m_ClFrozenTeesHudSkins, "Use Skins Instead of Ninja Tees");
 				Check(g_Config.m_ClFrozenTeesOnlyInteam, "Only Show After Joining a Team");
 				FlatSlider(g_Config.m_ClFrozenTeesMaxRows, "Max Rows", 1, 6);
-				// Original visual slider spans 8..27 although registry clamps at20.
-				FlatSlider(g_Config.m_ClFrozenTeesSize, "Tee Size", 8, 27);
+				FlatSlider(g_Config.m_ClFrozenTeesSize, "Tee Size", 8, 20);
 				Body.HSplitTop(20.0f, &Row, &Body);
 				CUIRect CountFrozen;
 				Row.VSplitMid(&Row, &CountFrozen);
@@ -1159,7 +1174,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				if(g_Config.m_KrxTrailType == 4)
 				{
 					LogSlider(g_Config.m_ClTeeTrailWidth, "Trail width", 1, 20);
-					LogSlider(g_Config.m_ClTeeTrailLength, "Trail length", 1, 200);
+					LogSlider(g_Config.m_ClTeeTrailLength, "Trail length", 5, 200);
 					LogSlider(g_Config.m_ClTeeTrailAlpha, "Trail alpha", 1, 100);
 					Check(g_Config.m_ClTeeTrailTaper, "Trail low taper");
 					Check(g_Config.m_ClTeeTrailFade, "Trail fade");
@@ -1203,7 +1218,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				Check(g_Config.m_AvoidPlayerPrediction, "Player Prediction", false, g_Config.m_AvoidAgentType == 1 ? "Different from settings player prediction - this completely removes all characters" : nullptr);
 				Check(g_Config.m_AvoidAfkProtection, "Afk protection", false, g_Config.m_AvoidAgentType == 1 ? "Disables your bot in x seconds. Doesn't work if you are gonna freeze before x seconds passes." : nullptr);
 				if(g_Config.m_AvoidAfkProtection)
-					LogSlider(g_Config.m_AvoidAfkTime, "Seconds", 1, 300, true);
+					LogSlider(g_Config.m_AvoidAfkTime, "Seconds", 5, 300, true);
 			}
 			if(g_Config.m_AvoidAgentType == 1)
 			{
@@ -1219,7 +1234,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 					Check(g_Config.m_AvoidLegitDeath, "Death");
 					Check(g_Config.m_AvoidLegitUnfreeze, "Unfreeze", false, "Amount of ticks to simulate to find an unfreeze tile");
 					if(g_Config.m_AvoidLegitUnfreeze)
-						LogSlider(g_Config.m_AvoidLegitUnfreezeTicks, "Ticks", 1, 50, true, "How many ticks to simulate forward to check for unfreeze");
+						LogSlider(g_Config.m_AvoidLegitUnfreezeTicks, "Ticks", 1, 30, true, "How many ticks to simulate forward to check for unfreeze");
 				}
 				if(Card(Right, 145, "Priority"))
 				{
