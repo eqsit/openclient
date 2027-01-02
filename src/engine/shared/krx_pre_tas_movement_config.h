@@ -7,4 +7,3 @@ MACRO_CONFIG_INT(KrxGhostMoveDirection, krx_ghostmovedirection, 0, 0, 1, CFGFLAG
 MACRO_CONFIG_INT(KrxGhostMoveJump, krx_ghostmovejump, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Ghost Move jump")
 MACRO_CONFIG_INT(KrxGhostMoveHook, krx_ghostmovehook, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Ghost Move hook")
 MACRO_CONFIG_INT(KrxGhostMoveHookClosest, krx_ghostmovehookclosest, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Ghost Move hook closest tee")
-MACRO_CONFIG_INT(KrxFindTunes, krx_findtunes, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Finds tunes if server is faking them")

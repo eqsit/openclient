@@ -86,6 +86,9 @@ std::vector<CKrxAutoEdgeNew::CEdge> CKrxAutoEdgeNew::FindEdges(const CCollision 
 
 void CKrxAutoEdgeNew::OnReset()
 {
+	m_OwnerSlot = -1;
+	m_OwnerClientId = -1;
+	m_OwnerTas = false;
 	m_Locked = false;
 	m_LockedEdge = {};
 	m_GroundedTicks = 0;
@@ -98,8 +101,17 @@ void CKrxAutoEdgeNew::OnReset()
 
 void CKrxAutoEdgeNew::AutoEdge(CNetObj_PlayerInput &Input)
 {
-	const int Id = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
-	if(!g_Config.m_KrxAutoEdge || Id < 0 || Id >= MAX_CLIENTS || !(Input.m_PlayerFlags & PLAYERFLAG_PLAYING) || Client()->State() != IClient::STATE_ONLINE ||
+	const int Slot = g_Config.m_ClDummy;
+	const int Id = GameClient()->m_aLocalIds[Slot];
+	const bool Tas = GameClient()->m_Tas.Active();
+	if(m_OwnerSlot != Slot || m_OwnerClientId != Id || m_OwnerTas != Tas)
+	{
+		OnReset();
+		m_OwnerSlot = Slot;
+		m_OwnerClientId = Id;
+		m_OwnerTas = Tas;
+	}
+	if(!g_Config.m_KrxAutoEdge || !(Input.m_PlayerFlags & PLAYERFLAG_PLAYING) || Client()->State() != IClient::STATE_ONLINE ||
 		OpenKrx::IsAvoidSpectator(GameClient(), Id) || OpenKrx::IsKrxCharacterFrozen(GameClient(), Id))
 	{
 		// 3181e0's transient/off gate clears lock and edge record, not the
@@ -109,6 +121,8 @@ void CKrxAutoEdgeNew::AutoEdge(CNetObj_PlayerInput &Input)
 		m_GroundedTicks = 0;
 		return;
 	}
+	if(Id < 0 || Id >= MAX_CLIENTS)
+		return;
 	auto *pLive = GameClient()->KrxPredictedWorld().GetCharacterById(Id);
 	if(!pLive)
 		return;
@@ -123,8 +137,6 @@ void CKrxAutoEdgeNew::AutoEdge(CNetObj_PlayerInput &Input)
 		return;
 	}
 	m_GroundedTicks = 0;
-	if(!OpenKrx::HasAvoidSnapshot(GameClient()))
-		return;
 	if(!m_Locked)
 	{
 		m_vEdges = FindEdges(Collision(), pLive->m_Pos, g_Config.m_KrxAutoEdgeDetectionRange, g_Config.m_KrxAutoEdgeDetectFreeze != 0, g_Config.m_KrxAutoEdgeDetectDeath != 0, g_Config.m_KrxAutoEdgeDetectTele != 0);
@@ -133,6 +145,8 @@ void CKrxAutoEdgeNew::AutoEdge(CNetObj_PlayerInput &Input)
 		m_LockedEdge = m_vEdges.front();
 		m_Locked = true;
 	}
+	if(!OpenKrx::HasAvoidSnapshot(GameClient()))
+		return;
 	CGameWorld World;
 	OpenKrx::CMovementSequenceSearch::PrepareWorld(GameClient(), World, Id);
 	if(!World.GetCharacterById(Id))
@@ -142,9 +156,15 @@ void CKrxAutoEdgeNew::AutoEdge(CNetObj_PlayerInput &Input)
 		m_CachedInput = Input;
 		m_HaveCachedInput = true;
 	}
+	if(OpenKrx::CMovementSequenceSearch::UpdateCommands(m_CachedInput, Input))
+	{
+		m_qPlan.clear();
+		m_ReuseTicks = 0;
+	}
 	if(m_ReuseTicks > 0 && !m_qPlan.empty())
 	{
 		Input = m_qPlan.front();
+		Input.m_PlayerFlags = m_CachedInput.m_PlayerFlags;
 		m_qPlan.pop_front();
 		--m_ReuseTicks;
 		return;
@@ -155,18 +175,16 @@ void CKrxAutoEdgeNew::AutoEdge(CNetObj_PlayerInput &Input)
 	Context.m_Edge = true;
 	Context.m_Target = m_LockedEdge.m_Position;
 	auto vCandidates = OpenKrx::CMovementSequenceSearch::Search(Context, m_CachedInput, g_Config.m_KrxAutoEdgePopulationSize, g_Config.m_KrxAutoEdgeExplorationDepth, GameClient()->KrxEngine());
-	const int TopK = std::min((int)vCandidates.size(), g_Config.m_KrxAutoEdgeTopKCandidates);
-	for(int I = 0; I < TopK; ++I)
-		if(OpenKrx::CMovementSequenceSearch::Validate(Context, vCandidates[I].m_vInputs))
-		{
-			m_qPlan.assign(vCandidates[I].m_vInputs.begin(), vCandidates[I].m_vInputs.end());
-			m_ReuseTicks = g_Config.m_KrxAutoEdgeSequenceLength;
-			Input = m_qPlan.front();
-			m_CachedInput = Input;
-			m_qPlan.pop_front();
-			--m_ReuseTicks;
-			return;
-		}
+	if(const auto *pBest = OpenKrx::CMovementSequenceSearch::RecheckTopK(Context, vCandidates, g_Config.m_KrxAutoEdgeTopKCandidates))
+	{
+		m_qPlan.assign(pBest->m_vInputs.begin(), pBest->m_vInputs.end());
+		m_ReuseTicks = g_Config.m_KrxAutoEdgeSequenceLength;
+		Input = m_qPlan.front();
+		m_CachedInput = Input;
+		m_qPlan.pop_front();
+		--m_ReuseTicks;
+		return;
+	}
 	if(!vCandidates.empty())
 		m_CachedInput = Input = vCandidates.front().m_vInputs.front();
 }
@@ -199,7 +217,7 @@ void CKrxAutoEdgeNew::Circle(vec2 Position, float Radius, float R, float G, floa
 	}
 }
 
-void CKrxAutoEdgeNew::OnRender()
+void CKrxAutoEdgeNew::RenderEdges()
 {
 	if(Client()->State() != IClient::STATE_ONLINE)
 		return;

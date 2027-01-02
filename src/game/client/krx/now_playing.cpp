@@ -45,6 +45,10 @@ namespace OpenKrx
 	CNowPlaying::CTrack CNowPlaying::Track(bool Enabled, IHttp *pHttp)
 	{
 		std::lock_guard StartLock(m_Mutex);
+		if(!Enabled && !m_Enabled)
+			return {};
+		if(Enabled != m_Enabled)
+			++m_Generation;
 		m_Enabled = Enabled;
 		m_pHttp = pHttp;
 		if(!Enabled && m_pArtworkRequest)
@@ -58,6 +62,7 @@ namespace OpenKrx
 				std::string CachedUrl, CachedTitle, CachedArtist;
 				std::shared_ptr<const std::vector<uint8_t>> CachedArt;
 				auto RetryAt = std::chrono::steady_clock::time_point{};
+				uint64_t Generation = 0;
 				for(;;)
 				{
 					{
@@ -65,6 +70,11 @@ namespace OpenKrx
 						m_Wakeup.wait(Lock, [this] { return m_Stop || m_Enabled; });
 						if(m_Stop)
 							return;
+						if(Generation != m_Generation)
+						{
+							Generation = m_Generation;
+							RetryAt = {};
+						}
 					}
 					auto Track = Poll();
 					if(!Track.m_pArt && (Track.m_ArtUrl.rfind("https://", 0) == 0 || Track.m_ArtUrl.rfind("http://", 0) == 0))
@@ -80,7 +90,7 @@ namespace OpenKrx
 							std::shared_ptr<IHttpRequest> Request;
 							{
 								std::lock_guard Lock(m_Mutex);
-								if(m_Enabled && !m_Stop && m_pHttp)
+								if(Generation == m_Generation && m_Enabled && !m_Stop && m_pHttp)
 								{
 									Request = HttpGet(CachedUrl.c_str());
 									Request->Timeout({1000, 2000, 1024, 1});
@@ -112,10 +122,9 @@ namespace OpenKrx
 					std::unique_lock Lock(m_Mutex);
 					if(m_Stop)
 						return;
-					if(m_Enabled)
+					if(Generation == m_Generation && m_Enabled)
 						m_Track = std::move(Track);
-					if(m_Wakeup.wait_for(Lock, std::chrono::seconds(1), [this] { return m_Stop; }))
-						return;
+					m_Wakeup.wait_for(Lock, std::chrono::seconds(1), [this, Generation] { return m_Stop || Generation != m_Generation; });
 				}
 			});
 		}

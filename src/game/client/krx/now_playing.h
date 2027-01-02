@@ -41,6 +41,7 @@ namespace OpenKrx
 		std::thread m_Worker;
 		bool m_Stop = false;
 		bool m_Enabled = false;
+		uint64_t m_Generation = 0;
 		CTrack m_Track;
 		IHttp *m_pHttp = nullptr;
 		std::shared_ptr<IHttpRequest> m_pArtworkRequest;

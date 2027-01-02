@@ -94,6 +94,7 @@ class CHud : public CComponent
 	};
 	class CMovementInformation GetMovementInformation(int ClientId, int Conn) const;
 
+	int GameTimerSeconds();
 	void RenderGameTimer();
 	void RenderPauseNotification();
 	void RenderSuddenDeath();
@@ -109,6 +110,7 @@ class CHud : public CComponent
 
 public:
 	CHud();
+	float GameTimerWidth();
 	int Sizeof() const override { return sizeof(*this); }
 
 	void ResetHudContainers();

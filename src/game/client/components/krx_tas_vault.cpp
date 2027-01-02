@@ -1,5 +1,7 @@
 #include "krx_tas.h"
 
+#include <cstring>
+
 #include <base/io.h>
 #include <base/str.h>
 
@@ -86,9 +88,19 @@ namespace OpenKrx
 				return;
 			}
 			m_VaultSha = (const char *)(*pRoot)["sha"];
-			char *pPrevious = Storage()->ReadFileStr("replays/.vault-sha", IStorage::TYPE_SAVE);
-			const bool Unchanged = pPrevious && m_VaultSha == pPrevious;
-			free(pPrevious);
+			// The archive marker is opaque, not the commit ID used by this transport.
+			bool Unchanged = false;
+			IOHANDLE Previous = Storage()->OpenFile("replays/.vault-sha", IOFLAG_READ, IStorage::TYPE_SAVE);
+			// Older installs stored the bare commit ID here. Avoid a migration download.
+			if(!Previous)
+				Previous = Storage()->OpenFile("replays/.replays_hash", IOFLAG_READ, IStorage::TYPE_SAVE);
+			if(Previous)
+			{
+				char aSha[40];
+				Unchanged = io_length(Previous) == sizeof(aSha) && io_read(Previous, aSha, sizeof(aSha)) == sizeof(aSha) &&
+					std::memcmp(aSha, m_VaultSha.data(), sizeof(aSha)) == 0;
+				io_close(Previous);
+			}
 			if(Unchanged)
 			{
 				Message("ReplayVault: Already synchronized.");
@@ -96,7 +108,6 @@ namespace OpenKrx
 				m_VaultStage = 0;
 				return;
 			}
-			// Keep the archive and the local revision marker in sync if main advances.
 			const std::string Url = "https://github.com/krxclient/krx-replays/archive/" + m_VaultSha + ".zip";
 			m_pVaultRequest = HttpGet(Url.c_str());
 			m_pVaultRequest->MaxResponseSize(256 * 1024 * 1024);
@@ -111,17 +122,7 @@ namespace OpenKrx
 		m_VaultStage = 3;
 		m_VaultFuture = std::async(std::launch::async, [vArchive = std::move(vArchive)] {
 			CVaultResult Result;
-			if(!DecodeReplayVault(vArchive.data(), vArchive.size(), Result.m_vFiles, Result.m_Error))
-				return Result;
-			for(const auto &Entry : Result.m_vFiles)
-			{
-				CReplay Replay;
-				if(!DecodeReplay(Entry.m_vData, Replay, Result.m_Error))
-				{
-					Result.m_vFiles.clear();
-					return Result;
-				}
-			}
+			DecodeReplayVault(vArchive.data(), vArchive.size(), Result.m_vFiles, Result.m_Error);
 			return Result;
 		});
 	}
@@ -143,33 +144,40 @@ namespace OpenKrx
 		for(int Published = 0; Published < 8 && m_VaultNextFile < m_vVaultPending.size(); ++Published)
 		{
 			const auto &Entry = m_vVaultPending[m_VaultNextFile];
-			const std::string Path = "replays/" + Entry.m_Name;
+			std::string Path = "replays/" + Entry.m_Name;
+			const auto Identical = [&Entry](IOHANDLE File) {
+				const auto &Data = Entry.m_vData;
+				if(io_length(File) != static_cast<int64_t>(Data.size()))
+					return false;
+				unsigned char aChunk[4096];
+				for(size_t Offset = 0; Offset < Data.size();)
+				{
+					const size_t Count = std::min(sizeof(aChunk), Data.size() - Offset);
+					if(io_read(File, aChunk, Count) != Count || std::memcmp(aChunk, Data.data() + Offset, Count) != 0)
+						return false;
+					Offset += Count;
+				}
+				return true;
+			};
+			const bool IsMarker = Entry.m_Name == ".replays_hash";
+			bool Installed = false;
 			if(IOHANDLE Existing = Storage()->OpenFile(Path.c_str(), IOFLAG_READ, IStorage::TYPE_SAVE))
 			{
-				const bool SameSize = io_length(Existing) == static_cast<int64_t>(Entry.m_vData.size());
+				Installed = Identical(Existing);
 				io_close(Existing);
-				if(SameSize)
+				if(!Installed && !IsMarker)
 				{
-					++m_VaultNextFile;
-					if(std::chrono::steady_clock::now() - Started >= std::chrono::milliseconds(2))
-						break;
-					continue;
+					Path = "replays/vault-" + m_VaultSha + "/" + Entry.m_Name;
+					if(IOHANDLE Prior = Storage()->OpenFile(Path.c_str(), IOFLAG_READ, IStorage::TYPE_SAVE))
+					{
+						Installed = Identical(Prior);
+						io_close(Prior);
+					}
 				}
 			}
-			for(size_t Slash = Path.find('/'); Slash != std::string::npos; Slash = Path.find('/', Slash + 1))
-				Storage()->CreateFolder(Path.substr(0, Slash).c_str(), IStorage::TYPE_SAVE);
-			const std::string Temporary = Path + ".tmp";
-			IOHANDLE File = Storage()->OpenFile(Temporary.c_str(), IOFLAG_WRITE, IStorage::TYPE_SAVE);
-			if(!File)
+			// Only the reserved marker may replace an existing file, never a replay.
+			if(!Installed && !SaveNewReplayFile(Storage(), Path, Entry.m_vData.data(), Entry.m_vData.size(), IsMarker))
 			{
-				Success = false;
-				break;
-			}
-			const bool Written = io_write(File, Entry.m_vData.data(), Entry.m_vData.size()) == Entry.m_vData.size();
-			const bool Closed = io_close(File) == 0;
-			if(!Written || !Closed || !Storage()->RenameFile(Temporary.c_str(), Path.c_str(), IStorage::TYPE_SAVE))
-			{
-				Storage()->RemoveFile(Temporary.c_str(), IStorage::TYPE_SAVE);
 				Success = false;
 				break;
 			}
@@ -181,15 +189,7 @@ namespace OpenKrx
 			return;
 		if(Success)
 		{
-			IOHANDLE File = Storage()->OpenFile("replays/.vault-sha.tmp", IOFLAG_WRITE, IStorage::TYPE_SAVE);
-			if(File)
-			{
-				const bool Written = io_write(File, m_VaultSha.data(), m_VaultSha.size()) == m_VaultSha.size();
-				const bool Closed = io_close(File) == 0;
-				Success = Written && Closed && Storage()->RenameFile("replays/.vault-sha.tmp", "replays/.vault-sha", IStorage::TYPE_SAVE);
-			}
-			else
-				Success = false;
+			Success = SaveNewReplayFile(Storage(), "replays/.vault-sha", m_VaultSha.data(), m_VaultSha.size(), true);
 		}
 		RefreshFiles();
 		Message(Success ? "ReplayVault: Replay vault downloaded successfully." : "ReplayVault: Failed to extract replay vault.");

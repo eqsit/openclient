@@ -7,11 +7,14 @@
 
 #include <engine/client.h>
 #include <engine/console.h>
+#include <engine/keys.h>
 
 #include <generated/protocol.h>
 
 #include <game/client/component.h>
 #include <game/client/krx_input.h>
+
+#include <bitset>
 
 class CControls : public CComponent
 {
@@ -26,7 +29,6 @@ public:
 		AUTOMATED,
 	};
 
-	bool m_aMouseOnAction[NUM_DUMMIES];
 	vec2 m_aMousePos[NUM_DUMMIES];
 	vec2 m_aMousePosOnAction[NUM_DUMMIES];
 	vec2 m_aTargetPos[NUM_DUMMIES];
@@ -35,7 +37,8 @@ public:
 
 	int m_aAmmoCount[NUM_WEAPONS];
 
-	int64_t m_LastSendTime;
+	int m_aLastSendTick[NUM_DUMMIES] = {-1, -1};
+	int64_t m_LastMenuSendTime = 0;
 	CNetObj_PlayerInput m_aInputData[NUM_DUMMIES];
 	CNetObj_PlayerInput m_aLastData[NUM_DUMMIES];
 	// One outgoing packet can be lost. Keep the shot's aim for one
@@ -49,14 +52,23 @@ public:
 	};
 	CShotBackup m_ShotBackup;
 	// Physical key state stays separate from Avoid's injected hook input.
+	bool m_aPhysicalFire[NUM_DUMMIES] = {};
 	int m_aPhysicalHook[NUM_DUMMIES] = {};
 	int m_aNrxReleaseTick[NUM_DUMMIES] = {};
 	bool m_aFastAutoHook[NUM_DUMMIES] = {};
-	bool m_aPhysicalFire[NUM_DUMMIES]{};
 	bool m_NrxFlyWasSelected = false;
 	bool m_NrxFlyWasActive = false;
 	int m_PhysicalJump = 0;
-	bool m_ManualJumpConsumed = false;
+	struct CManualJump
+	{
+		std::bitset<KEY_LAST> m_Keys;
+		bool m_Held = false;
+		bool m_Suppressed = false;
+		bool m_Consumed = false;
+	} m_aManualJump[NUM_DUMMIES]{};
+	void ReleaseJumpKey(int Key);
+	bool m_SubTickAction = false;
+	void FinishSubTick();
 	int m_aInputDirectionLeft[NUM_DUMMIES];
 	int m_aInputDirectionRight[NUM_DUMMIES];
 	int m_aShowHookColl[NUM_DUMMIES];
@@ -74,9 +86,28 @@ public:
 
 	int SnapInput(int *pData);
 	void ClampMousePos();
-	void ResetInput(int Dummy);
+	void ResetInput(int Dummy, bool PreserveKeys = false);
+	void ResetProfileInput();
+	void ReleaseDummyButtons(int Slot, bool Swapping);
 
 private:
+	std::bitset<KEY_LAST> m_aFireKeys[NUM_DUMMIES];
+	std::bitset<KEY_LAST> m_aHookKeys[NUM_DUMMIES];
+	enum class EDummySource
+	{
+		NONE,
+		COPY,
+		CONTROL,
+		FLY,
+	};
+	struct CDummyButtons
+	{
+		int m_Fire = -1;
+		EDummySource m_FireSource = EDummySource::NONE;
+		EDummySource m_Hook = EDummySource::NONE;
+		EDummySource m_Jump = EDummySource::NONE;
+	};
+	CDummyButtons m_DummyButtons;
 	static void ConKeyInputState(IConsole::IResult *pResult, void *pUserData);
 	static void ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData);
 	static void ConKeyInputSet(IConsole::IResult *pResult, void *pUserData);

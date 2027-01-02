@@ -1,69 +1,61 @@
 #ifndef GAME_CLIENT_KRX_PARALLEL_PREDICTION_H
 #define GAME_CLIENT_KRX_PARALLEL_PREDICTION_H
-#include <engine/engine.h>
-#include <engine/shared/jobs.h>
+
+#include "worker_pool.h"
 
 #include <game/client/prediction/gameworld.h>
 #include <game/collision.h>
 
 #include <algorithm>
-#include <atomic>
 #include <functional>
 #include <future>
-#include <memory>
 #include <vector>
+
 namespace OpenKrx
 {
-	// Each range shares read-only tuning and writes distinct results.
-	class CPredictionRangeJob final : public IJob
+	// Use the client's shared KRX queue, not the general engine pool.
+	inline void RunPredictionRanges(IEngine *pEngine, int Count, const std::function<void(int, int)> &Range)
 	{
-		const CGameWorld &m_Source;
-		std::function<void(const CGameWorld &, int)> m_Evaluate;
-		int m_Begin, m_End;
-		std::promise<void> m_Completed;
-		std::atomic<bool> m_Claimed{false};
-		void Run() override { RunInline(); }
-
-	public:
-		CPredictionRangeJob(const CGameWorld &Source, std::function<void(const CGameWorld &, int)> Evaluate, int Begin, int End) : m_Source(Source), m_Evaluate(std::move(Evaluate)), m_Begin(Begin), m_End(End) { Abortable(false); }
-		std::future<void> Result() { return m_Completed.get_future(); }
-		void RunInline()
+		if(Count <= 0)
+			return;
+		static thread_local bool s_InPrediction = false;
+		auto *pPool = dynamic_cast<CWorkerPool *>(pEngine);
+		// The client joins synchronous searches before shutting down this
+		// pool. Other adapters can silently reject jobs. Nested predictions
+		// must not block waiting for the worker that is running them.
+		if(s_InPrediction || !pPool || pPool->JobThreadCount() <= 0)
 		{
-			if(m_Claimed.exchange(true, std::memory_order_acq_rel))
-				return;
-			{
-				auto Collision = m_Source.Collision()->CreateSynchronousPredictionCopy();
-				CGameWorld World;
-				World.CopyWorldIsolated(&m_Source);
-				World.RebindCollision(Collision.get());
-				for(int I = m_Begin; I < m_End; ++I)
-					m_Evaluate(World, I);
-			}
-			m_Completed.set_value();
-		}
-	};
-	inline void ParallelPrediction(const CGameWorld &Source, IEngine *pEngine, int Count, std::function<void(const CGameWorld &, int)> Evaluate)
-	{
-		if(!pEngine || pEngine->JobThreadCount() <= 0 || Count < 2)
-		{
-			for(int I = 0; I < Count; ++I)
-				Evaluate(Source, I);
+			Range(0, Count);
 			return;
 		}
-		const int Workers = std::min(Count, pEngine->JobThreadCount());
-		std::vector<std::shared_ptr<CPredictionRangeJob>> Jobs;
-		std::vector<std::future<void>> Results;
+		const int Workers = std::min(Count, pPool->JobThreadCount());
+		std::vector<std::future<void>> vResults;
+		vResults.reserve(Workers);
+		int Begin = 0;
 		for(int I = 0; I < Workers; ++I)
 		{
-			auto Job = std::make_shared<CPredictionRangeJob>(Source, Evaluate, I * (Count / Workers) + std::min(I, Count % Workers), (I + 1) * (Count / Workers) + std::min(I + 1, Count % Workers));
-			Results.push_back(Job->Result());
-			Jobs.push_back(Job);
-			pEngine->AddJob(Job);
+			const int End = Begin + Count / Workers + (I < Count % Workers);
+			vResults.push_back(CWorkerTask::Submit(pPool, [Range, Begin, End] {
+				s_InPrediction = true;
+				Range(Begin, End);
+				s_InPrediction = false;
+			}));
+			Begin = End;
 		}
-		for(auto &Job : Jobs)
-			Job->RunInline();
-		for(auto &Result : Results)
+		for(auto &Result : vResults)
 			Result.get();
+	}
+
+	inline void ParallelPrediction(const CGameWorld &Source, IEngine *pEngine, int Count, std::function<void(const CGameWorld &, int)> Evaluate)
+	{
+		RunPredictionRanges(pEngine, Count, [&Source, Evaluate](int Begin, int End) {
+			auto pCollision = Source.Collision()->CreateSynchronousPredictionCopy();
+			CGameWorld World;
+			World.CopyWorldIsolated(&Source);
+			World.RebindCollision(pCollision.get());
+			for(int I = Begin; I < End; ++I)
+				Evaluate(World, I);
+		});
 	}
 }
 #endif

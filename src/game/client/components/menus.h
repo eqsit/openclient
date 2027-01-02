@@ -4,6 +4,7 @@
 #define GAME_CLIENT_COMPONENTS_MENUS_H
 
 #include <base/bytes.h>
+#include <base/hash.h>
 #include <base/str.h>
 #include <base/types.h>
 #include <base/vmath.h>
@@ -594,6 +595,8 @@ protected:
 	int m_SelectedTeeProfile = -1;
 	bool m_TeeProfilesLoaded = false;
 	bool m_TeeProfilesWritable = true;
+	bool m_TeeProfilesFilePresent = false;
+	SHA256_DIGEST m_TeeProfilesFileDigest{};
 	bool m_EnableProfileDeleting = false;
 	const char *m_pTeeProfileStatus = nullptr;
 	void LoadTeeProfiles();

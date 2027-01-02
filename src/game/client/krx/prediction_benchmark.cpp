@@ -1,6 +1,8 @@
 #include "prediction_benchmark.h"
 #include "worker_pool.h"
 
+#include <engine/shared/config.h>
+
 #include <game/client/prediction/entities/character.h>
 #include <game/client/prediction/gameworld.h>
 #include <game/collision.h>
@@ -87,6 +89,7 @@ namespace OpenKrx
 		if(m_Worker.joinable() || !Source.Collision() || !const_cast<CGameWorld &>(Source).GetCharacterById(ClientId))
 			return false;
 		auto Snapshot = std::make_shared<CSnapshot>(Source);
+		Snapshot->m_World.CapturePredictionSettings(g_Config.m_ClDummy);
 		Runs = std::clamp(Runs, 1, 20);
 		if(pEngine && pEngine->JobThreadCount() <= 0)
 			pEngine = nullptr;

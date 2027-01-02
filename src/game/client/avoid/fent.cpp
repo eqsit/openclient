@@ -332,11 +332,14 @@ namespace OpenKrx
 		if(m_Worker.valid())
 			m_Worker.get();
 		m_Running.store(false);
+		m_WaitingForField = false;
 	}
 
 	void CFent::OnReset()
 	{
 		Stop();
+		if(m_Slot >= 0)
+			GameClient()->m_Tas.CancelFentPrefix();
 		m_Done.store(false);
 		m_Slot = -1;
 		m_pInitial.reset();
@@ -344,13 +347,49 @@ namespace OpenKrx
 		std::lock_guard Lock(m_Mutex);
 		m_vInputs.clear();
 		m_vPath.clear();
-		RestoreScanAim();
 		m_PausedScanSlot = -1;
 		m_ScanPosition = vec2(0.0f, 0.0f);
 	}
 
+	// Resolve quality on the main thread at start and at batch boundaries.
+	// Presets must not overwrite the user's saved advanced settings.
+	static CFent::CSettings SearchSettings()
+	{
+		CFent::CSettings Settings;
+		if(g_Config.m_KrxFentAdvancedSettings)
+		{
+			Settings.m_Ticks = g_Config.m_KrxFentTicks;
+			Settings.m_Actions = g_Config.m_KrxFentTweakerActions;
+			Settings.m_ActionTicks = g_Config.m_KrxFentTweakerTicks;
+			Settings.m_Generations = g_Config.m_KrxFentTweakerDosage;
+		}
+		else
+		{
+			const int Quality = g_Config.m_KrxFentQualitySetting;
+			if(Quality == 2)
+			{
+				Settings.m_Actions = 1000;
+				Settings.m_Generations = 300;
+			}
+			else if(Quality == 1)
+			{
+				Settings.m_Actions = 160;
+				Settings.m_Generations = 160;
+			}
+			else if(Quality == 0)
+			{
+				Settings.m_Actions = 88;
+				Settings.m_Generations = 88;
+			}
+			else
+				Settings.m_Actions = Settings.m_ActionTicks = Settings.m_Generations = 0;
+		}
+		return Settings;
+	}
+
 	void CFent::Search(CSettings Settings, CFlowField Field)
 	{
+		if(Field.Ready() && !Field.Goals().empty())
 		{
 			CGameWorld World;
 			World.CopyWorldIsolated(m_pInitial.get());
@@ -508,10 +547,11 @@ namespace OpenKrx
 		// TAS or turning off the stored KRX enable setting.
 		if(!KrxAvoidAgentsActive())
 		{
-			if(Running() || m_Done.load())
+			if(Running() || m_Done.load() || m_WaitingForField)
 				OnReset();
 			return;
 		}
+		GameClient()->m_Tas.AutoSave();
 		const int Slot = g_Config.m_ClDummy;
 		const int GateId = GameClient()->m_aLocalIds[Slot];
 		if(g_Config.m_AvoidAgentType != 3 ||
@@ -526,15 +566,18 @@ namespace OpenKrx
 				OnReset();
 			return;
 		}
+		if(m_WaitingForField && !g_Config.m_AvoidFreeze)
+			OnReset();
 		if(Running())
 		{
 			if(!g_Config.m_AvoidFreeze)
 				m_StopAfterBatch.store(true);
 			std::lock_guard Lock(m_Mutex);
-			m_BatchSettings.m_Ticks = g_Config.m_KrxFentTicks;
-			m_BatchSettings.m_Actions = g_Config.m_KrxFentTweakerActions;
-			m_BatchSettings.m_ActionTicks = g_Config.m_KrxFentTweakerTicks;
-			m_BatchSettings.m_Generations = g_Config.m_KrxFentTweakerDosage;
+			const auto Settings = SearchSettings();
+			m_BatchSettings.m_Ticks = Settings.m_Ticks;
+			m_BatchSettings.m_Actions = Settings.m_Actions;
+			m_BatchSettings.m_ActionTicks = Settings.m_ActionTicks;
+			m_BatchSettings.m_Generations = Settings.m_Generations;
 		}
 		if(m_Cancel.load() && m_Slot >= 0)
 		{
@@ -559,11 +602,17 @@ namespace OpenKrx
 		{
 			if(m_Worker.valid())
 				m_Worker.get();
-			if(m_pInitial && !m_Failed && !m_Cancel.load())
+			if(m_pInitial && !m_Failed && !m_Cancel.load() && !m_vInputs.empty())
 			{
+				// The joined search hands its world back to the interactive editor.
+				m_pInitial->m_WorldConfig.m_KrxCapturedSlot = -1;
+				m_pInitial->m_Core.m_Background = {};
 				m_pInitial->RebindCollision(Collision());
+				m_pInitial->RebindTuning(GameClient()->m_GameWorld.TuningList());
 				GameClient()->m_Tas.ImportInputs(*m_pInitial, m_Id, m_vInputs);
 			}
+			else
+				GameClient()->m_Tas.CancelFentPrefix();
 			g_Config.m_AvoidFreeze = 0;
 			m_Slot = -1;
 		}
@@ -573,13 +622,34 @@ namespace OpenKrx
 		if(Running())
 			return;
 		GameClient()->m_Tas.UpdatePathFinding();
-		const auto &Field = GameClient()->m_Tas.FlowField();
-		if(!Field.Ready())
+		// Freeze the start state and warm up once, even on a cold map. Only
+		// the evaluator needs the completed immutable field.
+		if(!g_Config.m_AvoidFreeze)
+		{
+			if(m_WaitingForField)
+				OnReset();
 			return;
+		}
+		// A benchmark-only future has no editor goals to warm up for.
+		if(!GameClient()->m_Tas.CanPrepareFent())
+			return;
+		if(!m_WaitingForField && !PrepareSearch(Slot, GateId))
+			return;
+		m_WaitingForField = true;
+		const auto &Field = GameClient()->m_Tas.FlowField();
+		if(!Field.Ready() || Field.Goals().empty())
+			return;
+		m_WaitingForField = false;
+		m_Running.store(true);
+		m_Worker = CWorkerTask::Submit(GameClient()->KrxEngine(), [this, Settings = m_BatchSettings, Field] { Search(Settings, Field); });
+	}
+
+	bool CFent::PrepareSearch(int Slot, int GateId)
+	{
 		m_Id = GateId;
 		const CGameWorld *pSource = GameClient()->m_Tas.Active() ? GameClient()->m_Tas.World() : &GameClient()->KrxPredictedWorld();
 		if(!pSource || !const_cast<CGameWorld *>(pSource)->GetCharacterById(m_Id))
-			return;
+			return false;
 		if(m_Worker.valid())
 			m_Worker.get();
 		m_pCollision = Collision()->CreateIsolatedCopy();
@@ -591,11 +661,11 @@ namespace OpenKrx
 		m_pInitial->RebindTuning(m_aSearchTuning.data());
 		m_pInitial->RebindCollision(m_pCollision.get());
 		m_pInitial->m_WorldConfig.m_KrxPrediction = true;
-		m_pInitial->m_WorldConfig.m_KrxCapturedAvoid = true;
+		m_pInitial->CapturePredictionSettings(Slot);
 		m_pInitial->m_WorldConfig.m_KrxAvoidDeath = g_Config.m_AvoidLegitDeath;
 		m_pInitial->m_WorldConfig.m_KrxAvoidTeles = g_Config.m_AvoidLegitTeles;
 		m_pInitial->m_WorldConfig.m_KrxExplosionStrengthValid = true;
-		m_pInitial->m_WorldConfig.m_KrxExplosionStrength = GameClient()->m_aTuning[g_Config.m_ClDummy].m_ExplosionStrength;
+		m_pInitial->m_WorldConfig.m_KrxExplosionStrength = GameClient()->m_aTuning[Slot].m_ExplosionStrength;
 		const auto *pLocal = m_pInitial->GetCharacterById(m_Id);
 		const float Radius = (float)GameClient()->m_aTuning[0].m_HookLength + 56.0f;
 		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
@@ -609,49 +679,18 @@ namespace OpenKrx
 		for(int Type : {CGameWorld::ENTTYPE_PROJECTILE, CGameWorld::ENTTYPE_LASER, CGameWorld::ENTTYPE_DRAGGER})
 			while(auto *pEntity = m_pInitial->FindFirst(Type))
 				delete pEntity;
-		CSettings Settings;
-		if(g_Config.m_KrxFentAdvancedSettings)
-		{
-			Settings.m_Ticks = g_Config.m_KrxFentTicks;
-			Settings.m_Actions = g_Config.m_KrxFentTweakerActions;
-			Settings.m_ActionTicks = g_Config.m_KrxFentTweakerTicks;
-			Settings.m_Generations = g_Config.m_KrxFentTweakerDosage;
-		}
-		else
-		{
-			const int Quality = g_Config.m_KrxFentQualitySetting;
-			if(Quality == 2)
-			{
-				Settings.m_Actions = 1000;
-				Settings.m_Generations = 300;
-			}
-			else if(Quality == 1)
-			{
-				Settings.m_Actions = 160;
-				Settings.m_Generations = 160;
-			}
-			else if(Quality == 0)
-			{
-				Settings.m_Actions = 88;
-				Settings.m_Generations = 88;
-			}
-			else
-				Settings.m_Actions = Settings.m_ActionTicks = Settings.m_Generations = 0;
-			if(Quality >= 0 && Quality <= 2)
-			{
-				g_Config.m_KrxFentTicks = Settings.m_Ticks;
-				g_Config.m_KrxFentTweakerActions = Settings.m_Actions;
-				g_Config.m_KrxFentTweakerTicks = Settings.m_ActionTicks;
-				g_Config.m_KrxFentTweakerDosage = Settings.m_Generations;
-			}
-		}
+		CSettings Settings = SearchSettings();
 		Settings.m_LightTiles = g_Config.m_KrxFentLightTile != 0;
 		Settings.m_MouseRadius = GameClient()->m_Controls.GetMaxMouseDistance();
+		if(!GameClient()->m_Tas.PrepareForFent())
+		{
+			g_Config.m_AvoidFreeze = 0;
+			return false;
+		}
 		m_Slot = Slot;
 		m_Cancel.store(false);
 		m_StopAfterBatch.store(false);
 		m_Failed = false;
-		m_Running.store(true);
 		{
 			std::lock_guard Lock(m_Mutex);
 			m_vPath.clear();
@@ -659,17 +698,8 @@ namespace OpenKrx
 			m_BatchSettings = Settings;
 		}
 		Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "FentBot", "FentBot: Injecting fent...");
-		GameClient()->m_Tas.PrepareForFent();
-		m_Worker = CWorkerTask::Submit(GameClient()->KrxEngine(), [this, Settings, Field] { Search(Settings, Field); });
-	}
-
-	void CFent::RestoreScanAim()
-	{
-		if(m_ScanAimSlot >= 0)
-		{
-			GameClient()->m_Controls.m_aMousePos[m_ScanAimSlot] = m_OriginalScanAim;
-			m_ScanAimSlot = -1;
-		}
+		GameClient()->m_KrxMiscPreTas.Notify(0, "FentBot", "FentBot: Injecting fent...");
+		return true;
 	}
 
 	void CFent::ToggleScanPause(int Slot)
@@ -695,7 +725,6 @@ namespace OpenKrx
 
 	void CFent::EndScanCamera()
 	{
-		RestoreScanAim();
 		if(m_PausedScanSlot >= 0)
 			ToggleScanPause(m_PausedScanSlot);
 		m_PausedScanSlot = -1;
@@ -718,6 +747,7 @@ namespace OpenKrx
 		{
 			if(GameClient()->m_Snap.m_SpecInfo.m_Active)
 				return;
+			m_ScanPosition = GameClient()->m_Camera.m_Center;
 			ToggleScanPause(Slot);
 			m_PausedScanSlot = Slot;
 		}
@@ -726,14 +756,8 @@ namespace OpenKrx
 			const vec2 Position = m_vPath.back().m_Position;
 			if(Position != vec2(0, 0))
 			{
-				if(m_ScanAimSlot != Slot)
-				{
-					RestoreScanAim();
-					m_ScanAimSlot = Slot;
-					m_OriginalScanAim = GameClient()->m_Controls.m_aMousePos[Slot];
-				}
 				m_ScanPosition = mix(m_ScanPosition, Position, std::min(1.0f, Client()->RenderFrameTime() * 4.2999997f));
-				GameClient()->m_Controls.m_aMousePos[Slot] = m_ScanPosition;
+				GameClient()->m_Camera.m_Center = m_ScanPosition;
 			}
 		}
 	}
@@ -760,28 +784,35 @@ namespace OpenKrx
 			Graphics()->QuadsDrawFreeform(&Quad, 1);
 			Graphics()->QuadsEnd();
 		};
+		const auto Screen = Graphics()->GetScreen();
 		vec2 Previous = m_vPath.front().m_Position;
 		for(const auto &Point : m_vPath)
 		{
-			Segment(Previous, Point.m_Position);
+			const vec2 From = Previous;
 			Previous = Point.m_Position;
-		}
-		for(const auto &Point : m_vPath)
+			if(!Screen.Inside(Point.m_Position))
+				continue;
+			Segment(From, Previous);
+			if(&Point == &m_vPath.back())
+			{
+				Graphics()->TextureSet(GameClient()->m_GameSkin.m_aSpriteWeaponProjectiles[WEAPON_GRENADE]);
+				Graphics()->QuadsBegin();
+				Graphics()->QuadsSetRotation(Client()->LocalTime() * 4 * pi);
+				Graphics()->SetColor(1, 1, 1, 1);
+				IGraphics::CQuadItem Endpoint(Previous.x, Previous.y, 32, 32);
+				Graphics()->QuadsDraw(&Endpoint, 1);
+				Graphics()->QuadsEnd();
+				Graphics()->QuadsSetRotation(0);
+			}
 			if(Point.m_Event)
 			{
+				Graphics()->TextureClear();
 				Graphics()->QuadsBegin();
 				Graphics()->SetColor(0, 1, 0, .5f);
-				Graphics()->DrawCircle(Point.m_Position.x, Point.m_Position.y, 5, 32);
+				Graphics()->DrawCircle(Previous.x, Previous.y, 5, 32);
 				Graphics()->QuadsEnd();
 			}
-		Graphics()->TextureSet(GameClient()->m_GameSkin.m_aSpriteWeaponProjectiles[WEAPON_GRENADE]);
-		Graphics()->QuadsBegin();
-		Graphics()->QuadsSetRotation(Client()->LocalTime() * 4 * pi);
-		Graphics()->SetColor(1, 1, 1, 1);
-		IGraphics::CQuadItem Endpoint(Previous.x, Previous.y, 32, 32);
-		Graphics()->QuadsDraw(&Endpoint, 1);
-		Graphics()->QuadsEnd();
-		Graphics()->QuadsSetRotation(0);
+		}
 		Graphics()->MapScreen(OldScreen);
 	}
 }

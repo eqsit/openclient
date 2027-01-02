@@ -132,10 +132,7 @@ namespace OpenKrx
 				const int Team = Preferred > 0 && Preferred < (int)aOccupied.size() && !aOccupied[Preferred] ?
 							 Preferred :
 							 aEmpty[RandomInclusive(0, NumEmpty - 1)];
-				char aCommand[32];
-				str_format(aCommand, sizeof(aCommand), "/team %d", Team);
-				pGameClient->m_Chat.SendChat(0, aCommand);
-				pGameClient->m_Chat.SendChat(0, "/lock");
+				pGameClient->m_Chat.SendAutoTeam(Team);
 			}
 		}
 	}
@@ -175,29 +172,30 @@ namespace OpenKrx
 			pGameClient->SendKill();
 			State.m_KillOnFreezeRetried = true;
 		}
-		pGameClient->m_KrxMovementPreTas.FindTunes();
 
-		// 0x1402bb4d0: move the mouse by independent uniform [1,50] steps,
-		// alternating positive/negative after each configured time interval.
-		// The timer is independent of physical mouse movement in the reference.
-		if(!g_Config.m_KrxAntiAfk || !pGameClient->m_Snap.m_pLocalCharacter || pGameClient->m_Snap.m_SpecInfo.m_Active)
+		if(!g_Config.m_KrxAntiAfk)
 		{
-			State.m_AntiAfkStarted = 0;
-			State.m_NegativeMouseStep = false;
+			if(m_AntiAfkStarted)
+				m_AntiAfkStarted = time_get_impl();
+			m_NegativeMouseStep = false;
+			return;
 		}
-		else if(State.m_AntiAfkStarted == 0)
-			State.m_AntiAfkStarted = Now;
-		else if(Now - State.m_AntiAfkStarted >= (int64_t)g_Config.m_KrxAntiAfkSeconds * Frequency)
+
+		// The interval and direction are shared across slots, independent of input.
+		const int64_t MouseTime = time_get_impl();
+		if(!m_AntiAfkStarted)
+			m_AntiAfkStarted = MouseTime;
+		if(MouseTime - m_AntiAfkStarted >= (int64_t)g_Config.m_KrxAntiAfkSeconds * Frequency)
 		{
-			const float Sign = State.m_NegativeMouseStep ? -1.0f : 1.0f;
+			const float Sign = m_NegativeMouseStep ? -1.0f : 1.0f;
 			const float DeltaY = RandomInclusive(1, 50) * Sign;
 			const float DeltaX = RandomInclusive(1, 50) * Sign;
 			const vec2 Direction = pGameClient->m_Controls.m_aMousePos[Slot] + vec2(DeltaX, DeltaY);
 			pGameClient->m_Controls.m_aMousePos[Slot] = QuantizedAim(Direction, pGameClient->m_Controls.GetMaxMouseDistance());
 			// KRX writes the physical mouse vector here. The prepared input
 			// retains its aim until the next SnapInput preparation.
-			State.m_NegativeMouseStep = !State.m_NegativeMouseStep;
-			State.m_AntiAfkStarted = Now;
+			m_NegativeMouseStep = !m_NegativeMouseStep;
+			m_AntiAfkStarted = time_get_impl();
 		}
 	}
 

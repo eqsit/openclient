@@ -3,6 +3,9 @@
 
 #include "chat.h"
 
+#include <algorithm>
+#include <sstream>
+
 #include <base/color.h>
 #include <base/io.h>
 #include <base/log.h>
@@ -144,6 +147,7 @@ void CChat::Reset()
 	m_pHistoryEntry = nullptr;
 	m_PendingChatCounter = 0;
 	m_LastChatSend = 0;
+	m_LastAutomaticSend = 0;
 	m_NextClientPromo = 0;
 	m_CurrentLine = 0;
 	m_IsInputCensored = false;
@@ -163,7 +167,8 @@ void CChat::OnRelease()
 
 void CChat::OnStateChange(int NewState, int OldState)
 {
-	if(OldState <= IClient::STATE_CONNECTING)
+	if(NewState != IClient::STATE_ONLINE)
+		if(OldState <= IClient::STATE_CONNECTING)
 		Reset();
 }
 
@@ -1176,7 +1181,8 @@ void CChat::MaybeSendClientPromo()
 		m_NextClientPromo = Schedule();
 	}
 	if(Now < m_NextClientPromo || m_PendingChatCounter > 0 || m_Mode != MODE_NONE ||
-		(m_LastChatSend != 0 && m_LastChatSend + time_freq() >= Now))
+		(m_LastChatSend != 0 && m_LastChatSend + time_freq() >= Now) ||
+		(m_LastAutomaticSend != 0 && m_LastAutomaticSend + time_freq() >= Now))
 		return;
 
 	const auto *pGame = GameClient();
@@ -1219,12 +1225,13 @@ void CChat::MaybeSendClientPromo()
 		Client()->SendPackMsgActive(&Msg, MSGFLAG_VITAL);
 	}
 
-	m_LastChatSend = Now;
+	m_LastAutomaticSend = Now;
 	m_NextClientPromo = Schedule();
 }
 
 void CChat::OnRender()
 {
+	GameClient()->m_KrxMiscPreTas.RestoreKillMessages();
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
@@ -1415,88 +1422,92 @@ void CChat::EnsureCoherentWidth() const
 
 bool CChat::HandleKrxLocalCommand(const char *pLine)
 {
-	if(pLine[0] != '!')
+	if(*pLine != '!')
 		return false;
-	const auto Match = [pLine](const char *pName) {
-		const char *pArgument = str_startswith_nocase(pLine, pName);
-		if(!pArgument || (*pArgument && pArgument == str_utf8_skip_whitespaces(pArgument)))
-			return static_cast<const char *>(nullptr);
-		return str_utf8_skip_whitespaces(pArgument);
-	};
-	if(Match("!help"))
+	std::istringstream Input(pLine);
+	std::string Command, Name;
+	Input >> Command;
+	if(Command == "!help")
 	{
-		Echo("Local commands: !skin <player>, !mute <player>, !warhelp, !help");
+		Echo("Commands: !skin <player>, !mute <player>, !help");
 		return true;
 	}
-	const char *pName = Match("!skin");
-	const bool Skin = pName != nullptr;
-	if(!Skin)
-		pName = Match("!mute");
-	if(!pName)
-		return false;
-	if(!*pName)
+	const bool Skin = Command == "!skin";
+	if(!Skin && Command != "!mute")
 	{
-		Echo(Skin ? "Usage: !skin <player>" : "Usage: !mute <player>");
+		Echo("Commands: Unknown Command. Try !help");
+		return false;
+	}
+	if(!(Input >> Name))
+	{
+		Echo(Skin ? "Commands: Usage: !skin <player_name>" : "Commands: Usage: !mute <player_name>");
 		return true;
 	}
-
-	std::string Name(pName);
-	while(!Name.empty() && (Name.back() == ' ' || Name.back() == '\t'))
-		Name.pop_back();
-	for(auto &Player : GameClient()->m_aClients)
+	for(int Id = 0; Id < std::min<int>(MAX_CLIENTS, 128); ++Id)
 	{
-		if(!Player.m_Active || str_comp_nocase(Player.m_aName, Name.c_str()) != 0)
+		auto &Player = GameClient()->m_aClients[Id];
+		if(Id == GameClient()->m_aLocalIds[g_Config.m_ClDummy] || !Player.m_Active || Name != Player.m_aName)
 			continue;
 		if(Skin)
 		{
-			if(Client()->IsSixup())
-			{
-				Echo("!skin copies legacy tee skins and requires a 0.6 connection.");
-				return true;
-			}
-			if(g_Config.m_ClDummy)
-			{
-				str_copy(g_Config.m_ClDummySkin, Player.m_aSkinName);
-				g_Config.m_ClDummyUseCustomColor = Player.m_UseCustomColor;
-				g_Config.m_ClDummyColorBody = Player.m_ColorBody;
-				g_Config.m_ClDummyColorFeet = Player.m_ColorFeet;
-				GameClient()->SendDummyInfo(false);
-			}
-			else
-			{
-				str_copy(g_Config.m_ClPlayerSkin, Player.m_aSkinName);
-				g_Config.m_ClPlayerUseCustomColor = Player.m_UseCustomColor;
-				g_Config.m_ClPlayerColorBody = Player.m_ColorBody;
-				g_Config.m_ClPlayerColorFeet = Player.m_ColorFeet;
-				GameClient()->SendInfo(false);
-			}
-			Echo("Copied tee appearance.");
+			str_copy(g_Config.m_ClPlayerSkin, Player.m_aSkinName);
+			g_Config.m_ClPlayerUseCustomColor = Player.m_UseCustomColor;
+			g_Config.m_ClPlayerColorBody = Player.m_ColorBody;
+			g_Config.m_ClPlayerColorFeet = Player.m_ColorFeet;
 		}
 		else
 		{
 			Player.m_ChatIgnore = true;
 			Player.m_EmoticonIgnore = true;
-			Echo("Muted player chat and emoticons.");
 		}
-		return true;
+		break;
 	}
-	Echo("Player not found.");
 	return true;
 }
 
 void CChat::SendChat(int Team, const char *pLine)
 {
+	// Keep client-only commands local, including when a server echoes chat.
 	if(OpenKrx::KrxProfileActive() && HandleKrxLocalCommand(pLine))
 		return;
 	if(GameClient()->m_WarList.OnChatCommand(pLine))
 		return;
+	SendChatImpl(Team, pLine, true);
+}
+
+void CChat::SendAutomatic(const char *pLine)
+{
+	if(Client()->State() != IClient::STATE_ONLINE || IsActive() || m_PendingChatCounter ||
+		m_LastChatSend + time_freq() >= time() || m_LastAutomaticSend + time_freq() >= time())
+		return;
+	// Repeated text and player names are never commands.
+	const char *pStart = str_utf8_skip_whitespaces(pLine);
+	if(*pStart != '/' && *pStart != '!')
+		SendChatImpl(0, pLine, false);
+}
+
+void CChat::SendAutoTeam(int Team)
+{
+	if(Client()->State() != IClient::STATE_ONLINE || IsActive() || m_PendingChatCounter ||
+		m_LastChatSend + time_freq() >= time() || m_LastAutomaticSend + time_freq() >= time())
+		return;
+	char aCommand[32];
+	str_format(aCommand, sizeof(aCommand), "/team %d", Team);
+	SendChatImpl(0, aCommand, false);
+	SendChatImpl(0, "/lock", false);
+}
+
+void CChat::SendChatImpl(int Team, const char *pLine, bool Manual)
+{
 	// don't send empty messages
 	if(*str_utf8_skip_whitespaces(pLine) == '\0')
 		return;
 
-	m_LastChatSend = time();
-	const std::string Fancy = (OpenKrx::KrxProfileActive() && g_Config.m_KrxFancyChatFont) ? CKrxMiscPreTas::FancyChat(pLine) : std::string(pLine);
-	pLine = Fancy.c_str();
+	if(Manual)
+		m_LastChatSend = time();
+	else
+		m_LastAutomaticSend = time();
+	const std::string Fancy = OpenKrx::KrxProfileActive() && g_Config.m_KrxFancyChatFont ? CKrxMiscPreTas::FancyChat(pLine) : std::string(pLine);
 
 	if(GameClient()->Client()->IsSixup())
 	{
@@ -1511,7 +1522,7 @@ void CChat::SendChat(int Team, const char *pLine)
 	// send chat message
 	CNetMsg_Cl_Say Msg;
 	Msg.m_Team = Team;
-	Msg.m_pMessage = pLine;
+	Msg.m_pMessage = Fancy.c_str();
 	Client()->SendPackMsgActive(&Msg, MSGFLAG_VITAL);
 }
 
@@ -1522,7 +1533,7 @@ void CChat::SendChatQueued(const char *pLine)
 
 	bool AddEntry = false;
 
-	if(m_LastChatSend + time_freq() < time())
+	if(m_PendingChatCounter == 0 && m_LastChatSend + time_freq() < time())
 	{
 		SendChat(m_Mode == MODE_ALL ? 0 : 1, pLine);
 		AddEntry = true;

@@ -5561,3 +5561,153 @@ Both
 
 Juke duration (ticks)
 == Длительность Juke (тики)
+
+Enable Pilot Bot
+== Включить бота Pilot
+
+Number of sequences to generate in parallel (population size).
+== Количество последовательностей для параллельной генерации.
+
+The number of ticks to simulate for each sequence.
+== Сколько тиков моделировать для каждой последовательности.
+
+Number of top candidates to validate further.
+== Сколько лучших вариантов проверить дополнительно.
+
+How many ticks to use from the planned sequence.
+== Сколько тиков использовать из запланированной последовательности.
+
+Automatically find and add finish tiles.
+== Автоматически найти и добавить тайлы финиша.
+
+Enable tile editor to draw tunnels and finish points. Also shows existing tiles.
+== Рисовать туннели и финишные точки, показывать добавленные тайлы.
+
+Automatically creates a restricted tunnel from a saved TAS.
+== Создать ограничивающий туннель по сохранённой записи TAS.
+
+Clears all editor tiles (tunnels and finish points).
+== Очистить все туннели и финишные точки редактора.
+
+Fent bot will take fent for this many ticks
+== Длительность поиска Fent в тиках
+
+Fent bot will be tweaking this many times
+== Количество попыток коррекции
+
+Fent bot will be tweaking this many ways
+== Сколько тиков охватывает коррекция
+
+Fent bot will be dosing this much
+== Дозировка коррекции
+
+Fent bot will start/terminate the scan
+== Запустить или остановить поиск Fent
+
+How many test runs are completed in total. Higher = Higher accuracy in results
+== Число прогонов теста. Чем больше прогонов, тем точнее результат.
+
+How many threads to use for benchmarking. Could be automatic, but useful for testing for example 16 threads new cpu vs 24 threads old cpu.
+== Число потоков для теста. Позволяет сравнивать процессоры с разным числом потоков.
+
+If avoid can change aim for "min ticks" then it uses this aim
+== Если Avoid может изменить прицел на заданное число тиков, он использует этот прицел.
+
+If enabled, the aim direction will be sent every tick to the server(looks smoother for others)
+== Отправлять направление прицела каждый тик для плавного отображения у других игроков.
+
+Makes you not be afk on a server by changing mouse pos
+== Менять положение мыши, чтобы сервер не считал вас бездействующим.
+
+The dummy becomes ur ultimate hammer fly duo
+== Дамми помогает лететь с молотком.
+
+The dummy will hook you when you are beneath it
+== Дамми зацепит вас, когда вы под ним.
+
+The dummy will copy ur direction moves if ur in a kinta setup(solid tiles above main tee)
+== Дамми повторяет направление движения, если над основным персонажем есть твёрдые тайлы.
+
+Testing prediction speed(related to fentbot, aimbot, ... all bots). Tests by simulating as much as possible within 1 second. Computes single/multi threaded
+== Тест скорости предсказания для ботов. Сравнивает число симуляций за секунду в одном и нескольких потоках.
+
+When pressed adds selected fake aim mode to the replay
+== Применить выбранный режим ложного прицела к повтору.
+
+Change indicator offset based on distance to other tees
+== Менять отступ индикатора в зависимости от расстояния до других игроков
+
+Start benchmark
+== Запустить тест
+
+Stop benchmark
+== Остановить тест
+
+Runs
+== Прогоны
+
+Threads
+== Потоки
+
+Prediction Benchmark
+== Тест предсказания
+
+Jump mode
+== Режим прыжка
+
+Immediate danger
+== При угрозе
+
+Predictive
+== По прогнозу
+
+Mostly vertical
+== Преимущественно по вертикали
+
+Analyzer
+== Анализатор
+
+Reference hook speed (x100)
+== Эталонная скорость хука (×100)
+
+Analyze replay
+== Анализ повтора
+
+Cooldown (seconds)
+== Задержка (сек.)
+
+Manual Verify
+== Проверить вручную
+
+Auto Verify
+== Автопроверка
+
+Will verify you for DDOS protected servers (visits the site ger10.ddnet.tw)
+== Для проверки на серверах с защитой от DDoS клиент откроет ger10.ddnet.tw
+
+Confirm
+== Подтвердить
+
+OpenKRX options
+== Настройки OpenKRX
+
+Advanced search controls
+== Ручная настройка параметров поиска
+
+Add fake aim
+== Добавить ложный прицел
+
+Loaded replay
+== Загруженный повтор
+
+Overwrite existing replay?
+== Перезаписать существующий повтор?
+
+Profiles changed on disk. Restart before saving.
+== Файл профилей изменился. Перед сохранением перезапустите клиент.
+
+Radius has no effect on pathfinding.
+== Радиус не влияет на поиск пути.
+
+Include other players when starting or loading a replay.
+== Учитывать других игроков при начале записи или загрузке повтора.

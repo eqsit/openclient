@@ -20,12 +20,12 @@ namespace OpenKrx
 			int m_ClientId = -1;
 			int m_LastEmoteTick = -1;
 			int64_t m_LastTeamAttempt = 0;
-			int64_t m_AntiAfkStarted = 0;
 			bool m_WasFrozen = false;
 			bool m_KillOnFreezeRetried = false;
 			int64_t m_LastKillOnFreeze = -1;
-			bool m_NegativeMouseStep = false;
 		};
+		int64_t m_AntiAfkStarted = 0;
+		bool m_NegativeMouseStep = false;
 		std::array<CSlot, NUM_DUMMIES> m_aSlots{};
 		CSlot *PrepareContext(CGameClient *pGameClient);
 

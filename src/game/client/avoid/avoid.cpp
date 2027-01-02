@@ -50,7 +50,7 @@ namespace OpenKrx
 
 	void CAvoid::Render(CGameClient *pGameClient)
 	{
-		if(!Active() || pGameClient->Client()->State() != IClient::STATE_ONLINE ||
+		if(!KrxAvoidAgentsActive() || !g_Config.m_AvoidFreeze ||
 			(!g_Config.m_AvoidDrawAimbot && !g_Config.m_AvoidDrawTrackPoint))
 			return;
 		const int Slot = g_Config.m_ClDummy;
@@ -181,15 +181,26 @@ namespace OpenKrx
 	{
 		m_Planner.Reset();
 		m_Diagnostic = {};
+		m_OwnerSlot = -1;
+		m_OwnerClientId = -1;
+		m_OwnerTas = false;
 		m_WasActive = false;
-		m_LastClientId = -1;
-		m_LastSlot = -1;
 		m_OwnsHook = false;
 	}
 
 	CNetObj_PlayerInput CAvoid::AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, vec2 MouseAim, bool ManualHook, CQuickStop &QuickStop,
 		const CNetObj_PlayerInput *pBeforeCombat)
 	{
+		// A TAS world can share both the slot and the CID with its live tee.
+		const int Slot = g_Config.m_ClDummy;
+		const bool Tas = pGameClient->m_Tas.Active();
+		if(m_OwnerSlot != Slot || m_OwnerClientId != ClientId || m_OwnerTas != Tas)
+		{
+			OnReset();
+			m_OwnerSlot = Slot;
+			m_OwnerClientId = ClientId;
+			m_OwnerTas = Tas;
+		}
 		m_Diagnostic = {};
 		m_Diagnostic.m_ManualHook = ManualHook;
 		m_Diagnostic.m_OwnedHookBefore = m_OwnsHook;
@@ -207,7 +218,7 @@ namespace OpenKrx
 		if(Gate != EAvoidGate::Pass)
 		{
 			// Original cc620 skips transient gates without clearing its agent.
-			// Connection/tee changes still discard plans through OnReset below.
+			// Disconnect still discards plans through OnReset below.
 			if(Gate == EAvoidGate::Offline && m_WasActive)
 				OnReset();
 			if(Gate == EAvoidGate::InvalidSimulation || Gate == EAvoidGate::AuthoritativeFrozen)
@@ -215,14 +226,6 @@ namespace OpenKrx
 			m_Diagnostic.m_pGate = AvoidGateReason(Gate);
 			return Input;
 		}
-		// A respawn/dummy switch must not consume another tee's stored NSIF plan.
-		if(m_LastClientId != ClientId || m_LastSlot != g_Config.m_ClDummy)
-		{
-			m_Planner.Reset();
-			m_OwnsHook = false;
-		}
-		m_LastClientId = ClientId;
-		m_LastSlot = g_Config.m_ClDummy;
 		const CBlatantSettings Settings = SettingsFromConfig();
 		m_Planner.SetSettings(Settings);
 		const bool Released = m_Planner.ReleaseAutoDrag(Input);
@@ -243,10 +246,6 @@ namespace OpenKrx
 		}
 		m_Diagnostic.m_pGate = "evaluated";
 		const auto Start = std::chrono::steady_clock::now();
-		// Rocket releases after Avoid. A later NSIF reuse must simulate and emit
-		// the current fire counter, otherwise the old odd counter can latch fire
-		// after Rocket has already retired its release timer.
-		m_Planner.SynchronizeFireCounter(Input.m_Fire);
 		// Blatant may deliberately choose neutral to coast past a freeze tile.
 		auto BaseStop = QuickStop;
 		QuickStop.Apply(Input);

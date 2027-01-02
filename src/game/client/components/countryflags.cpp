@@ -166,6 +166,9 @@ size_t CCountryFlags::Num() const
 
 const CCountryFlags::CCountryFlag &CCountryFlags::GetByCountryCode(int CountryCode) const
 {
+	// Client profiles allow 1000, which has no flag in the protocol table.
+	if(CountryCode == 1000)
+		CountryCode = CountryCode::DEFAULT;
 	dbg_assert(CountryCode >= CountryCode::MINIMUM && CountryCode <= CountryCode::MAXIMUM, "Invalid CountryCode: %d", CountryCode);
 	return GetByIndex(m_aCountryCodeToIndexTable[CountryCode - CountryCode::MINIMUM]);
 }

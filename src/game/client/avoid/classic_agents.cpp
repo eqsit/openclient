@@ -14,7 +14,6 @@
 #include <game/mapitems.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -25,8 +24,9 @@ namespace OpenKrx
 	{
 		class CClassicWorld final : public IClassicSimulation
 		{
-			std::shared_ptr<CCollision> m_pCollision;
-			std::shared_ptr<std::array<CTuningParams, 256>> m_pTuning;
+			// Only the synchronous Legit root may rebuild from the client.
+			CGameClient *m_pClient = nullptr;
+			bool m_PredictPlayers = false;
 			CGameWorld m_World;
 			int m_ClientId = -1;
 
@@ -34,12 +34,7 @@ namespace OpenKrx
 			CClassicWorld() = default;
 			CClassicWorld(const CGameWorld &Source, int ClientId, bool Death, bool Teles, bool PredictPlayers, CGameClient *pClient, bool Prune)
 			{
-				m_pCollision = Source.Collision()->CreateIsolatedCopy();
-				m_pTuning = std::make_shared<std::array<CTuningParams, 256>>();
-				std::copy_n(Source.TuningList(), m_pTuning->size(), m_pTuning->begin());
 				m_World.CopyWorldIsolated(&Source);
-				m_World.RebindCollision(m_pCollision.get());
-				m_World.RebindTuning(m_pTuning->data());
 				m_World.m_WorldConfig.m_KrxPrediction = true;
 				m_World.m_WorldConfig.m_KrxAvoidDeath = Death;
 				m_World.m_WorldConfig.m_KrxAvoidTeles = Teles;
@@ -49,18 +44,25 @@ namespace OpenKrx
 					m_World.m_WorldConfig.m_KrxExplosionStrengthValid = true;
 					m_World.m_WorldConfig.m_KrxExplosionStrength = pClient->m_aTuning[g_Config.m_ClDummy].m_ExplosionStrength;
 				}
-				const auto *pLocal = m_World.GetCharacterById(ClientId);
-				if(!Prune || !pLocal)
+				if(!Prune)
 					return;
-				// Recovered328a30: preserved local/dummy characters, other-team/stale/
-				// distant removal and then the separate player-prediction option.
+				m_pClient = pClient;
+				m_PredictPlayers = PredictPlayers;
+				const int SnapId = pClient ? pClient->m_Snap.m_LocalClientId : ClientId;
+				const auto *pCenter = m_World.GetCharacterById(SnapId);
+				if(!pCenter || (pClient && !pClient->m_Snap.m_aCharacters[SnapId].m_Active))
+				{
+					m_ClientId = -1;
+					return;
+				}
+				const vec2 Center = pCenter->m_Pos;
 				const float Radius = (pClient ? (float)pClient->m_aTuning[0].m_HookLength : (float)m_World.GlobalTuning()->m_HookLength) + 56.f;
 				for(int Id = 0; Id < MAX_CLIENTS; ++Id)
 				{
 					auto *pOther = m_World.GetCharacterById(Id);
 					if(!pOther || Id == ClientId || pOther->m_IsLocal)
 						continue;
-					if(!PredictPlayers || distance(pLocal->m_Pos, pOther->m_Pos) > Radius ||
+					if(!PredictPlayers || distance(Center, pOther->m_Pos) > Radius ||
 						(pClient && ((!pClient->m_Snap.m_aCharacters[Id].m_Active && pOther->m_SnapTicks > 10) || pClient->IsOtherTeam(Id))))
 						delete pOther;
 				}
@@ -69,13 +71,15 @@ namespace OpenKrx
 			{
 				auto Result = std::make_unique<CClassicWorld>();
 				Result->m_ClientId = m_ClientId;
-				Result->m_pCollision = m_pCollision;
-				Result->m_pTuning = m_pTuning;
 				Result->m_World.CopyWorldIsolated(&m_World);
-				// Probes are strictly serial; they share only this isolated map copy.
-				Result->m_World.RebindCollision(m_pCollision.get());
-				Result->m_World.RebindTuning(m_pTuning->data());
 				return Result;
+			}
+			std::unique_ptr<IClassicSimulation> FreshEvaluation() const override
+			{
+				if(!m_pClient)
+					return Clone();
+				return CreateClassicSimulation(m_pClient->KrxPredictedWorld(), m_ClientId,
+					m_World.m_WorldConfig.m_KrxAvoidDeath, m_World.m_WorldConfig.m_KrxAvoidTeles, m_PredictPlayers, m_pClient, true);
 			}
 			bool Valid() const override { return const_cast<CGameWorld &>(m_World).GetCharacterById(m_ClientId) != nullptr; }
 			void Tick(const CNetObj_PlayerInput &Input, bool Direct, bool Advance) override
@@ -159,9 +163,10 @@ namespace OpenKrx
 				float Bias = 0;
 				if(!Child.m_Dead)
 				{
-					Bias = std::abs(std::abs((float)Child.m_Input.m_Hook - Raw.m_Hook) - 1.f) * Settings.m_HookWeight * .01f +
-					       Child.m_Life * (float)Settings.m_LifespanWeight * .01f +
-					       std::abs(std::abs((float)Child.m_Input.m_Direction - PhysicalDirection) - 2.f) * Settings.m_DirectionWeight * .01f;
+					// Scale each weight first: rounding a product later can create a false tie and consume RNG.
+					Bias = std::abs(std::abs((float)Child.m_Input.m_Hook - Raw.m_Hook) - 1.f) * (Settings.m_HookWeight * .01f) +
+					       Child.m_Life * (Settings.m_LifespanWeight * .01f) +
+					       std::abs(std::abs((float)Child.m_Input.m_Direction - PhysicalDirection) - 2.f) * (Settings.m_DirectionWeight * .01f);
 				}
 				Score += Bias;
 				if(Score > Best)
@@ -233,7 +238,7 @@ namespace OpenKrx
 
 	CClassicPlanner::CEvaluation CClassicPlanner::Evaluate(const IClassicSimulation &World, const CNetObj_PlayerInput &Input, const CClassicSettings &Settings)
 	{
-		auto Probe = World.Clone();
+		auto Probe = World.FreshEvaluation();
 		if(!Probe->Valid())
 			return {-1, true};
 		Probe->Tick(Input);

@@ -35,7 +35,7 @@ void CPickup::Tick()
 			switch(m_Type)
 			{
 			case POWERUP_FREEZE:
-				if(!GameWorld()->m_WorldConfig.m_PredictDDRace || (!GameWorld()->m_WorldConfig.m_NullPrediction && OpenKrx::KrxProfileActive() && !g_Config.m_KrxPredictionHeart))
+				if(!GameWorld()->m_WorldConfig.m_PredictDDRace || (GameWorld()->KrxOptionsActive() && (GameWorld()->m_Core.m_Background.m_Active ? !GameWorld()->m_Core.m_Background.m_Heart : !g_Config.m_KrxPredictionHeart)))
 					continue;
 				// 21bb90/218310 only changes the freeze state for heart pickups.
 				pChr->Freeze();

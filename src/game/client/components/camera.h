@@ -28,8 +28,7 @@ private:
 	vec2 m_PrevCenter;
 	vec2 m_KrxSmoothPosition;
 	bool m_KrxSuperDyncamActive = false;
-	int m_aKrxCameraSettings[4] = {};
-	void UpdateKrxSuperDyncam(bool Enable);
+	int DyncamSmoothness() const;
 
 	int m_PrevSpecId;
 	bool m_WasSpectating;
@@ -89,6 +88,10 @@ public:
 
 	CCamera();
 	int Sizeof() const override { return sizeof(*this); }
+	void UpdateKrxSuperDyncam(bool Enable);
+	bool DyncamEnabled() const;
+	int ShowOthers() const;
+	int ShowOthersAlpha() const;
 	void OnRender() override;
 
 	// DDRace

@@ -178,6 +178,23 @@ public:
 	// Only set for isolated Null rollouts with a fixed, non-super roster.
 	bool m_NullNoSuper = false;
 
+	// Background simulations keep the client options from their start tick.
+	// Live worlds continue to read the current options.
+	struct CBackgroundPrediction
+	{
+		bool m_Active = false;
+		int m_Profile = 0;
+		bool m_MoveRestrictions = false;
+		bool m_PlayerCollision = false;
+		bool m_DeathTiles = false;
+		bool m_SkipTeleports = false;
+		bool m_Heart = false;
+		bool m_AntiPingFrozen = false;
+	} m_Background;
+	int PredictionProfile() const;
+	bool PredictMoveRestrictions() const;
+	bool PredictPlayerCollision() const;
+
 	void InitSwitchers(int HighestSwitchNumber);
 	std::vector<SSwitchers> m_vSwitchers;
 };
@@ -258,7 +275,7 @@ public:
 
 	// DDNet Character
 	void SetTeamsCore(CTeamsCore *pTeams);
-	void ReadDDNet(const CNetObj_DDNetCharacter *pObjDDNet);
+	void ReadDDNet(const CNetObj_DDNetCharacter *pObjDDNet, bool KrxFng = false);
 	bool m_Solo;
 	bool m_Jetpack;
 	bool m_CollisionDisabled;
@@ -274,6 +291,8 @@ public:
 	bool m_HasTelegunGun;
 	bool m_HasTelegunGrenade;
 	bool m_HasTelegunLaser;
+	int m_KrxFngFreezeEnd = 0;
+	int m_KrxFngFreezeStart = 0;
 	int m_FreezeStart;
 	int m_FreezeEnd;
 	bool m_IsInFreeze;

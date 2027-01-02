@@ -20,7 +20,7 @@
 void CKrxMovementPreTas::OnReset()
 {
 	m_FastInput = {};
-	// The movement/tune state is stored in process globals by the original.
+	// The movement state is stored in process globals by the original.
 	// Handler-owned off/reset branches clear it; reconnect must not invent
 	// another reset (original lifecycle references045..047).
 }
@@ -248,117 +248,4 @@ void CKrxMovementPreTas::AutoEdge(CNetObj_PlayerInput &Input)
 		return;
 	m_EdgeTarget = vec2(0, 0);
 	m_EdgeTile = -1;
-}
-
-void CKrxMovementPreTas::ObserveProjectile(int StartTick)
-{
-	// No enable/owner/type gate exists at original Items181820a8.
-	if(m_TunesStartTick == 0)
-		m_TunesStartTick = StartTick;
-}
-
-void CKrxMovementPreTas::ObserveExplosion(vec2 Position, int WorldTick)
-{
-	m_TunesExplosion = Position;
-	m_TunesEndTick = WorldTick;
-}
-
-namespace
-{
-	struct CTuneProbe
-	{
-		int m_Hundredths = 0;
-		vec2 m_Collision = vec2(0, 0);
-		vec2 m_BeforeCollision = vec2(0, 0);
-	};
-
-	vec2 TunePosition(vec2 Start, vec2 Direction, float Curvature, float Speed, float Time)
-	{
-		// Preserve original2aae70 addition order; an ULP can change which
-		// curvature first passes the component-wise tolerance comparison.
-		const float Distance = Time * Speed;
-		return vec2(Direction.x * Distance + Start.x,
-			Distance * Distance * (Curvature / 10000.0f) + Direction.y * Distance + Start.y);
-	}
-
-	CTuneProbe ProbeGrenade(CCollision *pCollision, vec2 Start, vec2 Direction, float Curvature, float Speed, int MaxHundredths)
-	{
-		CTuneProbe Result;
-		float Time = 0.0f;
-		for(int Step = 0; Step < MaxHundredths; ++Step)
-		{
-			Time += 0.01f;
-			const vec2 End = TunePosition(Start, Direction, Curvature, Speed, Time);
-			const vec2 Previous = TunePosition(Start, Direction, Curvature, Speed, Time - 0.01f);
-			if(pCollision->IntersectLine(Previous, End, &Result.m_Collision, &Result.m_BeforeCollision))
-			{
-				Result.m_Hundredths = Step;
-				return Result;
-			}
-		}
-		Result.m_Hundredths = MaxHundredths;
-		return Result;
-	}
-}
-
-void CKrxMovementPreTas::FindTunes()
-{
-	if(!g_Config.m_KrxFindTunes)
-		return;
-	constexpr float Angle = 5.4977874755859375f; // Original float bits40afede0.
-	const vec2 UnitDirection = normalize(direction(Angle));
-	if(!m_TunesStarted)
-	{
-		m_TunesStartTick = m_TunesEndTick = 0;
-		m_TunesExplosion = vec2(0, 0);
-		m_TunesStarted = true;
-		auto &Controls = GameClient()->m_Controls;
-		const vec2 Aim = UnitDirection * 25.0f;
-		Controls.m_aMousePos[g_Config.m_ClDummy] = Aim;
-		auto &Input = Controls.m_aInputData[g_Config.m_ClDummy];
-		Input.m_TargetX = (int)Aim.x;
-		Input.m_TargetY = (int)Aim.y;
-		Input.m_Fire += 2;
-	}
-	if(m_TunesExplosion == vec2(0, 0) || m_TunesEndTick == 0 || m_TunesStartTick == 0)
-		return;
-
-	const vec2 Observed = m_TunesExplosion;
-	const float ObservedLifetime = (float)(m_TunesEndTick - m_TunesStartTick);
-	// Original 2ab1b0 directly reads tuning0, including its fixed point lifetime
-	// as a count of 0.01-second probe steps. It does not use dummy tuning here.
-	const float Speed = GameClient()->m_aTuning[0].m_GrenadeSpeed;
-	const int MaxHundredths = GameClient()->m_aTuning[0].m_GrenadeLifetime.Get();
-	const vec2 Start = GameClient()->m_LocalCharacterPos + UnitDirection * 28.0f * 0.75f;
-	const int64_t Started = time_get_nanoseconds().count();
-	bool Found = false;
-	for(float Delta = 1.0f; Delta <= 2.0f && !Found; Delta += 0.05f)
-	{
-		for(float Curvature = 0.0f; Curvature <= 10.0f; Curvature += 0.001f)
-		{
-			const CTuneProbe Probe = ProbeGrenade(Collision(), Start, UnitDirection, Curvature, Speed, MaxHundredths);
-			const vec2 Hit = Probe.m_Collision == vec2(0, 0) ? Probe.m_BeforeCollision : Probe.m_Collision;
-			if(std::abs(Hit.x - Observed.x) <= Delta && std::abs(Hit.y - Observed.y) <= Delta)
-			{
-				const double Milliseconds = (double)(time_get_nanoseconds().count() - Started) / 1000000.0;
-				const int SimulatedLifetime = (int)((float)Probe.m_Hundredths * 0.5f);
-				char aMessage[256];
-				str_format(aMessage, sizeof(aMessage), "BTunes: Found grenade tunes(%f ms)! | Delta: %f | Lifetimes %d / %d",
-					Milliseconds, (double)Delta, SimulatedLifetime, (int)ObservedLifetime);
-				GameClient()->Echo(aMessage);
-				str_format(aMessage, sizeof(aMessage), "BTunes: Grenade curvature: %f", (double)Curvature);
-				GameClient()->Echo(aMessage);
-				str_format(aMessage, sizeof(aMessage), "BTunes: Estimated grenade speed: %f", (double)(((float)SimulatedLifetime / ObservedLifetime) * Speed));
-				GameClient()->Echo(aMessage);
-				Found = true;
-				break;
-			}
-		}
-	}
-	if(!Found)
-		GameClient()->Echo("BTunes: Couldn't bruteforce tunes");
-	m_TunesExplosion = vec2(0, 0);
-	m_TunesStartTick = m_TunesEndTick = 0;
-	g_Config.m_KrxFindTunes = 0;
-	m_TunesStarted = false;
 }

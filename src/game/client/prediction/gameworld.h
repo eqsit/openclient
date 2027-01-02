@@ -97,6 +97,7 @@ public:
 		bool m_IsDDRace;
 		bool m_IsVanilla;
 		bool m_IsFNG;
+		bool m_KrxFngSnapshot = false;
 		bool m_InfiniteAmmo;
 		bool m_PredictTiles;
 		int m_PredictFreeze;
@@ -114,7 +115,10 @@ public:
 		bool m_KrxAvoidDeath = false;
 		bool m_KrxAvoidTeles = false;
 		bool m_KrxCapturedAvoid = false;
+		bool m_KrxCapturedRecording = false;
+		int m_KrxCapturedSlot = -1;
 		float m_KrxAimLaserReach = 0.0f;
+		CTuningParams m_aKrxLocalTuning[2];
 		bool m_KrxExplosionStrengthValid = false;
 		float m_KrxExplosionStrength = 0.0f;
 	} m_WorldConfig{};
@@ -138,6 +142,8 @@ public:
 	// the copy never marks or mutates the source world.
 	void CopyWorldIsolated(const CGameWorld *pFrom, bool NullSimulation = false);
 	bool NullSwitchIndexActive() const { return m_NullSwitchIndex; }
+	void CapturePredictionSettings(int Slot);
+	bool KrxOptionsActive() const;
 	void RebindCollision(CCollision *pCollision);
 	void RebindTuning(CTuningParams *pTuningList) { m_pTuningList = pTuningList; }
 	CEntity *FindMatch(int ObjId, int ObjType, const void *pObjData);

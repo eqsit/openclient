@@ -22,6 +22,7 @@ class CVoting : public CComponent
 	char m_aDescription[VOTE_DESC_LENGTH];
 	char m_aReason[VOTE_REASON_LENGTH];
 	int m_Voted;
+	bool m_VoteSent;
 	int m_Yes, m_No, m_Pass, m_Total;
 	bool m_ReceivingOptions;
 
@@ -56,6 +57,7 @@ public:
 
 	void Vote(int v); // -1 = no, 1 = yes
 
+	bool CanAutoVote() const;
 	int SecondsLeft() const;
 	bool IsVoting() const { return m_Closetime != 0; }
 	int TakenChoice() const { return m_Voted; }

@@ -16,6 +16,8 @@
 #include <game/client/lineinput.h>
 #include <game/client/render.h>
 
+#include <deque>
+#include <string>
 #include <vector>
 
 constexpr auto SAVES_FILE = "ddnet-saves.txt";
@@ -140,6 +142,8 @@ class CChat : public CComponent
 	int64_t m_LastChatSend;
 	int64_t m_NextClientPromo = 0;
 	int m_ClientPromoInterval = 0;
+	int64_t m_LastAutomaticSend = 0;
+	void SendChatImpl(int Team, const char *pLine, bool Manual);
 	void MaybeSendClientPromo();
 	int64_t m_aLastSoundPlayed[CHAT_NUM];
 	bool m_IsInputCensored;
@@ -207,6 +211,8 @@ public:
 	// @param Team MODE_ALL=0 MODE_TEAM=1
 	// @param pLine the chat message
 	void SendChat(int Team, const char *pLine);
+	void SendAutomatic(const char *pLine);
+	void SendAutoTeam(int Team);
 
 	// Sends a chat message to the server.
 	//

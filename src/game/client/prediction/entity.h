@@ -17,6 +17,10 @@ private:
 	CEntity *m_pNextTypeEntity;
 
 protected:
+	bool KrxTileRules() const;
+	bool KrxNearestAirPos(vec2 Pos, vec2 PrevPos, vec2 *pOutPos);
+	bool KrxNearestAirPosPlayer(vec2 PlayerPos, vec2 *pOutPos);
+
 	CGameWorld *m_pGameWorld;
 	bool m_MarkedForDestroy;
 	int m_Id;

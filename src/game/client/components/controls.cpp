@@ -65,7 +65,6 @@ static OpenKrx::CAimbotSettings CurrentKrxAimbotSettings()
 CControls::CControls()
 {
 	mem_zero(&m_aLastData, sizeof(m_aLastData));
-	std::fill(std::begin(m_aMouseOnAction), std::end(m_aMouseOnAction), false);
 	std::fill(std::begin(m_aMousePos), std::end(m_aMousePos), vec2(0.0f, 0.0f));
 	std::fill(std::begin(m_aMousePosOnAction), std::end(m_aMousePosOnAction), vec2(0.0f, 0.0f));
 	std::fill(std::begin(m_aTargetPos), std::end(m_aTargetPos), vec2(0.0f, 0.0f));
@@ -76,24 +75,35 @@ void CControls::OnReset()
 {
 	ResetInput(0);
 	ResetInput(1);
-	if(OpenKrx::NrxProfileActive())
-		m_aKrxInput[0] = {};
-
+	for(auto &State : m_aKrxInput)
+		State = {};
 	std::fill(std::begin(m_aAmmoCount), std::end(m_aAmmoCount), 0);
-
-	m_LastSendTime = 0;
+	ResetProfileInput();
 }
 
-void CControls::ResetInput(int Dummy)
+void CControls::ResetProfileInput()
 {
+	m_DummyButtons = {};
+	m_SubTickAction = false;
+	std::fill(std::begin(m_aLastSendTick), std::end(m_aLastSendTick), -1);
+	m_LastMenuSendTime = 0;
+}
+
+void CControls::ResetInput(int Dummy, bool PreserveKeys)
+{
+	if(!PreserveKeys || !m_aPhysicalFire[Dummy])
+		m_aFireKeys[Dummy].reset();
+	if(!PreserveKeys || !m_aPhysicalHook[Dummy])
+		m_aHookKeys[Dummy].reset();
 	if(m_ShotBackup.m_Slot == Dummy)
 		m_ShotBackup = {};
 	m_aPhysicalHook[Dummy] = 0;
 	m_aNrxReleaseTick[Dummy] = 0;
 	m_aFastAutoHook[Dummy] = false;
 	m_aPhysicalFire[Dummy] = false;
-	m_PhysicalJump = 0;
-	m_ManualJumpConsumed = false;
+	m_aManualJump[Dummy] = {};
+	if(Dummy == g_Config.m_ClDummy)
+		m_PhysicalJump = 0;
 	m_aLastData[Dummy].m_Direction = 0;
 	// simulate releasing the fire button
 	const unsigned Fire = m_aLastData[Dummy].m_Fire;
@@ -110,7 +120,7 @@ void CControls::ResetInput(int Dummy)
 void CControls::OnPlayerDeath()
 {
 	if(OpenKrx::NrxProfileActive())
-		m_aKrxInput[0] = {};
+		m_aKrxInput[0] = m_aKrxInput[1] = {};
 	m_ShotBackup = {};
 	m_aFastAutoHook[g_Config.m_ClDummy] = false;
 	if(OpenKrx::NullProfileActive())
@@ -134,25 +144,59 @@ struct CInputState
 	bool m_IsMouseAction;
 };
 
+void CControls::ReleaseJumpKey(int Key)
+{
+	for(int Slot = 0; Slot < NUM_DUMMIES; ++Slot)
+	{
+		auto &Jump = m_aManualJump[Slot];
+		if(!Jump.m_Keys.test(Key))
+			continue;
+		Jump.m_Keys.reset(Key);
+		if(Jump.m_Keys.none())
+		{
+			Jump = {};
+			if(Slot == g_Config.m_ClDummy)
+				m_aInputData[Slot].m_Jump = 0;
+		}
+	}
+}
+
 void CControls::ConKeyInputState(IConsole::IResult *pResult, void *pUserData)
 {
 	CInputState *pState = (CInputState *)pUserData;
 	const int Stroke = pResult->GetInteger(0);
-	if(pState->m_apVariables[g_Config.m_ClDummy] == &pState->m_pControls->m_aInputData[g_Config.m_ClDummy].m_Jump)
+	auto &Controls = *pState->m_pControls;
+	const int Slot = g_Config.m_ClDummy;
+	if(Stroke && pState->m_IsMouseAction && g_Config.m_ClSubTickAiming && Controls.GameClient()->m_Binds.m_HandlingNewBind)
+		Controls.m_SubTickAction = true;
+	const bool Jump = pState->m_apVariables[Slot] == &Controls.m_aInputData[Slot].m_Jump;
+	const int Key = Controls.GameClient()->m_Binds.m_ExecutingKey;
+	if(Jump && !Stroke)
 	{
-		if(!Stroke || !pState->m_pControls->m_PhysicalJump)
-			pState->m_pControls->m_ManualJumpConsumed = false;
-		pState->m_pControls->m_PhysicalJump = Stroke;
+		Controls.ReleaseJumpKey(Key);
+		if(Controls.m_aManualJump[Slot].m_Held)
+			return; // Preserve the other key's input, including a suppressed jump.
 	}
-
-	if(pState->m_pControls->GameClient()->m_GameInfo.m_BugDDRaceInput && pState->m_pControls->GameClient()->m_Snap.m_SpecInfo.m_Active)
+	if(Controls.GameClient()->m_GameInfo.m_BugDDRaceInput && Controls.GameClient()->m_Snap.m_SpecInfo.m_Active &&
+		(Stroke || !Controls.m_aHookKeys[Slot].test(Key) || pState->m_apVariables[Slot] != &Controls.m_aInputData[Slot].m_Hook))
 		return;
 
-	*pState->m_apVariables[g_Config.m_ClDummy] = Stroke;
-	if(pState->m_apVariables[g_Config.m_ClDummy] == &pState->m_pControls->m_aInputData[g_Config.m_ClDummy].m_Hook)
+	if(Jump && Stroke)
 	{
-		auto &Controls = *pState->m_pControls;
-		const int Slot = g_Config.m_ClDummy;
+		// A repeat after swapping tees is not a second physical press.
+		if(Controls.m_aManualJump[!Slot].m_Keys.test(Key))
+			return;
+		Controls.m_aManualJump[Slot].m_Keys.set(Key);
+		Controls.m_aManualJump[Slot].m_Held = true;
+	}
+	if(pState->m_apVariables[Slot] == &Controls.m_aInputData[Slot].m_Hook)
+	{
+		auto &Keys = Controls.m_aHookKeys[Slot];
+		if(!Stroke)
+			Controls.m_aHookKeys[!Slot].reset(Key);
+		Keys.set(Key, Stroke != 0);
+		if(!Stroke && Keys.any())
+			return;
 		if(!Stroke && Controls.m_aPhysicalHook[Slot] && OpenKrx::NrxProfileActive())
 			Controls.m_aNrxReleaseTick[Slot] = Controls.Client()->PredGameTick(Slot);
 		else if(Stroke)
@@ -160,29 +204,51 @@ void CControls::ConKeyInputState(IConsole::IResult *pResult, void *pUserData)
 		Controls.m_aPhysicalHook[Slot] = Stroke;
 		pState->m_pControls->m_aFastAutoHook[g_Config.m_ClDummy] = false;
 	}
+	*pState->m_apVariables[Slot] = Stroke;
+}
 
-	if(Stroke != 0 && pState->m_IsMouseAction && g_Config.m_ClSubTickAiming && pState->m_pControls->GameClient()->m_Binds.m_HandlingNewBind)
-		pState->m_pControls->m_aMouseOnAction[g_Config.m_ClDummy] = true;
+void CControls::FinishSubTick()
+{
+	if(m_SubTickAction && g_Config.m_ClSubTickAiming)
+	{
+		const int Slot = g_Config.m_ClDummy;
+		m_aMousePosOnAction[Slot] = m_aMousePos[Slot];
+	}
+	m_SubTickAction = false;
 }
 
 void CControls::ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData)
 {
 	CInputState *pState = (CInputState *)pUserData;
 
-	if((pState->m_pControls->GameClient()->m_GameInfo.m_BugDDRaceInput && pState->m_pControls->GameClient()->m_Snap.m_SpecInfo.m_Active) || pState->m_pControls->GameClient()->m_Spectator.IsActive())
+	if(pResult->GetInteger(0) && pState->m_IsMouseAction && g_Config.m_ClSubTickAiming && pState->m_pControls->GameClient()->m_Binds.m_HandlingNewBind)
+		pState->m_pControls->m_SubTickAction = true;
+	auto &Controls = *pState->m_pControls;
+	const int Slot = g_Config.m_ClDummy;
+	const int Key = Controls.GameClient()->m_Binds.m_ExecutingKey;
+	const int Stroke = pResult->GetInteger(0);
+	int *pVariable = pState->m_apVariables[Slot];
+	const bool Fire = pVariable == &Controls.m_aInputData[Slot].m_Fire;
+	// Spectator UI consumes new actions, but a release still ends a live hold.
+	if(((Controls.GameClient()->m_GameInfo.m_BugDDRaceInput && Controls.GameClient()->m_Snap.m_SpecInfo.m_Active) || Controls.GameClient()->m_Spectator.IsActive()) &&
+		(Stroke || !Fire || !Controls.m_aFireKeys[Slot].test(Key)))
 		return;
 
-	int *pVariable = pState->m_apVariables[g_Config.m_ClDummy];
-	const int Stroke = pResult->GetInteger(0);
-	if(pVariable == &pState->m_pControls->m_aInputData[g_Config.m_ClDummy].m_Fire)
-		pState->m_pControls->m_aPhysicalFire[g_Config.m_ClDummy] = Stroke != 0;
+	if(OpenKrx::KrxProfileActive() && !g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay)
+		Controls.GameClient()->m_Tas.BeforeLiveInput();
+	if(Fire)
+	{
+		auto &Keys = Controls.m_aFireKeys[Slot];
+		if(!Stroke)
+			Controls.m_aFireKeys[!Slot].reset(Key);
+		Keys.set(Key, Stroke != 0);
+		if(!Stroke && Keys.any())
+			return;
+		Controls.m_aPhysicalFire[Slot] = Stroke != 0;
+	}
 	unsigned Counter = *pVariable;
 	if(static_cast<int>(Counter & 1U) != Stroke)
-	{
 		++Counter;
-		if(Stroke != 0 && pState->m_IsMouseAction && g_Config.m_ClSubTickAiming && pState->m_pControls->GameClient()->m_Binds.m_HandlingNewBind)
-			pState->m_pControls->m_aMouseOnAction[g_Config.m_ClDummy] = true;
-	}
 	*pVariable = Counter & INPUT_STATE_MASK;
 }
 
@@ -246,6 +312,8 @@ void CControls::ConKeyInputSet(IConsole::IResult *pResult, void *pUserData)
 	CInputSet *pSet = (CInputSet *)pUserData;
 	if(pResult->GetInteger(0))
 	{
+		if(OpenKrx::KrxProfileActive() && !g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay)
+			pSet->m_pControls->GameClient()->m_Tas.BeforeLiveInput();
 		pSet->m_pControls->m_ShotBackup = {};
 		pSet->m_pControls->GameClient()->m_RocketSave.CancelWeaponRestore();
 		if(OpenKrx::NullProfileActive())
@@ -261,6 +329,8 @@ void CControls::ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUse
 	auto *pSet = static_cast<CInputState *>(pUserData);
 	if(pResult->GetInteger(0))
 	{
+		if(OpenKrx::KrxProfileActive() && !g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay)
+			pSet->m_pControls->GameClient()->m_Tas.BeforeLiveInput();
 		pSet->m_pControls->m_ShotBackup = {};
 		pSet->m_pControls->GameClient()->m_RocketSave.CancelWeaponRestore();
 		if(OpenKrx::NullProfileActive())
@@ -385,6 +455,7 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 			if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
 				GameClient()->m_NullCombat.ManualWeapon(Client()->PredGameTick(g_Config.m_ClDummy));
 			m_ShotBackup = {};
+			GameClient()->m_RocketSave.CancelWeaponRestore();
 			m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = pMsg->m_Weapon + 1;
 		}
 		// We don't really know ammo count, until we'll switch to that weapon, but any non-zero count will suffice here
@@ -392,11 +463,51 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 	}
 }
 
+void CControls::ReleaseDummyButtons(int Slot, bool Swapping)
+{
+	auto &Dummy = GameClient()->m_DummyInput;
+	auto &Mirror = m_aInputData[Slot];
+	auto &Held = m_DummyButtons;
+	const bool Playing = !Swapping && (m_aInputData[!Slot].m_PlayerFlags & PLAYERFLAG_PLAYING);
+	const bool Control = !Swapping && g_Config.m_ClDummyControl;
+	const bool Copy = !Swapping && g_Config.m_ClDummyCopyMoves && !Control;
+	const bool Fly = !Swapping && g_Config.m_KrxDummyFly;
+	auto Expired = [&](EDummySource Source, bool ControlHeld) {
+		return (Source == EDummySource::COPY && !Copy) ||
+			(Source == EDummySource::CONTROL && !(Control && ControlHeld)) ||
+			(Source == EDummySource::FLY && !Fly);
+	};
+	// Control and Fly compute the final button level on playing ticks.
+	// Let them take over a hold without a synthetic release/press pair.
+	if(Expired(Held.m_FireSource, g_Config.m_ClDummyFire) && !(Playing && (Control || Fly)))
+	{
+		if(Dummy.m_Fire == Held.m_Fire)
+			Mirror.m_Fire = Dummy.m_Fire = (Dummy.m_Fire + 1) & INPUT_STATE_MASK;
+		Held.m_Fire = -1;
+		Held.m_FireSource = EDummySource::NONE;
+	}
+	if(Expired(Held.m_Hook, g_Config.m_ClDummyHook))
+	{
+		Mirror.m_Hook = Dummy.m_Hook = 0;
+		Held.m_Hook = EDummySource::NONE;
+	}
+	if(Expired(Held.m_Jump, g_Config.m_ClDummyJump))
+	{
+		Mirror.m_Jump = Dummy.m_Jump = 0;
+		Held.m_Jump = EDummySource::NONE;
+	}
+}
+
 int CControls::SnapInput(int *pData)
 {
 	GameClient()->m_NullCombat.BeginInputPacket();
-	if(!g_Config.m_KrxRecordReplay)
-		GameClient()->m_Tas.RestoreLiveInput();
+	if(OpenKrx::KrxProfileActive() && !g_Config.m_KrxLoadReplay)
+		GameClient()->m_Tas.BeforeLiveInput();
+	const int Slot = g_Config.m_ClDummy;
+	auto &Jump = m_aManualJump[Slot];
+	m_PhysicalJump = Jump.m_Held;
+	int ReturnWeapon = 0;
+	const bool Standalone = OpenKrx::KrxProfileActive() && !OpenKrx::NrxProfileActive();
 	const auto Backup = m_ShotBackup;
 	m_ShotBackup = {};
 	bool AutomaticShot = false;
@@ -407,45 +518,74 @@ int CControls::SnapInput(int *pData)
 	const bool NrxFlyActive = NrxFlySelected && GameClient()->NrxNullFlyActive();
 	if(m_NrxFlyWasSelected != NrxFlySelected || m_NrxFlyWasActive != NrxFlyActive)
 	{
+		// NRX flight bypasses JetRide and Rescue. Finish only their own
+		// pending presses before the flight controller takes over.
+		if(NrxFlyActive && !g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay)
+		{
+			auto &Input = m_aInputData[Slot];
+			GameClient()->m_MediumBots.ReleaseJetFire(Input, m_aPhysicalFire[Slot]);
+			GameClient()->m_RescueBots.ReleaseOwnedInput(Input, GameClient()->m_aLocalIds[Slot], Slot, m_aPhysicalFire[Slot], m_aPhysicalHook[Slot]);
+		}
 		m_NrxFlyWasSelected = NrxFlySelected;
 		m_NrxFlyWasActive = NrxFlyActive;
 		GameClient()->m_Avoid.OnReset();
 		GameClient()->m_ClassicAvoid.OnReset();
 		GameClient()->m_PilotBot.OnReset();
-		m_aKrxInput[0] = {};
-		const int Slot = g_Config.m_ClDummy;
+		m_aKrxInput[0] = m_aKrxInput[1] = {};
+		Jump.m_Suppressed = false;
 		m_aInputData[Slot].m_Hook = m_aPhysicalHook[Slot];
-		m_aInputData[Slot].m_Jump = m_PhysicalJump && !m_ManualJumpConsumed;
+		m_aInputData[Slot].m_Jump = Jump.m_Held && !Jump.m_Consumed;
 	}
-	// 23e670 -> 2f7650: playback bypasses the live input/bot pipeline and
-	// always supplies a full input, including unchanged frames.
-	if(OpenKrx::KrxProfileActive() && g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay)
+	if(OpenKrx::KrxProfileActive())
 	{
-		// A completed Fent search must be imported before playback can inspect
-		// the replay. Otherwise this branch only sees its neutral prefix.
-		GameClient()->m_Fent.Update();
-		GameClient()->m_Tas.ProcessInput();
+		GameClient()->m_KrxMiscPreTas.BeforeSnapInput();
+		GameClient()->m_KrxMisc.AutoTeam(GameClient());
+	}
+	// FNG servers may signal a frozen tee by weapon rather than a timer.
+	// This pass precedes playback and uses the snapshot world, not the TAS world.
+	if(OpenKrx::KrxProfileActive() && OpenKrx::IsKrxFng(GameClient()))
+	{
+		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
+		{
+			auto *pCharacter = GameClient()->m_GameWorld.GetCharacterById(Id);
+			if(!pCharacter || pCharacter->m_FreezeTime > 0)
+				continue;
+
+			if(GameClient()->m_Snap.m_aCharacters[Id].m_Cur.m_Weapon == WEAPON_NINJA)
+				pCharacter->FreezeKrxFng();
+			if(pCharacter->Core()->m_DeepFrozen)
+				pCharacter->FreezeKrxFng();
+			if(pCharacter->Core()->m_KrxFngFreezeEnd != 0)
+				pCharacter->FreezeKrxFng();
+		}
+	}
+	// Playback bypasses live helpers, but not the pre-flags callbacks.
+	if(OpenKrx::KrxProfileActive() && g_Config.m_KrxLoadReplay)
+	{
+		if(GameClient()->m_Tas.ProcessInput())
+		{
+			const auto NetworkInput = GameClient()->m_Tas.NetworkInput();
+			mem_copy(pData, &NetworkInput, sizeof(NetworkInput));
+			return sizeof(NetworkInput);
+		}
 		auto &Input = m_aInputData[g_Config.m_ClDummy];
 		if(!Input.m_TargetX && !Input.m_TargetY)
 			Input.m_TargetX = 1;
+		m_aLastData[g_Config.m_ClDummy] = Input;
+		m_LastMenuSendTime = time_get();
 		mem_copy(pData, &Input, sizeof(Input));
 		return sizeof(Input);
 	}
-	if(OpenKrx::KrxProfileActive())
-		GameClient()->m_KrxMiscPreTas.BeforeSnapInput();
-	// Original 23e670 runs AutoTeam before rebuilding player flags.
-	if(OpenKrx::KrxProfileActive())
-		GameClient()->m_KrxMisc.AutoTeam(GameClient());
 	int &PlayerFlags = m_aInputData[g_Config.m_ClDummy].m_PlayerFlags;
 	if(OpenKrx::NullProfileActive() && ((GameClient()->m_Chat.IsActive() && g_Config.m_NullHideChatBubble) ||
 		(GameClient()->m_Menus.IsActive() && g_Config.m_NullPlayInMenu)))
 		PlayerFlags = PLAYERFLAG_PLAYING;
 	else if(GameClient()->m_Chat.IsActive())
 	{
-		if(OpenKrx::KrxProfileActive() && g_Config.m_KrxHideBubble)
-			PlayerFlags &= PLAYERFLAG_PLAYING | PLAYERFLAG_IN_MENU | PLAYERFLAG_CHATTING;
-		else
+		if(!g_Config.m_KrxHideBubble || OpenKrx::NullProfileActive())
 			PlayerFlags = PLAYERFLAG_CHATTING;
+		else if(OpenKrx::NrxProfileActive())
+			PlayerFlags &= PLAYERFLAG_PLAYING | PLAYERFLAG_IN_MENU | PLAYERFLAG_CHATTING;
 	}
 	else if(GameClient()->m_Menus.IsActive())
 		PlayerFlags = PLAYERFLAG_IN_MENU;
@@ -461,17 +601,20 @@ int CControls::SnapInput(int *pData)
 	if(Client()->ServerCapAnyPlayerFlag() && GameClient()->m_Camera.CamType() == CCamera::CAMTYPE_SPEC)
 		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags |= PLAYERFLAG_SPEC_CAM;
 
-	switch(m_aMouseInputType[g_Config.m_ClDummy])
+	if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
 	{
-	case CControls::EMouseInputType::AUTOMATED:
-		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags |= PLAYERFLAG_INPUT_ABSOLUTE;
-		break;
-	case CControls::EMouseInputType::ABSOLUTE:
-		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags |= PLAYERFLAG_INPUT_ABSOLUTE | PLAYERFLAG_INPUT_MANUAL;
-		break;
-	case CControls::EMouseInputType::RELATIVE:
-		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags |= PLAYERFLAG_INPUT_MANUAL;
-		break;
+		switch(m_aMouseInputType[g_Config.m_ClDummy])
+		{
+		case CControls::EMouseInputType::AUTOMATED:
+			m_aInputData[g_Config.m_ClDummy].m_PlayerFlags |= PLAYERFLAG_INPUT_ABSOLUTE;
+			break;
+		case CControls::EMouseInputType::ABSOLUTE:
+			m_aInputData[g_Config.m_ClDummy].m_PlayerFlags |= PLAYERFLAG_INPUT_ABSOLUTE | PLAYERFLAG_INPUT_MANUAL;
+			break;
+		case CControls::EMouseInputType::RELATIVE:
+			m_aInputData[g_Config.m_ClDummy].m_PlayerFlags |= PLAYERFLAG_INPUT_MANUAL;
+			break;
+		}
 	}
 
 
@@ -479,7 +622,6 @@ int CControls::SnapInput(int *pData)
 	if(OpenKrx::NullProfileActive() && !GameClient()->m_Snap.m_SpecInfo.m_Active &&
 		GameClient()->m_NullTas.Active() && (GameClient()->m_NullTas.Replaying() || GameClient()->m_NullTas.Editing()))
 	{
-		const int Slot = g_Config.m_ClDummy;
 		auto &Input = m_aInputData[Slot];
 		auto Packet = Input;
 		Packet.m_Direction = (m_aInputDirectionRight[Slot] != 0) - (m_aInputDirectionLeft[Slot] != 0);
@@ -504,7 +646,7 @@ int CControls::SnapInput(int *pData)
 			CopyInputCounters(Dummy, Packet, m_aLastData[Slot], !g_Config.m_ClDummyControl);
 		}
 		m_aLastData[Slot] = Packet;
-		m_LastSendTime = time_get();
+		m_LastMenuSendTime = time_get();
 		mem_copy(pData, &Packet, sizeof(Packet));
 		return sizeof(Packet);
 	}
@@ -512,17 +654,41 @@ int CControls::SnapInput(int *pData)
 	bool Send = m_aLastData[g_Config.m_ClDummy].m_PlayerFlags != PlayerFlags;
 	m_aLastData[g_Config.m_ClDummy].m_PlayerFlags = PlayerFlags;
 
+	auto &Dummy = GameClient()->m_DummyInput;
+	if(Standalone)
+		ReleaseDummyButtons(!Slot, false);
+	auto &Held = m_DummyButtons;
+	auto &CopiedFire = Held.m_Fire;
+
 	// we freeze the input if chat or menu is activated
 	if(!(m_aInputData[g_Config.m_ClDummy].m_PlayerFlags & PLAYERFLAG_PLAYING))
 	{
 		// Releases may be consumed by menu/chat. Never carry a manual-jump
 		// rescue request across such an input reset.
 		m_PhysicalJump = 0;
-		m_ManualJumpConsumed = false;
+		m_aManualJump[g_Config.m_ClDummy] = {};
+		const auto Previous = m_aLastData[Slot];
 		if(!GameClient()->m_GameInfo.m_BugDDRaceInput)
-			ResetInput(g_Config.m_ClDummy);
+			ResetInput(Slot);
 
-		mem_copy(pData, &m_aInputData[g_Config.m_ClDummy], sizeof(m_aInputData[0]));
+		// In DDRace a release can arrive after the initial menu packet.
+		// Send it immediately, before the next heartbeat overwrites history.
+		const auto &Current = m_aInputData[Slot];
+		Send = Send || Current.m_Fire != Previous.m_Fire || Current.m_Hook != Previous.m_Hook ||
+			Current.m_Jump != Previous.m_Jump || Current.m_Direction != Previous.m_Direction;
+		if(g_Config.m_ClDummyCopyMoves && !g_Config.m_ClDummyControl)
+		{
+			if(!(Current.m_Fire & 1) && (Dummy.m_Fire & 1) && (!Standalone || (Held.m_FireSource == EDummySource::COPY && Dummy.m_Fire == CopiedFire)))
+			{
+				Dummy.m_Fire = (Dummy.m_Fire + 1) & INPUT_STATE_MASK;
+				m_aInputData[!Slot].m_Fire = Dummy.m_Fire;
+				CopiedFire = -1;
+			}
+			if((!Standalone || Held.m_Hook == EDummySource::COPY) && !Current.m_Hook)
+				m_aInputData[!Slot].m_Hook = Dummy.m_Hook = 0;
+			if((!Standalone || Held.m_Jump == EDummySource::COPY) && !Current.m_Jump)
+				m_aInputData[!Slot].m_Jump = Dummy.m_Jump = 0;
+		}
 
 		// set the target anyway though so that we can keep seeing our surroundings,
 		// even if chat or menu are activated
@@ -530,7 +696,7 @@ int CControls::SnapInput(int *pData)
 		m_aInputData[g_Config.m_ClDummy].m_TargetY = (int)m_aMousePos[g_Config.m_ClDummy].y;
 
 		// send once a second just to be sure
-		Send = Send || time_get() > m_LastSendTime + time_freq();
+		Send = Send || time_get() > m_LastMenuSendTime + time_freq();
 	}
 	else
 	{
@@ -557,13 +723,14 @@ int CControls::SnapInput(int *pData)
 		if(!m_aInputDirectionLeft[g_Config.m_ClDummy] && m_aInputDirectionRight[g_Config.m_ClDummy])
 			m_aInputData[g_Config.m_ClDummy].m_Direction = 1;
 
+		const bool DummyFly = Standalone && g_Config.m_KrxDummyFly;
 		// dummy copy moves
 		if(g_Config.m_ClDummyCopyMoves)
 		{
 			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
 
-			// Don't copy any input to dummy when spectating others
-			if(!GameClient()->m_Snap.m_SpecInfo.m_Active || GameClient()->m_Snap.m_SpecInfo.m_SpectatorId < 0)
+			// KRX copies even while following a spectator target.
+			if((OpenKrx::KrxProfileActive() && !OpenKrx::NrxProfileActive()) || !GameClient()->m_Snap.m_SpecInfo.m_Active || GameClient()->m_Snap.m_SpecInfo.m_SpectatorId < 0)
 			{
 				pDummyInput->m_Direction = m_aInputData[g_Config.m_ClDummy].m_Direction;
 				pDummyInput->m_Hook = m_aInputData[g_Config.m_ClDummy].m_Hook;
@@ -577,7 +744,20 @@ int CControls::SnapInput(int *pData)
 				const auto &Previous = m_aLastData[g_Config.m_ClDummy];
 				const bool CopyFire = !g_Config.m_ClDummyControl;
 				const bool SyncDummyFire = CopyFire && (OpenKrx::NullProfileActive() || (OpenKrx::NrxProfileActive() && !g_Config.m_KrxRecordReplay));
-				CopyInputCounters(*pDummyInput, Current, Previous, CopyFire && !SyncDummyFire);
+				CopyInputCounters(*pDummyInput, Current, Previous, CopyFire && !SyncDummyFire && !Standalone);
+				if(Standalone && CopyFire && !DummyFly)
+				{
+					// The two connections can have different parity when copying
+					// starts mid-press. A release must never turn into a shot.
+					const int Fire = m_aInputData[Slot].m_Fire;
+					const auto Edges = CountInput(m_aLastData[Slot].m_Fire, Fire);
+					if(Edges.m_Presses || Edges.m_Releases)
+					{
+						const int Released = (static_cast<unsigned>(Dummy.m_Fire) + (Dummy.m_Fire & 1)) & INPUT_STATE_MASK;
+						Dummy.m_Fire = (Released + 2 * Edges.m_Presses - (Fire & 1)) & INPUT_STATE_MASK;
+						CopiedFire = (Dummy.m_Fire & 1) ? Dummy.m_Fire : -1;
+					}
+				}
 				if(SyncDummyFire)
 				{
 					unsigned Fire = GameClient()->m_LastDummyPacket.m_Fire;
@@ -600,17 +780,14 @@ int CControls::SnapInput(int *pData)
 			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
 			pDummyInput->m_Jump = g_Config.m_ClDummyJump;
 
-			if(g_Config.m_ClDummyFire)
-				pDummyInput->m_Fire = g_Config.m_ClDummyFire;
-			else if((pDummyInput->m_Fire & 1) != 0)
-				pDummyInput->m_Fire = static_cast<unsigned>(pDummyInput->m_Fire) + 1U;
-
+			if(!DummyFly && (pDummyInput->m_Fire & 1) != g_Config.m_ClDummyFire)
+				pDummyInput->m_Fire = (static_cast<unsigned>(pDummyInput->m_Fire) + 1U) & INPUT_STATE_MASK;
 			pDummyInput->m_Hook = g_Config.m_ClDummyHook;
-			m_aInputData[!g_Config.m_ClDummy] = *pDummyInput;
+			if(!Standalone)
+				m_aInputData[!Slot] = *pDummyInput;
 		}
 
-		// stress testing
-		if(g_Config.m_DbgStress)
+		if(!Standalone && g_Config.m_DbgStress)
 		{
 			float t = Client()->LocalTime();
 			mem_zero(&m_aInputData[g_Config.m_ClDummy], sizeof(m_aInputData[0]));
@@ -642,7 +819,14 @@ int CControls::SnapInput(int *pData)
 			if(Nrx)
 				GameClient()->m_NullCombat.ClearNrxMotion();
 			bool RehookStarted = false;
-			CCharacter *pKrxCharacter = GameClient()->m_GameWorld.GetCharacterById(KrxClientId);
+			auto &aTuning = GameClient()->m_aTuning;
+			if(aTuning[0].m_LaserReach < 2.0f || aTuning[1].m_LaserReach < 2.0f)
+			{
+				aTuning[0].m_LaserReach = 800.0f;
+				aTuning[1].m_LaserReach = 800.0f;
+			}
+			OpenKrx::ConfigureKrxWeaponPrediction(GameClient(), GameClient()->m_GameWorld, KrxClientId);
+			OpenKrx::ConfigureKrxWeaponPrediction(GameClient(), GameClient()->m_PredictedWorld, KrxClientId);
 			const auto *pRehookCharacter = GameClient()->KrxGameWorld().GetCharacterById(KrxClientId);
 			const CCharacterCore *pKrxCore = pRehookCharacter ? pRehookCharacter->Core() : nullptr;
 			GameClient()->m_PreTasVisuals.PredictTrajectory();
@@ -661,30 +845,57 @@ int CControls::SnapInput(int *pData)
 				m_aKrxInput[0].ApplyMoonwalk(m_aInputData[KrxSlot], m_aLastData[KrxSlot],
 					m_aInputDirectionLeft[KrxSlot] != 0, m_aInputDirectionRight[KrxSlot] != 0, g_Config.m_KrxMoonwalk);
 				GameClient()->m_KrxMovementPreTas.GhostMove(m_aInputData[KrxSlot]);
-				m_aKrxInput[0].ApplyAutoFire(m_aInputData[KrxSlot], g_Config.m_KrxAutoFire && (!Nrx || m_aPhysicalFire[KrxSlot]));
+				// A queued return clears WantedWeapon before the server switches away from the grenade.
+				const bool ReturningGrenade = g_Config.m_RocketRestoreWeapon && g_Config.m_KrxGrenadeSaver &&
+					m_aInputData[KrxSlot].m_WantedWeapon == 0 && pRehookCharacter && pRehookCharacter->GetActiveWeapon() == WEAPON_GRENADE &&
+					GameClient()->m_RocketSave.IsReturningWeapon(KrxClientId, KrxSlot);
+				// AutoFire must not advance Rocket's synthetic press before its release pass.
+				// Relative switching leaves WantedWeapon zero even when restore is disabled.
+				const int Fire = m_aInputData[KrxSlot].m_Fire;
+				const bool SyntheticPulse = !m_aPhysicalFire[KrxSlot] &&
+					(GameClient()->m_MediumBots.OwnsJetFire(Fire) ||
+						GameClient()->m_RocketSave.OwnsPendingFire(Fire, KrxClientId, KrxSlot) ||
+						GameClient()->m_Aimbot.OwnsPendingFire(Fire, KrxClientId, KrxSlot) ||
+						GameClient()->m_RescueBots.OwnsPendingFire(Fire, KrxClientId, KrxSlot));
+				m_aKrxInput[0].ApplyAutoFire(m_aInputData[KrxSlot], g_Config.m_KrxAutoFire && !ReturningGrenade && !SyntheticPulse && (!Nrx || m_aPhysicalFire[KrxSlot]));
 				if(Nrx && (!g_Config.m_KrxAutoRehook || !pRehookCharacter))
-					m_aKrxInput[0].m_RehookPending = false;
-				const bool RehookPending = m_aKrxInput[0].m_RehookPending;
-				m_aKrxInput[0].ApplyAutoRehook(m_aInputData[KrxSlot],
+					m_aKrxInput[KrxSlot].m_RehookPending = false;
+				const bool RehookPending = m_aKrxInput[KrxSlot].m_RehookPending;
+				m_aKrxInput[KrxSlot].ApplyAutoRehook(m_aInputData[KrxSlot],
 					pKrxCore ? pKrxCore->HookedPlayer() : -1, pKrxCore ? pKrxCore->m_HookTick : 0,
 					g_Config.m_KrxAutoRehook, pRehookCharacter != nullptr);
-				RehookStarted = RehookPending && !m_aKrxInput[0].m_RehookPending;
+				RehookStarted = RehookPending && !m_aKrxInput[KrxSlot].m_RehookPending;
 				GameClient()->m_KrxMisc.BeforeAvoid(GameClient());
-				m_aKrxInput[0].ApplyHookSpam(m_aInputData[KrxSlot], g_Config.m_KrxHookSpam);
+				auto &Spam = m_aKrxInput[KrxSlot];
+				const bool RestoreHook = !g_Config.m_KrxHookSpam && Spam.m_HookSpamCounter >= 0 && m_aPhysicalHook[KrxSlot];
+				Spam.ApplyHookSpam(m_aInputData[KrxSlot], g_Config.m_KrxHookSpam);
+				if(RestoreHook)
+					m_aInputData[KrxSlot].m_Hook = 1;
 				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.HookRide(GameClient(), m_aInputData[KrxSlot]);
 				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.HookNearest(GameClient(), m_aInputData[KrxSlot]);
 				GameClient()->m_KrxMiscPreTas.RunVoting();
-				if(!Nrx || GameClient()->NrxPairFlyOwnsDummy())
+				// AutoDrag uses current settings and the current Avoid snapshot.
+				auto AimbotSettings = CurrentKrxAimbotSettings();
+				GameClient()->m_Aimbot.SetSettings(AimbotSettings);
+				if(Nrx ? GameClient()->NrxPairFlyOwnsDummy() : DummyFly)
 					GameClient()->m_RescueBots.AdjustDummyFly(GameClient());
+				if(Standalone)
+				{
+					const auto Buttons = g_Config.m_ClDummyControl ? EDummySource::CONTROL :
+						g_Config.m_ClDummyCopyMoves ? EDummySource::COPY : EDummySource::NONE;
+					const auto FlyButtons = DummyFly ? EDummySource::FLY : Buttons;
+					if(FlyButtons != EDummySource::COPY)
+						Held.m_Fire = FlyButtons != EDummySource::NONE && (Dummy.m_Fire & 1) ? Dummy.m_Fire : -1;
+					Held.m_FireSource = Held.m_Fire >= 0 ? FlyButtons : EDummySource::NONE;
+					Held.m_Hook = Dummy.m_Hook ? FlyButtons : EDummySource::NONE;
+					Held.m_Jump = Dummy.m_Jump ? Buttons : EDummySource::NONE;
+				}
 				m_aInputData[KrxSlot] = GameClient()->m_RescueBots.AdjustAutoShotgun(GameClient(), m_aInputData[KrxSlot], KrxClientId);
 				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.JetRide(GameClient(), m_aInputData[KrxSlot]);
 				m_aInputData[KrxSlot] = GameClient()->m_RescueBots.AdjustAutoAled(GameClient(), m_aInputData[KrxSlot], KrxClientId);
 				GameClient()->m_KrxAutoEdgeNew.AutoEdge(m_aInputData[KrxSlot]);
 				GameClient()->m_MediumVisuals.UpdateIdentity();
 				GameClient()->m_KrxMiscPreTas.BeforeInput();
-				// AutoDrag uses current settings and the current Avoid snapshot.
-				auto AimbotSettings = CurrentKrxAimbotSettings();
-				GameClient()->m_Aimbot.SetSettings(AimbotSettings);
 				bool KrxGrounded = false;
 				if(g_Config.m_KrxQuickStop && g_Config.m_KrxQuickStopGrounded && KrxClientId >= 0 && KrxClientId < MAX_CLIENTS)
 				{
@@ -693,11 +904,12 @@ int CControls::SnapInput(int *pData)
 						      Collision()->CheckPoint(round_to_int(Pos.x - 14.0f), round_to_int(Pos.y + 19.0f)) ||
 						      (Collision()->GetMoveRestrictions(Pos + vec2(0, 18.0f), 0.0f) & CANTMOVE_DOWN);
 				}
-				const bool KrxCanBrake = g_Config.m_KrxQuickStop && pKrxCharacter && Client()->State() == IClient::STATE_ONLINE &&
-							 (m_aInputData[KrxSlot].m_PlayerFlags & PLAYERFLAG_PLAYING) && !GameClient()->m_Snap.m_SpecInfo.m_Active &&
+				const bool KrxCanBrake = g_Config.m_KrxQuickStop && pRehookCharacter && Client()->State() == IClient::STATE_ONLINE &&
+							 (m_aInputData[KrxSlot].m_PlayerFlags & PLAYERFLAG_PLAYING) && !OpenKrx::IsAvoidSpectator(GameClient(), KrxClientId) &&
 							 !OpenKrx::IsKrxCharacterFrozen(GameClient(), KrxClientId);
 				OpenKrx::CQuickStop QuickStop{GameClient()->m_PredictedChar.m_Vel.x, KrxCanBrake && (!g_Config.m_KrxQuickStopGrounded || KrxGrounded)};
 				const auto BeforeCombat = KrxInput;
+				const bool BrakeFromIdle = QuickStop.m_Pending && BeforeCombat.m_Direction == 0;
 				const bool Pvp = Nrx && (g_Config.m_NullJuke || g_Config.m_NullHookFlicker ||
 					g_Config.m_NullAnchorHook || GameClient()->m_GodMode.NrxDefenseEnabled()) &&
 					!GameClient()->m_Tas.Active() && !g_Config.m_KrxLoadReplay && !g_Config.m_KrxRecordReplay &&
@@ -727,6 +939,7 @@ int CControls::SnapInput(int *pData)
 				KrxInput = GameClient()->m_Avoid.AdjustInput(GameClient(), KrxInput, KrxClientId,
 					m_aMousePos[KrxSlot], m_aPhysicalHook[KrxSlot] != 0, QuickStop, CombatChanged ? &BeforeCombat : nullptr);
 				AfterAvoid = KrxInput;
+				const auto TraceAvoid = KrxInput;
 				if(Pvp && (Proposed.m_Direction != KrxInput.m_Direction || Proposed.m_Hook != KrxInput.m_Hook ||
 					Proposed.m_Jump != KrxInput.m_Jump || !SharesAim(Proposed, KrxInput)))
 					GameClient()->m_NullCombat.ClearNrxMotion();
@@ -735,6 +948,9 @@ int CControls::SnapInput(int *pData)
 					KrxInput = GameClient()->m_PilotBot.AdjustInput(GameClient(), KrxInput, KrxClientId);
 					KrxInput = GameClient()->m_ClassicAvoid.AdjustInput(GameClient(), KrxInput, KrxClientId);
 				}
+				if(Jump.m_Held && BeforeCombat.m_Jump && !KrxInput.m_Jump)
+					Jump.m_Suppressed = true;
+				GameClient()->m_Fent.Update();
 				// The coordinator runs Avoid before the main aimbot. AutoDrag above
 				// has already selected and checked its own Avoid snapshot.
 				// Preserve that order before fake aim and the later Rocket Save pass.
@@ -749,7 +965,16 @@ int CControls::SnapInput(int *pData)
 				GameClient()->m_KrxMisc.AfterAvoid(GameClient());
 				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.AutoJumpSave(GameClient(), m_aInputData[KrxSlot]);
 				m_aInputData[KrxSlot] = GameClient()->m_MediumBots.Balance(GameClient(), m_aInputData[KrxSlot]);
-				m_aKrxInput[0].ApplyLate(m_aInputData[KrxSlot], g_Config.m_KrxPixelWalk, QuickStop);
+				// Do not turn the planner's retained brake into a held walk key.
+				// A changed direction (including a deliberate coast) stays with the planner.
+				const bool RetainedBrake = BrakeFromIdle && !QuickStop.m_Pending &&
+					TraceAvoid.m_Direction == m_aInputData[KrxSlot].m_Direction &&
+					((QuickStop.m_VelocityX > 1.0f && TraceAvoid.m_Direction == -1) ||
+						(QuickStop.m_VelocityX < -1.0f && TraceAvoid.m_Direction == 1));
+				if(g_Config.m_KrxPixelWalk && RetainedBrake)
+					m_aKrxInput[0].m_PixelWalkLatch = false;
+				else
+					m_aKrxInput[0].ApplyLate(m_aInputData[KrxSlot], g_Config.m_KrxPixelWalk, QuickStop);
 
 				m_aInputData[KrxSlot] = GameClient()->m_RescueBots.AdjustAutoUnfreeze(GameClient(), m_aInputData[KrxSlot], KrxClientId);
 			}
@@ -763,7 +988,9 @@ int CControls::SnapInput(int *pData)
 			// packet change detection, so a rescue shot cannot be dropped.
 			bool RocketBusy = false;
 			m_aInputData[g_Config.m_ClDummy] = GameClient()->m_RocketSave.AdjustInput(
-				GameClient(), m_aInputData[g_Config.m_ClDummy], GameClient()->m_aLocalIds[g_Config.m_ClDummy], m_PhysicalJump && !m_ManualJumpConsumed, &RocketBusy);
+				GameClient(), m_aInputData[g_Config.m_ClDummy], GameClient()->m_aLocalIds[g_Config.m_ClDummy], Jump.m_Held && Jump.m_Suppressed && !Jump.m_Consumed, &RocketBusy, &ReturnWeapon);
+			if(ReturnWeapon && !GameClient()->m_Tas.Active())
+				KrxInput.m_WantedWeapon = 0;
 			AutomaticShot = Nrx && RocketBusy && CountInput(BeforeRocket.m_Fire, KrxInput.m_Fire).m_Presses;
 			// A shot-first rescue only withholds Hook for this packet. A key
 			// release before the next tick must still cancel the launch.
@@ -781,7 +1008,7 @@ int CControls::SnapInput(int *pData)
 				const bool Launch = KrxInput.m_Hook && !Established;
 				// Auto Rehook supplies a button press, leaving its aim to NRX.
 				const int ExpectedHook = RehookStarted ? 1 : ManualInput.m_Hook;
-				const bool Reserved = (RocketBusy && Launch) || PlannerHook || ManualInput.m_TargetX != BeforeRocket.m_TargetX ||
+				const bool Reserved = ReturnWeapon != 0 || (RocketBusy && Launch) || PlannerHook || ManualInput.m_TargetX != BeforeRocket.m_TargetX ||
 					ManualInput.m_TargetY != BeforeRocket.m_TargetY || ExpectedHook != BeforeRocket.m_Hook ||
 					ManualInput.m_WantedWeapon != BeforeRocket.m_WantedWeapon || !SharesAim(BeforeRocket, KrxInput) ||
 					GameClient()->m_RocketSave.OwnsPendingFire(KrxInput.m_Fire, KrxClientId, KrxSlot);
@@ -855,10 +1082,10 @@ int CControls::SnapInput(int *pData)
 		// One real key press permits one jump. If Avoid later releases Jump,
 		// holding the key must not create another air jump automatically.
 		if(m_PhysicalJump && m_aInputData[g_Config.m_ClDummy].m_Jump)
-			m_ManualJumpConsumed = true;
+			Jump.m_Consumed = true;
 
 		// check if we need to send input
-		Send = Send || (OpenKrx::KrxProfileActive() ? (g_Config.m_KrxFakeAim && g_Config.m_KrxFakeAimSendAlways) : NullFakeAimSend);
+		Send = Send || ReturnWeapon != 0 || (OpenKrx::KrxProfileActive() ? ((Standalone || g_Config.m_KrxFakeAim) && g_Config.m_KrxFakeAimSendAlways) : NullFakeAimSend);
 		if(OpenKrx::NrxProfileActive() && GameClient()->m_NullAimbot.Target() >= 0)
 			Send = Send || m_aInputData[g_Config.m_ClDummy].m_TargetX != m_aLastData[g_Config.m_ClDummy].m_TargetX ||
 				m_aInputData[g_Config.m_ClDummy].m_TargetY != m_aLastData[g_Config.m_ClDummy].m_TargetY;
@@ -869,15 +1096,21 @@ int CControls::SnapInput(int *pData)
 		Send = Send || m_aInputData[g_Config.m_ClDummy].m_WantedWeapon != m_aLastData[g_Config.m_ClDummy].m_WantedWeapon;
 		Send = Send || m_aInputData[g_Config.m_ClDummy].m_NextWeapon != m_aLastData[g_Config.m_ClDummy].m_NextWeapon;
 		Send = Send || m_aInputData[g_Config.m_ClDummy].m_PrevWeapon != m_aLastData[g_Config.m_ClDummy].m_PrevWeapon;
-		Send = Send || time_get() > m_LastSendTime + time_freq() / 25; // send at least 25 Hz
+		// Use prediction ticks rather than wall time: frame jitter must not skip the second tick.
+		const int LastTick = m_aLastSendTick[Slot];
+		const int Tick = Client()->PredGameTick(Slot);
+		Send = Send || LastTick < 0 || Tick < LastTick || Tick - LastTick >= 2;
+		Send = Send || ((m_aInputData[Slot].m_Fire & 1) &&
+			(m_aInputData[Slot].m_TargetX != m_aLastData[Slot].m_TargetX ||
+				m_aInputData[Slot].m_TargetY != m_aLastData[Slot].m_TargetY));
 		Send = Send || (GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_NINJA && (m_aInputData[g_Config.m_ClDummy].m_Direction || m_aInputData[g_Config.m_ClDummy].m_Jump || m_aInputData[g_Config.m_ClDummy].m_Hook));
 	}
 
-	// GoodCrack 23e670 -> 2f7750: TAS update precedes final packet copy.
-	if(OpenKrx::KrxProfileActive())
-		GameClient()->m_Fent.Update();
-	const bool TasRecording = GameClient()->m_Tas.ProcessInput();
-	if(TasRecording)
+	// Retain the pre-editor packet for input deltas and shot backups.
+	const auto Previous = m_aLastData[Slot];
+	auto &Packet = m_aLastData[Slot];
+	Packet = m_aInputData[Slot];
+	if(OpenKrx::KrxProfileActive() && GameClient()->m_Tas.ProcessInput())
 	{
 		const auto NetworkInput = GameClient()->m_Tas.NetworkInput();
 		mem_copy(pData, &NetworkInput, sizeof(NetworkInput));
@@ -886,12 +1119,8 @@ int CControls::SnapInput(int *pData)
 
 	// Scoped restoration returns the controls to manual input after this packet.
 	// Keep an automatic hold for the visual tick, until the next input or key edge.
-	const int Slot = g_Config.m_ClDummy;
 	const auto &Live = m_aInputData[Slot];
-	auto &Packet = m_aLastData[Slot];
-	const auto Previous = Packet;
-	Packet = Live;
-	if((AutomaticShot || Backup.m_Slot == Slot) && (PlayerFlags & PLAYERFLAG_PLAYING) &&
+	if(!ReturnWeapon && (AutomaticShot || Backup.m_Slot == Slot) && (PlayerFlags & PLAYERFLAG_PLAYING) &&
 		!m_aPhysicalFire[Slot] && GameClient()->m_Snap.m_pLocalCharacter && !GameClient()->m_Snap.m_SpecInfo.m_Active &&
 		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() &&
 		!GameClient()->m_Tas.Active() && !g_Config.m_KrxRecordReplay && !g_Config.m_KrxLoadReplay &&
@@ -931,9 +1160,13 @@ int CControls::SnapInput(int *pData)
 	if(!Send)
 		return 0;
 
-	m_LastSendTime = time_get();
-	GameClient()->m_NullCombat.ConfirmAnchorThrow(Packet, Slot);
-	mem_copy(pData, &Packet, sizeof(Packet));
+	m_aLastSendTick[Slot] = Client()->PredGameTick(Slot);
+	m_LastMenuSendTime = time_get();
+	auto Output = Packet;
+	if(ReturnWeapon)
+		Output.m_WantedWeapon = ReturnWeapon;
+	GameClient()->m_NullCombat.ConfirmAnchorThrow(Output, Slot);
+	mem_copy(pData, &Output, sizeof(Output));
 	return sizeof(Packet);
 }
 
@@ -965,6 +1198,7 @@ void CControls::OnRender()
 				if(OpenKrx::NullProfileActive() || OpenKrx::NrxProfileActive())
 					GameClient()->m_NullCombat.ManualWeapon(Client()->PredGameTick(g_Config.m_ClDummy));
 				m_ShotBackup = {};
+				GameClient()->m_RocketSave.CancelWeaponRestore();
 				m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = Weapon + 1;
 			}
 		}
@@ -1005,7 +1239,7 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 	}
 
 	float Factor = 1.0f;
-	if(g_Config.m_ClDyncam && g_Config.m_ClDyncamMousesens)
+	if(GameClient()->m_Camera.DyncamEnabled() && g_Config.m_ClDyncamMousesens)
 	{
 		Factor = g_Config.m_ClDyncamMousesens / 100.0f;
 	}
@@ -1062,15 +1296,15 @@ void CControls::ClampMousePos()
 
 float CControls::GetMinMouseDistance() const
 {
-	return g_Config.m_ClDyncam ? g_Config.m_ClDyncamMinDistance : g_Config.m_ClMouseMinDistance;
+	return GameClient()->m_Camera.DyncamEnabled() ? g_Config.m_ClDyncamMinDistance : g_Config.m_ClMouseMinDistance;
 }
 
 float CControls::GetMaxMouseDistance() const
 {
 	float CameraMaxDistance = 200.0f;
 	// 2ba5ba: multiply by float .01 before the camera-distance division.
-	float FollowFactor = (g_Config.m_ClDyncam ? g_Config.m_ClDyncamFollowFactor : g_Config.m_ClMouseFollowfactor) * 0.01f;
-	float DeadZone = g_Config.m_ClDyncam ? g_Config.m_ClDyncamDeadzone : g_Config.m_ClMouseDeadzone;
-	float MaxDistance = g_Config.m_ClDyncam ? g_Config.m_ClDyncamMaxDistance : g_Config.m_ClMouseMaxDistance;
+	float FollowFactor = (GameClient()->m_Camera.DyncamEnabled() ? g_Config.m_ClDyncamFollowFactor : g_Config.m_ClMouseFollowfactor) * 0.01f;
+	float DeadZone = GameClient()->m_Camera.DyncamEnabled() ? g_Config.m_ClDyncamDeadzone : g_Config.m_ClMouseDeadzone;
+	float MaxDistance = GameClient()->m_Camera.DyncamEnabled() ? g_Config.m_ClDyncamMaxDistance : g_Config.m_ClMouseMaxDistance;
 	return std::min(FollowFactor != 0.0f ? CameraMaxDistance / FollowFactor + DeadZone : MaxDistance, MaxDistance);
 }

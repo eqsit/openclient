@@ -49,7 +49,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 		if(DoButton_CheckBox(&Value, Localize(pText), Value, &Row))
 			Value ^= 1;
 		if(pTip)
-			Ui()->DoToolTip(&Value, &Row, Localize(pTip));
+			Ui()->DoToolTip(&Value, &Row, Localize(pTip), 340.0f);
 	};
 	const auto Slider = [&](CUIRect &Body, int &Value, const char *pText, int Min, int Max, const char *pTip = nullptr, bool Indent = false) {
 		CUIRect Row;
@@ -60,7 +60,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 		Ui()->DoScrollbarOption(&Value, &Value, &Row, Localize(pText), Min, Max,
 			&CUi::ms_LogarithmicScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 		if(pTip)
-			Ui()->DoToolTip(&Value, &Row, Localize(pTip));
+			Ui()->DoToolTip(&Value, &Row, Localize(pTip), 340.0f);
 	};
 	CUIRect Body, Header, Row;
 	if(Card(Left, g_Config.m_AvoidAfkProtection ? 155.0f : 135.0f, "Main", Body, &Header))
@@ -82,13 +82,13 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			if(g_Config.m_AvoidFreeze)
 				g_Config.m_AvoidAgentType = 2;
 		}
-		Ui()->DoToolTip(&s_EnableButton, &Row, Localize("Enable blatant gores bot"));
+		Ui()->DoToolTip(&s_EnableButton, &Row, Localize("Enable blatant gores bot"), 340.0f);
 		Body.HSplitTop(5.0f, nullptr, &Body);
 		Check(Body, g_Config.m_AvoidPlayerPrediction, "Player Prediction", "Different from settings player prediction - this completely removes all characters");
 		Check(Body, g_Config.m_AvoidNsif, "NSIF", "Uses last best known input if No Safe Input is Found");
 		Check(Body, g_Config.m_AvoidAfkProtection, "Afk protection", "Disables your bot in x seconds. Doesn't work if you are gonna freeze before x seconds passes.");
 		if(g_Config.m_AvoidAfkProtection)
-			Slider(Body, g_Config.m_AvoidAfkTime, "Seconds", 5, 300, nullptr, true);
+			Slider(Body, g_Config.m_AvoidAfkTime, "Seconds", 1, 300, nullptr, true);
 	}
 	if(Card(Left, g_Config.m_AvoidTrackPoints ? 165.0f : 145.0f, "Settings", Body))
 	{
@@ -152,11 +152,10 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			Check(Body, g_Config.m_AvoidAimAssistAimbot, "Aim assist", "Considers longest lived aim direction closest to mouse");
 		}
 	}
-	if(Card(Right, 105.0f, "Visuals", Body))
+	if(Card(Right, 85.0f, "Visuals", Body))
 	{
 		Check(Body, g_Config.m_AvoidDrawTrackPoint, "Track point", "Shows visuals for trackpoint");
 		Check(Body, g_Config.m_AvoidDrawAimbot, "Aimbot", "Shows visuals for aimbot");
-		Check(Body, g_Config.m_AvoidDrawPath, "Path", "Shows visuals for path");
 	}
 	if(OpenKrx::NrxProfileActive())
 	{

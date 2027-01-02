@@ -38,6 +38,11 @@ namespace OpenKrx
 		return vResults;
 	}
 
+	CBlatantPlan IBlatantSimulation::Continuation(const CNetObj_PlayerInput &Input, int CheckTicks, std::optional<vec2> Anchor) const
+	{
+		return CBlatantPlanner::Greedy(*this, Input, CheckTicks, Anchor);
+	}
+
 	CBlatantPlanner::CActionGroups CBlatantPlanner::ActionGroups(int Direction, bool Hook)
 	{
 		// 0x1402d2a90: sentinel-separated groups, not a Cartesian product sorted later.
@@ -372,7 +377,7 @@ namespace OpenKrx
 		auto Candidate = Input;
 		AimAt(Candidate, *Point, World.Position());
 		if(!m_Settings.m_SafeTracking || m_Settings.m_Unfreeze ||
-			Greedy(World, Candidate, m_Settings.m_CheckTicks, Point).m_Life == CBlatantPlan::SAFE)
+			World.Continuation(Candidate, m_Settings.m_CheckTicks, Point).m_Life == CBlatantPlan::SAFE)
 		{
 			m_TrackPoint = Point;
 			Input = Candidate;
@@ -426,7 +431,7 @@ namespace OpenKrx
 			AimAt(Input, *m_TrackPoint, World.Position());
 
 		// Ultimate 0x14032d600: evaluate the greedy guard before the held input.
-		auto Guard = Greedy(World, Input, m_Settings.m_CheckTicks, m_TrackPoint);
+		auto Guard = World.Continuation(Input, m_Settings.m_CheckTicks, m_TrackPoint);
 		m_Diagnostic.m_GreedyLife = Guard.m_Life;
 		m_Diagnostic.m_ConstantLife = ConstantLife(World, Input, m_Settings.m_KickInTicks);
 		if(m_Diagnostic.m_ConstantLife == CBlatantPlan::SAFE)
@@ -457,7 +462,7 @@ namespace OpenKrx
 				{
 					if(Tick > 0)
 					{
-						const auto Plan = Greedy(*pUnfreeze, Input, m_Settings.m_CheckTicks, m_TrackPoint);
+						const auto Plan = pUnfreeze->Continuation(Input, m_Settings.m_CheckTicks, m_TrackPoint);
 						if(Plan.m_Life == CBlatantPlan::SAFE && !Plan.m_vInputs.empty())
 						{
 							m_LastDecisionLife = CBlatantPlan::SAFE;
@@ -517,6 +522,16 @@ namespace OpenKrx
 														  "no_safe_no_tail";
 			return std::nullopt;
 		}
+		// NSIF reuses movement, not old fire edges or weapon selections. Probe
+		// the same live counters we will return, including across wraparound.
+		for(auto &Step : m_vLastPlan)
+		{
+			Step.m_PlayerFlags = Input.m_PlayerFlags;
+			Step.m_Fire = Input.m_Fire;
+			Step.m_WantedWeapon = Input.m_WantedWeapon;
+			Step.m_NextWeapon = Input.m_NextWeapon;
+			Step.m_PrevWeapon = Input.m_PrevWeapon;
+		}
 		const std::vector<CNetObj_PlayerInput> vTail(m_vLastPlan.begin() + 1, m_vLastPlan.end());
 		m_Diagnostic.m_TailLength = (int)vTail.size();
 		m_Diagnostic.m_TailLife = SequenceLife(World, vTail);
@@ -541,12 +556,6 @@ namespace OpenKrx
 		}
 		m_Diagnostic.m_pReason = "no_safe_tail_failed";
 		return std::nullopt;
-	}
-
-	void CBlatantPlanner::SynchronizeFireCounter(int Fire)
-	{
-		for(auto &Input : m_vLastPlan)
-			Input.m_Fire = Fire;
 	}
 
 	void CBlatantPlanner::Reset()

@@ -4,21 +4,18 @@
 
 #include <engine/engine.h>
 #include <engine/shared/config.h>
-#include <engine/shared/jobs.h>
 
 #include <game/client/gameclient.h>
 #include <game/client/krx/flow_field.h>
 #include <game/client/krx/msvc_sort.h>
+#include <game/client/krx/parallel_prediction.h>
 #include <game/client/prediction/entities/character.h>
 #include <game/collision.h>
 #include <game/mapitems.h>
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
-#include <future>
-#include <thread>
 
 namespace OpenKrx
 {
@@ -97,52 +94,6 @@ void BiasedJump(std::mt19937 &Random, CNetObj_PlayerInput &Input, float Dy)
 	else
 		Input.m_Jump = 0;
 }
-
-class CPopulationJob final : public IJob
-{
-	const CMovementSequenceSearch::CContext &m_Context;
-	const CNetObj_PlayerInput &m_Base;
-	std::vector<CMovementSequenceSearch::CCandidate> &m_vPopulation;
-	int m_Begin, m_End, m_Depth;
-	std::promise<void> m_Completed;
-	std::atomic<bool> m_Claimed{false};
-	void Run() override { RunInline(); }
-
-public:
-	CPopulationJob(const CMovementSequenceSearch::CContext &Context, const CNetObj_PlayerInput &Base, std::vector<CMovementSequenceSearch::CCandidate> &vPopulation, int Begin, int End, int Depth) :
-		m_Context(Context), m_Base(Base), m_vPopulation(vPopulation), m_Begin(Begin), m_End(End), m_Depth(Depth)
-	{
-		Abortable(false);
-	}
-	std::future<void> Result() { return m_Completed.get_future(); }
-	void RunInline()
-	{
-		if(m_Claimed.exchange(true, std::memory_order_acq_rel))
-			return;
-		{
-			// The caller waits before changing the source map. The worker
-			// detaches any layer it needs to write.
-			auto pCollision = m_Context.m_pWorld->Collision()->CreateSynchronousPredictionCopy();
-			CGameWorld Source;
-			Source.CopyWorldIsolated(m_Context.m_pWorld);
-			Source.RebindCollision(pCollision.get());
-			auto Context = m_Context;
-			Context.m_pWorld = &Source;
-			const auto *pLocal = Source.GetCharacterById(Context.m_Id);
-			std::random_device Seed;
-			for(int Index = m_Begin; Index < m_End; ++Index)
-			{
-				std::mt19937 Random(Seed());
-				auto &Candidate = m_vPopulation[Index];
-				Candidate.m_vInputs = m_Context.m_Edge ?
-					CMovementSequenceSearch::GenerateEdge(Random, m_Base, pLocal->m_Pos, pLocal->Core()->m_Vel, m_Context.m_Target, m_Depth) :
-					CMovementSequenceSearch::GeneratePilot(Random, m_Base, m_Context, pLocal->m_Pos, pLocal->Core()->m_Vel, m_Depth, (float)Index < (float)m_vPopulation.size() * 0.5f);
-				Candidate.m_Score = CMovementSequenceSearch::Evaluate(Context, Candidate.m_vInputs);
-			}
-		}
-		m_Completed.set_value();
-	}
-};
 }
 
 uint32_t CMovementSequenceSearch::Uniform(std::mt19937 &Random, uint32_t Count)
@@ -160,6 +111,20 @@ float CMovementSequenceSearch::Unit(std::mt19937 &Random)
 	return (float)(Random() >> 8) * 0x1p-24f;
 }
 
+bool CMovementSequenceSearch::UpdateCommands(CNetObj_PlayerInput &Cached, const CNetObj_PlayerInput &Input)
+{
+	// Clearing a counter can wrap it through multiple presses. A different
+	// weapon or shot also invalidates the physics of the remaining steps.
+	const bool Changed = Cached.m_Fire != Input.m_Fire || Cached.m_WantedWeapon != Input.m_WantedWeapon ||
+		Cached.m_NextWeapon != Input.m_NextWeapon || Cached.m_PrevWeapon != Input.m_PrevWeapon;
+	Cached.m_Fire = Input.m_Fire;
+	Cached.m_WantedWeapon = Input.m_WantedWeapon;
+	Cached.m_NextWeapon = Input.m_NextWeapon;
+	Cached.m_PrevWeapon = Input.m_PrevWeapon;
+	Cached.m_PlayerFlags = Input.m_PlayerFlags;
+	return Changed;
+}
+
 std::vector<CNetObj_PlayerInput> CMovementSequenceSearch::GenerateEdge(std::mt19937 &Random, const CNetObj_PlayerInput &Base, vec2 Position, vec2 Velocity, vec2 Target, int Depth)
 {
 	std::vector<CNetObj_PlayerInput> vInputs;
@@ -172,7 +137,7 @@ std::vector<CNetObj_PlayerInput> CMovementSequenceSearch::GenerateEdge(std::mt19
 		if((Tick & 1) == 0)
 			Input.m_Direction = Unit(Random) < 0.5f ? (Direction.x < -0.1f ? -1 : (int)(Direction.x > 0.1f)) : (int)Uniform(Random, 3) - 1;
 		BiasedJump(Random, Input, Direction.y);
-		Input.m_Fire = Input.m_Hook = 0;
+		Input.m_Hook = 0;
 		vInputs.push_back(Input);
 		// Original generator extrapolates velocity by .02 and never simulates
 		// this guide position; physical validation happens in a fresh world.
@@ -210,7 +175,6 @@ std::vector<CNetObj_PlayerInput> CMovementSequenceSearch::GeneratePilot(std::mt1
 			Input.m_TargetX = (int)(std::cos(Angle) * 500.0f);
 			Input.m_TargetY = (int)(std::sin(Angle) * 500.0f);
 		}
-		Input.m_Fire = 0;
 		vInputs.push_back(Input);
 		Position += Velocity * 0.02f;
 	}
@@ -226,12 +190,10 @@ bool CMovementSequenceSearch::Validate(const CContext &Context, const std::vecto
 	for(const auto &Input : vInputs)
 		if(!SafeStep(Copy, Context.m_Id, Input, Context.m_Edge))
 			return false;
-	return true;
+	return !Context.m_Edge || Copy.GetCharacterById(Context.m_Id)->m_FreezeTime <= 0;
 }
 
-namespace
-{
-float ScoreSequence(const CMovementSequenceSearch::CContext &Context, const std::vector<CNetObj_PlayerInput> &vInputs, bool Validate)
+float CMovementSequenceSearch::Score(const CContext &Context, const std::vector<CNetObj_PlayerInput> &vInputs)
 {
 	CGameWorld Copy;
 	Copy.CopyWorldIsolated(Context.m_pWorld);
@@ -241,8 +203,6 @@ float ScoreSequence(const CMovementSequenceSearch::CContext &Context, const std:
 		if(!Step(Copy, Context.m_Id, Input))
 			return -1;
 		const auto *pLocal = Copy.GetCharacterById(Context.m_Id);
-		if(Validate && (pLocal->m_FreezeTime > 0 || (!Context.m_Edge && Copy.Collision()->GetTileIndex(Copy.Collision()->GetPureMapIndex(vec2((int)pLocal->m_Pos.x, (int)pLocal->m_Pos.y))) == TILE_DEATH)))
-			return -1;
 		if(!Context.m_Edge)
 		{
 			if(Context.m_Mode == 1 || (Context.m_Mode == 2 && !Context.m_FollowPath))
@@ -270,40 +230,49 @@ float ScoreSequence(const CMovementSequenceSearch::CContext &Context, const std:
 	const auto *pCell = Context.m_pField ? Context.m_pField->At(pLocal->m_Pos) : nullptr;
 	return (pCell ? pCell->m_Cost : 999999.0f) + Penalty;
 }
-}
-
-float CMovementSequenceSearch::Score(const CContext &Context, const std::vector<CNetObj_PlayerInput> &vInputs)
-{
-	return ScoreSequence(Context, vInputs, false);
-}
 
 float CMovementSequenceSearch::Evaluate(const CContext &Context, const std::vector<CNetObj_PlayerInput> &vInputs)
 {
-	return ScoreSequence(Context, vInputs, true);
+	// Teleports can resolve differently on the scoring pass.
+	return Validate(Context, vInputs) ? Score(Context, vInputs) : -1.0f;
+}
+
+const CMovementSequenceSearch::CCandidate *CMovementSequenceSearch::RecheckTopK(const CContext &Context, const std::vector<CCandidate> &vCandidates, int TopK)
+{
+	const CCandidate *pFirst = nullptr;
+	for(int I = 0; I < TopK && I < (int)vCandidates.size(); ++I)
+	{
+		const auto &Candidate = vCandidates[I];
+		// Finish the entire batch even after finding a usable sequence.
+		if(Validate(Context, Candidate.m_vInputs) && !Candidate.m_vInputs.empty() && !pFirst)
+			pFirst = &Candidate;
+	}
+	return pFirst;
 }
 
 std::vector<CMovementSequenceSearch::CCandidate> CMovementSequenceSearch::Search(const CContext &Context, const CNetObj_PlayerInput &Base, int Population, int Depth, IEngine *pEngine)
 {
-	std::vector<CCandidate> vPopulation(std::max(0, Population));
-	if(!Context.m_pWorld || !const_cast<CGameWorld *>(Context.m_pWorld)->GetCharacterById(Context.m_Id))
+	if(Population <= 0 || Depth <= 0 || !Context.m_pWorld)
 		return {};
-	const bool Parallel = pEngine && pEngine->JobThreadCount() > 0;
-	// Original339360 partitions by the actual pool size, bounded by population.
-	const int Workers = Parallel ? std::min(std::max(1, Population), pEngine->JobThreadCount()) : 1;
-	std::vector<std::shared_ptr<CPopulationJob>> vJobs;
-	std::vector<std::future<void>> vResults;
-	for(int I = 0; I < Workers; ++I)
-	{
-		auto pJob = std::make_shared<CPopulationJob>(Context, Base, vPopulation, I * (Population / Workers) + std::min(I, Population % Workers), (I + 1) * (Population / Workers) + std::min(I + 1, Population % Workers), Depth);
-		vResults.push_back(pJob->Result());
-		vJobs.push_back(pJob);
-		if(Parallel)
-			pEngine->AddJob(pJob);
-	}
-	for(auto &pJob : vJobs)
-		pJob->RunInline();
-	for(auto &Result : vResults)
-		Result.get();
+	const auto *pLocal = const_cast<CGameWorld *>(Context.m_pWorld)->GetCharacterById(Context.m_Id);
+	if(!pLocal)
+		return {};
+	const vec2 Position = pLocal->m_Pos, Velocity = pLocal->Core()->m_Vel;
+	std::vector<CCandidate> vPopulation(Population);
+	// Validate and Score each clone the same snapshot. Neither processes
+	// network updates or door entities; the map stays read-only until join.
+	RunPredictionRanges(pEngine, Population, [&](int Begin, int End) {
+		std::random_device Seed;
+		for(int Index = Begin; Index < End; ++Index)
+		{
+			std::mt19937 Random(Seed());
+			auto &Candidate = vPopulation[Index];
+			Candidate.m_vInputs = Context.m_Edge ?
+				GenerateEdge(Random, Base, Position, Velocity, Context.m_Target, Depth) :
+				GeneratePilot(Random, Base, Context, Position, Velocity, Depth, (float)Index < (float)Population * 0.5f);
+			Candidate.m_Score = Evaluate(Context, Candidate.m_vInputs);
+		}
+	});
 	vPopulation.erase(std::remove_if(vPopulation.begin(), vPopulation.end(), [](const auto &Candidate) { return !(Candidate.m_Score >= 0); }), vPopulation.end());
 	MsvcSort(vPopulation.begin(), vPopulation.end(), (ptrdiff_t)vPopulation.size(), [](const auto &A, const auto &B) { return A.m_Score < B.m_Score; });
 	return vPopulation;
@@ -336,17 +305,21 @@ void CPilotBot::OnReset()
 
 CNetObj_PlayerInput CPilotBot::AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId)
 {
+	// A temporary gate may keep a plan, but no other tee or simulation may use it.
+	const int Slot = g_Config.m_ClDummy;
+	const bool Tas = pGameClient->m_Tas.Active();
+	if(m_OwnerSlot != Slot || m_OwnerClientId != ClientId || m_OwnerTas != Tas)
+	{
+		OnReset();
+		m_OwnerSlot = Slot;
+		m_OwnerClientId = ClientId;
+		m_OwnerTas = Tas;
+	}
 	if(g_Config.m_AvoidAgentType != 4 || !g_Config.m_AvoidFreeze)
 		return Input;
 	if(AvoidGate(pGameClient, ClientId, Input) != EAvoidGate::Pass)
 		return Input;
 	const int Mode = g_Config.m_AvoidPilotBotMode;
-	if(m_ClientId != ClientId || m_Slot != g_Config.m_ClDummy)
-	{
-		OnReset();
-		m_ClientId = ClientId;
-		m_Slot = g_Config.m_ClDummy;
-	}
 	if(Mode != m_Mode)
 	{
 		// Switching modes drops the plan but preserves follow progress.
@@ -369,12 +342,18 @@ CNetObj_PlayerInput CPilotBot::AdjustInput(CGameClient *pGameClient, CNetObj_Pla
 		m_CachedInput = pLocal->Core()->m_Input;
 		m_HaveCachedInput = true;
 	}
+	if(CMovementSequenceSearch::UpdateCommands(m_CachedInput, Input))
+	{
+		m_qPlan.clear();
+		m_ReuseTicks = 0;
+	}
 	int TargetId = Mode == 2 ? ClosestPilotTarget(pGameClient, ClientId) : -1;
 	if(TargetId >= 0 && !World.GetCharacterById(TargetId))
 		TargetId = -1;
 	if(m_ReuseTicks > 0 && !m_qPlan.empty())
 	{
 		m_CachedInput = m_qPlan.front();
+		m_CachedInput.m_PlayerFlags = Input.m_PlayerFlags;
 		m_qPlan.pop_front();
 		--m_ReuseTicks;
 		return m_CachedInput;
@@ -386,7 +365,7 @@ CNetObj_PlayerInput CPilotBot::AdjustInput(CGameClient *pGameClient, CNetObj_Pla
 	Context.m_Target = pLocal->m_Pos;
 	Context.m_TargetId = TargetId;
 	if(Mode == 1)
-		Context.m_Target += pGameClient->m_Controls.m_aMousePos[g_Config.m_ClDummy];
+		Context.m_Target += pGameClient->m_Controls.m_aMousePos[Slot];
 	else if(Mode == 2)
 	{
 		auto *pTarget = World.GetCharacterById(Context.m_TargetId);
@@ -411,13 +390,18 @@ CNetObj_PlayerInput CPilotBot::AdjustInput(CGameClient *pGameClient, CNetObj_Pla
 			constexpr float RepathDistance = 192.0f;
 			if(distance(Context.m_Target, m_LastTarget) > RepathDistance)
 				m_PathTarget.reset();
-			if(distance(Context.m_Target, m_PathTarget.value_or(vec2(-1, -1))) > RepathDistance)
+			if((!m_PathTarget && !pGameClient->m_Tas.FlowField().Ready()) ||
+				distance(Context.m_Target, m_PathTarget.value_or(vec2(-1, -1))) > RepathDistance)
+			{
+				// A reversal can select the same coordinates as the old TAS goal.
+				pGameClient->m_Tas.ResetFollowPath();
 				m_PathTarget = Context.m_Target;
+			}
 		}
 		m_LastTarget = Context.m_Target;
 		if(Context.m_FollowPath)
 		{
-			// Near the initial (-1,-1) goal the existing field is reused.
+			// Near the initial (-1,-1) goal only a ready field can be reused.
 			Context.m_pField = m_PathTarget ? pGameClient->m_Tas.FollowPlayerField(*m_PathTarget) : &pGameClient->m_Tas.FlowField();
 			if(!Context.m_pField)
 				return Input;
@@ -425,25 +409,22 @@ CNetObj_PlayerInput CPilotBot::AdjustInput(CGameClient *pGameClient, CNetObj_Pla
 	}
 	if(Mode == 0)
 	{
-		pGameClient->m_Tas.UpdatePathFinding();
-		Context.m_pField = &pGameClient->m_Tas.FlowField();
-		if(!Context.m_pField->Ready())
+		Context.m_pField = pGameClient->m_Tas.PilotField();
+		if(!Context.m_pField)
 			return Input;
 	}
 	auto vPopulation = CMovementSequenceSearch::Search(Context, m_CachedInput, g_Config.m_AvoidPilotBotPopulationSize, g_Config.m_AvoidPilotBotExplorationDepth, pGameClient->KrxEngine());
 	if(vPopulation.empty())
 		return Input;
-	const int TopK = std::min((int)vPopulation.size(), g_Config.m_AvoidPilotBotTopKCandidates);
-	for(int I = 0; I < TopK; ++I)
-		if(CMovementSequenceSearch::Validate(Context, vPopulation[I].m_vInputs))
-		{
-			m_qPlan.assign(vPopulation[I].m_vInputs.begin(), vPopulation[I].m_vInputs.end());
-			m_ReuseTicks = g_Config.m_AvoidPilotBotSequenceLength;
-			m_CachedInput = m_qPlan.front();
-			m_qPlan.pop_front();
-			--m_ReuseTicks;
-			return m_CachedInput;
-		}
+	if(const auto *pBest = CMovementSequenceSearch::RecheckTopK(Context, vPopulation, g_Config.m_AvoidPilotBotTopKCandidates))
+	{
+		m_qPlan.assign(pBest->m_vInputs.begin(), pBest->m_vInputs.end());
+		m_ReuseTicks = g_Config.m_AvoidPilotBotSequenceLength;
+		m_CachedInput = m_qPlan.front();
+		m_qPlan.pop_front();
+		--m_ReuseTicks;
+		return m_CachedInput;
+	}
 	m_CachedInput = vPopulation.front().m_vInputs.front();
 	return m_CachedInput;
 }

@@ -19,6 +19,7 @@ public:
 	const vec2 &GetFrom() const { return m_From; }
 	const int &GetOwner() const { return m_Owner; }
 	const int &GetEvalTick() const { return m_EvalTick; }
+	vec2 BounceDirection() const { return m_Dir; }
 	int GetBounces() const { return m_Bounces; }
 	float GetEnergy() const { return m_Energy; }
 	int GetHitClientId() const { return m_HitClientId; }
@@ -36,6 +37,7 @@ public:
 protected:
 	bool HitCharacter(vec2 From, vec2 To);
 	void DoBounce();
+	void UpdateKrxTeleGun(vec2 Coltile, vec2 To);
 
 private:
 	vec2 m_From;
@@ -48,6 +50,10 @@ private:
 	int m_EvalTick;
 	int m_Owner;
 	bool m_ZeroEnergyBounceInLastTick;
+	vec2 m_TelePos = vec2(0, 0);
+	bool m_WasTele = false;
+	bool m_TeleCancelled = false;
+	bool m_BlueTeleport = false;
 
 	// DDRace
 

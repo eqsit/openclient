@@ -15,10 +15,6 @@ class CKrxMovementPreTas : public CComponent
 	vec2 m_GhostSavedAim = vec2(0, 0);
 	vec2 m_EdgeTarget = vec2(0, 0);
 	int m_EdgeTile = -1;
-	bool m_TunesStarted = false;
-	vec2 m_TunesExplosion = vec2(0, 0);
-	int m_TunesStartTick = 0;
-	int m_TunesEndTick = 0;
 
 public:
 	int Sizeof() const override { return sizeof(*this); }
@@ -28,11 +24,6 @@ public:
 	const CNetObj_PlayerInput &FastInput() const { return m_FastInput; }
 	void AutoEdge(CNetObj_PlayerInput &Input);
 	void GhostMove(CNetObj_PlayerInput &Input);
-	void FindTunes();
-	// Original Items snapshot loop records the first visible network projectile
-	// of any weapon; ProcessEvents records every authoritative explosion.
-	void ObserveProjectile(int StartTick);
-	void ObserveExplosion(vec2 Position, int WorldTick);
 };
 
 #endif

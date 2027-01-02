@@ -71,8 +71,6 @@ private:
 	CTraceSample *m_pTraceObserver = nullptr;
 	// 24dc80 retires an impacted/expired projectile on the following Tick.
 	bool m_KrxAlive = true;
-	bool KrxNearestAirPos(vec2 Pos, vec2 PrevPos, vec2 *pOutPos);
-	bool KrxNearestAirPosPlayer(vec2 PlayerPos, vec2 *pOutPos);
 
 	// DDRace
 

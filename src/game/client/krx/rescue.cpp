@@ -10,6 +10,7 @@
 #include <engine/shared/config.h>
 
 #include <game/client/animstate.h>
+#include <game/client/avoid/avoid.h>
 #include <game/client/avoid/rocket_save.h>
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
@@ -22,7 +23,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <random>
 
 namespace OpenKrx
 {
@@ -241,8 +241,9 @@ namespace OpenKrx
 
 	void CRescueBots::OnReset()
 	{
-		// Pulse counters are process statics; aim/path are component fields.
-		// The native base reset does not clear either set of retained state.
+		ResetTasAim();
+		m_vUnfreezePath.clear();
+		m_vUnfreezeTeePath.clear();
 	}
 
 	CDummyFlyDecision CRescueBots::DummyFlyDecision(vec2 LocalPosition, vec2 DummyPosition,
@@ -409,11 +410,13 @@ namespace OpenKrx
 		return BestNow;
 	}
 
-	CNetObj_PlayerInput CRescueBots::DummyFlyWorld(const CGameWorld &Source, int LocalId, int DummyId, CNetObj_PlayerInput Input, CNetObj_PlayerInput OtherLiveInput, int ActiveDirection, bool AllowHook, bool Kinta, float MouseRadius, CGameClient *pGameClient)
+	CNetObj_PlayerInput CRescueBots::DummyFlyWorld(CGameWorld &Source, int LocalId, int DummyId, CNetObj_PlayerInput Input, CNetObj_PlayerInput OtherLiveInput, int ActiveDirection, bool AllowHook, bool Kinta, float MouseRadius, CGameClient *pGameClient)
 	{
-		auto *pLocal = const_cast<CGameWorld &>(Source).GetCharacterById(LocalId);
-		auto *pDummy = const_cast<CGameWorld &>(Source).GetCharacterById(DummyId);
-		const auto Release = [&] { Input.m_Fire = (OtherLiveInput.m_Fire + 1) & ~1; };
+		auto *pLocal = Source.GetCharacterById(LocalId);
+		auto *pDummy = Source.GetCharacterById(DummyId);
+		// OtherLiveInput is the aim snapshot taken before Dummy Control.
+		// Advance from the connection's actual counter even when Copy is off.
+		const auto Release = [&] { Input.m_Fire = (Input.m_Fire + (Input.m_Fire & 1)) & INPUT_STATE_MASK; };
 		if(!pLocal || !pDummy)
 		{
 			Input.m_Direction = Input.m_Hook = Input.m_WantedWeapon = 0;
@@ -435,9 +438,10 @@ namespace OpenKrx
 		{
 			Input.m_Direction = Input.m_Hook = 0;
 			Input.m_WantedWeapon = 1;
-			Input.m_Fire = (OtherLiveInput.m_Fire + 1) | 1;
+			Input.m_Fire = ((Input.m_Fire + 1) | 1) & INPUT_STATE_MASK;
 			return Input;
 		}
+		const vec2 Position = pLocal->m_Pos;
 		bool HookAimFound = false;
 		const int HookState = pDummy->Core()->m_HookState;
 		if(AllowHook)
@@ -446,7 +450,6 @@ namespace OpenKrx
 			{
 				if(Distance <= HookLength * 1.1f && Distance > 48.0f && HookState == HOOK_IDLE)
 				{
-					CAimbot Aimbot;
 					CAimbotSettings Settings;
 					Settings.m_Enabled = Settings.m_AutoHook = true;
 					Settings.m_Hook = {true, 315, 1, true, g_Config.m_KrxAimbotIgnoreFriendsHook != 0};
@@ -455,13 +458,13 @@ namespace OpenKrx
 					std::optional<vec2> HookAim;
 					if(pGameClient)
 					{
-						// 33bdc0 uses the same collect/select/prune/aim sequence as AutoDrag.
-						// Prune a private copy so the later hammer probe keeps its world.
+						auto &Aimbot = pGameClient->m_Aimbot;
+						const vec2 Mouse = pGameClient->m_Controls.m_aMousePos[g_Config.m_ClDummy];
+						// Selection prunes unrelated tees. The hammer fallback still
+						// needs the main tee even if a different hook target won.
 						CGameWorld HookWorld;
 						HookWorld.CopyWorldIsolated(&Source);
-						Aimbot.SetSettings(Settings);
-						const vec2 Mouse = pGameClient->m_Controls.m_aMousePos[g_Config.m_ClDummy];
-						HookAim = Aimbot.FindDragAim(HookWorld, DummyId, pGameClient, Mouse);
+						HookAim = Aimbot.FindDragAim(HookWorld, DummyId, pGameClient, Mouse, &OtherLiveInput);
 					}
 					else
 					{
@@ -469,6 +472,7 @@ namespace OpenKrx
 						Base.m_Hook = 0;
 						Base.m_PlayerFlags |= PLAYERFLAG_PLAYING;
 						const vec2 Mouse(Base.m_TargetX, Base.m_TargetY);
+						CAimbot Aimbot;
 						const auto Decision = Aimbot.SearchWorld(Source, Base, DummyId, Mouse, Settings, MouseRadius);
 						if(Decision.m_HookTarget >= 0 && Decision.m_Input.m_Hook)
 							HookAim = vec2(Decision.m_Input.m_TargetX, Decision.m_Input.m_TargetY);
@@ -493,7 +497,6 @@ namespace OpenKrx
 			else
 				Input.m_Hook = 0;
 		}
-		const vec2 Position = pLocal->m_Pos;
 		Input.m_Direction = Kinta && pDummy->m_Pos.y >= Position.y - 14 && std::abs(pDummy->m_Pos.x - Position.x) <= 42 &&
 			DummySolidRay(Source.Collision(), Position, Position + vec2(0, -96)) && DummySolidRay(Source.Collision(), Position, Position + vec2(-96, -96)) && DummySolidRay(Source.Collision(), Position, Position + vec2(96, -96)) ? ActiveDirection : 0;
 		if(HookAimFound && Input.m_Hook == 1)
@@ -509,7 +512,7 @@ namespace OpenKrx
 		{
 			Input.m_TargetX = Hammer->m_TargetX;
 			Input.m_TargetY = Hammer->m_TargetY;
-			Input.m_Fire = (OtherLiveInput.m_Fire + 1) | 1;
+			Input.m_Fire = ((Input.m_Fire + 1) | 1) & INPUT_STATE_MASK;
 		}
 		else
 		{
@@ -520,24 +523,49 @@ namespace OpenKrx
 		return Input;
 	}
 
-	bool CRescueBots::CPulse::Release(CNetObj_PlayerInput &Input, int GameTick)
+	bool CRescueBots::CPulse::Owns(int Fire, int ClientId, int Slot) const
 	{
-		if(m_Modulo == 0)
-			return true;
-		if(GameTick % m_Modulo == 0 && (Input.m_Fire & 1))
-		{
-			++Input.m_Fire;
-			m_Modulo = 0;
-			return true;
-		}
-		return false;
+		return m_Modulo > 0 && (Fire & 1) && Fire == m_Fire && ClientId == m_ClientId && Slot == m_Slot;
 	}
 
-	void CRescueBots::CPulse::Press(CNetObj_PlayerInput &Input)
+	bool CRescueBots::OwnsPendingFire(int Fire, int ClientId, int Slot) const
 	{
-		++Input.m_Fire;
-		static std::mt19937 s_Generator(std::random_device{}());
-		m_Modulo = std::uniform_int_distribution<int>(1, 5)(s_Generator);
+		return m_AledPulse.Owns(Fire, ClientId, Slot) || m_UnfreezePulse.Owns(Fire, ClientId, Slot);
+	}
+
+	void CRescueBots::ReleaseOwnedInput(CNetObj_PlayerInput &Input, int ClientId, int Slot, bool PhysicalFire, bool)
+	{
+		if(!PhysicalFire && OwnsPendingFire(Input.m_Fire, ClientId, Slot))
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		ResetTasAim();
+	}
+
+	bool CRescueBots::CPulse::Release(CNetObj_PlayerInput &Input, int GameTick, int ClientId, int Slot, bool PhysicalFire)
+	{
+		if(!PhysicalFire && Owns(Input.m_Fire, ClientId, Slot))
+		{
+			if(GameTick % m_Modulo != 0)
+				return false;
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		}
+		*this = {};
+		return true;
+	}
+
+	void CRescueBots::CPulse::Press(CNetObj_PlayerInput &Input, int ClientId, int Slot)
+	{
+		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		// 3139d0 can issue both edges on one tick. An even counter is
+		// already released and must not consume a later manual press.
+		if(!(Input.m_Fire & 1))
+		{
+			*this = {};
+			return;
+		}
+		m_Fire = Input.m_Fire;
+		m_ClientId = ClientId;
+		m_Slot = Slot;
+		m_Modulo = RandomReleaseModulo();
 	}
 
 	CRescueBots::CBeamResult CRescueBots::ProbeBeam(const CGameWorld &Source, int ClientId,
@@ -738,16 +766,23 @@ namespace OpenKrx
 
 	CNetObj_PlayerInput CRescueBots::AdjustAutoUnfreeze(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId)
 	{
-		if(!g_Config.m_KrxUnfreezeBotAdvanced)
-		{
-			g_Config.m_KrxUnfreezeBotCurDirTicks = 21;
-			g_Config.m_KrxUnfreezeBotTicks = 35;
-			g_Config.m_KrxUnfreezeBotPoints = 50;
-			g_Config.m_KrxUnfreezeBotMostBounces = 0;
-			g_Config.m_KrxUnfreezeBotFov = 315;
-			g_Config.m_KrxUnfreezeBotSilent = 1;
-		}
+		// Basic mode uses its preset without overwriting the advanced controls.
+		const bool Custom = g_Config.m_KrxUnfreezeBotAdvanced != 0;
+		const int CurDirTicks = Custom ? g_Config.m_KrxUnfreezeBotCurDirTicks : 21;
+		const int Ticks = Custom ? g_Config.m_KrxUnfreezeBotTicks : 35;
+		const int Points = Custom ? g_Config.m_KrxUnfreezeBotPoints : 50;
+		const int Fov = Custom ? g_Config.m_KrxUnfreezeBotFov : 315;
+		const int Silent = Custom ? g_Config.m_KrxUnfreezeBotSilent : 1;
 		const int Slot = g_Config.m_ClDummy;
+		const bool PhysicalFire = pGameClient->m_Controls.m_aPhysicalFire[Slot];
+		const bool HasPress = CountInput(pGameClient->m_Controls.m_aLastData[Slot].m_Fire, Input.m_Fire).m_Presses != 0;
+		// Never replay a retained editor angle onto a new shot or another tee.
+		if(!g_Config.m_KrxUnfreezeBot || PhysicalFire || HasPress ||
+			(m_UnfreezePulse.m_Modulo && !m_UnfreezePulse.Owns(Input.m_Fire, ClientId, Slot)))
+		{
+			m_LastUnfreezeAim = {};
+			m_UnfreezeAimReleased = true;
+		}
 		// 326690 restores its retained aim while a TAS world is active, until
 		// that world's core input confirms the automatic fire press.
 		if(pGameClient->m_Tas.Active() && m_LastUnfreezeAim != vec2(0, 0))
@@ -759,19 +794,21 @@ namespace OpenKrx
 				m_UnfreezeAimReleased = true;
 			}
 			if(!m_UnfreezeAimReleased)
-				Aim(pGameClient, Input, m_LastUnfreezeAim, g_Config.m_KrxUnfreezeBotSilent != 0);
+				Aim(pGameClient, Input, m_LastUnfreezeAim, Silent != 0);
 		}
-		if(!m_UnfreezePulse.Release(Input, pGameClient->KrxGameWorld().GameTick()))
+		if(!m_UnfreezePulse.Release(Input, pGameClient->KrxGameWorld().GameTick(), ClientId, Slot, PhysicalFire))
 			return Input;
-		if(!g_Config.m_KrxUnfreezeBot || (Input.m_Fire & 1) || !Playing(pGameClient, Input, ClientId))
+		if(PhysicalFire || HasPress)
+			return Input;
+		CCharacter *pAuthoritative = pGameClient->KrxGameWorld().GetCharacterById(ClientId);
+		if(!g_Config.m_KrxUnfreezeBot || (Input.m_Fire & 1) || !Playing(pGameClient, Input, ClientId) ||
+			IsAvoidSpectator(pGameClient, ClientId) || !pAuthoritative || pAuthoritative->DiagnosticReloadTimer() > 0)
 		{
 			m_LastUnfreezeAim = vec2(0, 0);
 			m_UnfreezeAimReleased = true;
 			return Input;
 		}
-		CCharacter *pAuthoritative = pGameClient->KrxGameWorld().GetCharacterById(ClientId);
-		if(!pAuthoritative || pAuthoritative->DiagnosticReloadTimer() > 0 ||
-			IsKrxCharacterFrozen(pGameClient, ClientId) || !pAuthoritative->GetWeaponGot(WEAPON_LASER))
+		if(IsKrxCharacterFrozen(pGameClient, ClientId) || !pAuthoritative->GetWeaponGot(WEAPON_LASER))
 			return Input;
 		const CGameWorld &Source = pGameClient->KrxPredictedWorld();
 		if(!const_cast<CGameWorld &>(Source).GetCharacterById(ClientId))
@@ -779,7 +816,8 @@ namespace OpenKrx
 		CNetObj_PlayerInput ProbeInput = MouseInput(pGameClient, Input);
 		if(Life(Source, ClientId, ProbeInput, 3) > 2)
 			return Input;
-		// cc190 prepares the weapon globally but probes its already-copied input.
+		// A repeated laser request still takes precedence over a pending return.
+		pGameClient->m_RocketSave.CancelWeaponRestore();
 		Input.m_WantedWeapon = WEAPON_LASER + 1;
 		CGameWorld Advanced;
 		Advanced.CopyWorldIsolated(&Source);
@@ -792,17 +830,17 @@ namespace OpenKrx
 				delete pCharacter;
 		Tick(Advanced, ClientId, ProbeInput);
 		Tick(Advanced, ClientId, ProbeInput);
-		if(ProbeBeam(Advanced, ClientId, ProbeInput, g_Config.m_KrxUnfreezeBotCurDirTicks, true, pGameClient).m_Found)
+		if(ProbeBeam(Advanced, ClientId, ProbeInput, CurDirTicks, true, pGameClient).m_Found)
 			return Input;
 		const float Radius = pGameClient->m_Controls.GetMaxMouseDistance();
 		const vec2 Mouse = pGameClient->m_Controls.m_aMousePos[Slot];
-		auto Result = ProbeBeam(Source, ClientId, ProbeInput, g_Config.m_KrxUnfreezeBotCurDirTicks, true, pGameClient);
+		auto Result = ProbeBeam(Source, ClientId, ProbeInput, CurDirTicks, true, pGameClient);
 		// Keep the exact integer ray that passed the direct probe. Scaling it
 		// to the mouse radius a second time can move the endpoint past a corner.
 		const bool Direct = Result.m_Found;
 		if(!Direct)
-			Result = SearchUnfreezeWorld(Source, ClientId, ProbeInput, Mouse, g_Config.m_KrxUnfreezeBotTicks,
-				g_Config.m_KrxUnfreezeBotPoints, (float)g_Config.m_KrxUnfreezeBotFov,
+			Result = SearchUnfreezeWorld(Source, ClientId, ProbeInput, Mouse, Ticks,
+				Points, (float)Fov,
 				g_Config.m_KrxUnfreezeBotMostBounces, Radius, pGameClient);
 		if(!Result.m_Found)
 			return Input;
@@ -810,12 +848,12 @@ namespace OpenKrx
 		CNetObj_PlayerInput PathInput = ProbeInput;
 		PathInput.m_TargetX = (int)m_LastUnfreezeAim.x;
 		PathInput.m_TargetY = (int)m_LastUnfreezeAim.y;
-		auto Path = ProbeBeam(Source, ClientId, PathInput, g_Config.m_KrxUnfreezeBotTicks, true, pGameClient, true);
+		auto Path = ProbeBeam(Source, ClientId, PathInput, Ticks, true, pGameClient, true);
 		m_vUnfreezePath = std::move(Path.m_vPath);
 		m_vUnfreezeTeePath = std::move(Path.m_vTeePath);
 		m_UnfreezeAimReleased = false;
-		Aim(pGameClient, Input, m_LastUnfreezeAim, g_Config.m_KrxUnfreezeBotSilent);
-		m_UnfreezePulse.Press(Input);
+		Aim(pGameClient, Input, m_LastUnfreezeAim, Silent);
+		m_UnfreezePulse.Press(Input, ClientId, Slot);
 		return Input;
 	}
 
@@ -833,7 +871,7 @@ namespace OpenKrx
 		vec2 From = m_vUnfreezeTeePath.front();
 		for(const vec2 To : m_vUnfreezePath)
 		{
-			if(distance(From, To) > 0)
+			if(distance(From, To) >= 1.0f)
 			{
 				// 30fff0's centered thick quad uses width scaled by camera zoom.
 				const vec2 Offset = normalize(vec2(To.y - From.y, From.x - To.x)) * (1.5f * Camera.m_Zoom);
@@ -915,7 +953,10 @@ namespace OpenKrx
 	CNetObj_PlayerInput CRescueBots::AdjustAutoAled(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId)
 	{
 		const int Slot = g_Config.m_ClDummy;
-		if(!m_AledPulse.Release(Input, pGameClient->KrxGameWorld().GameTick()))
+		const bool PhysicalFire = pGameClient->m_Controls.m_aPhysicalFire[Slot];
+		if(!m_AledPulse.Release(Input, pGameClient->KrxGameWorld().GameTick(), ClientId, Slot, PhysicalFire))
+			return Input;
+		if(PhysicalFire || CountInput(pGameClient->m_Controls.m_aLastData[Slot].m_Fire, Input.m_Fire).m_Presses)
 			return Input;
 		if(!g_Config.m_KrxAutoAled || (Input.m_Fire & 1) || !Playing(pGameClient, Input, ClientId))
 			return Input;
@@ -937,18 +978,19 @@ namespace OpenKrx
 		if(!pLocal || !pTarget || pTarget->m_FreezeTime < 1 || pLocal->GetActiveWeapon() != WEAPON_HAMMER || distance(pLocal->m_Pos, pTarget->m_Pos) > 112.0f)
 			return Input;
 		FilterPlayers(Source, ClientId, (float)Source.TuningList()[0].m_HookLength + 56.0f, pGameClient);
-		if(!HasFreezeBetween(Source.Collision(), pLocal->m_Pos, pTarget->m_Pos) || pTarget->Core()->m_DeepFrozen)
+		pTarget = Source.GetCharacterById(TargetId);
+		if(!pTarget || !HasFreezeBetween(Source.Collision(), pLocal->m_Pos, pTarget->m_Pos) || pTarget->Core()->m_DeepFrozen)
 			return Input;
 		const vec2 Mouse = pGameClient->m_Controls.m_aMousePos[Slot];
 		const auto Result = SearchAledWorld(Source, ClientId, TargetId, MouseInput(pGameClient, Input), Mouse, pGameClient->m_Controls.GetMaxMouseDistance());
 		// 3139d0 presses immediately for an existing physical-mouse hit,
 		// then still scans and can press again. Do not collapse both events.
 		if(Result.m_InitialHit)
-			m_AledPulse.Press(Input);
+			m_AledPulse.Press(Input, ClientId, Slot);
 		if(Result.m_SearchedHit)
 		{
 			Aim(pGameClient, Input, CMiscFeatures::QuantizedAim(Result.m_Aim, pGameClient->m_Controls.GetMaxMouseDistance()), true);
-			m_AledPulse.Press(Input);
+			m_AledPulse.Press(Input, ClientId, Slot);
 		}
 		return Input;
 	}

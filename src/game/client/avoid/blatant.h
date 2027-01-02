@@ -45,6 +45,7 @@ namespace OpenKrx
 		// Results stay in candidate order, independently of worker completion order.
 		// Standalone simulations use the sequential default.
 		virtual std::vector<CBlatantPlan> SearchCandidates(const std::vector<CNetObj_PlayerInput> &vInputs, int CheckTicks) const;
+		virtual CBlatantPlan Continuation(const CNetObj_PlayerInput &Input, int CheckTicks, std::optional<vec2> Anchor) const;
 		virtual bool Valid() const = 0;
 		virtual void Tick(const CNetObj_PlayerInput &Input) = 0;
 		// KRX freezes the search when the character is frozen, dead or otherwise
@@ -115,9 +116,6 @@ namespace OpenKrx
 		bool ReleaseAutoDrag(CNetObj_PlayerInput &Input);
 		const CBlatantSettings &Settings() const { return m_Settings; }
 		void Reset();
-		// Fire is a live edge counter, not a replayable movement command. Keep
-		// NSIF from resurrecting an already released manual or automatic press.
-		void SynchronizeFireCounter(int Fire);
 		void SetTracing(bool Enabled) { m_Tracing = Enabled; }
 		const CBlatantDiagnostic &Diagnostic() const { return m_Diagnostic; }
 		std::optional<CNetObj_PlayerInput> Decide(IBlatantSimulation &World, CNetObj_PlayerInput Input, vec2 MouseAim);

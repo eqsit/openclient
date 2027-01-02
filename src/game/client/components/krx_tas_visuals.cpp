@@ -1,8 +1,10 @@
 #include "krx_tas.h"
 
 #include <base/str.h>
+#include <base/time.h>
 
 #include <engine/client.h>
+#include <engine/console.h>
 #include <engine/graphics.h>
 #include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
@@ -71,7 +73,7 @@ namespace OpenKrx
 	{
 		if(!Active())
 			return;
-		const float Intra = IntraTick();
+		m_RenderIntra = IntraTick();
 		auto *pWorld = World();
 		auto *pPreviousWorld = PreviousRenderWorld();
 		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
@@ -83,6 +85,9 @@ namespace OpenKrx
 			auto &Data = GameClient()->m_aClients[Id];
 			Data.m_Predicted = pCurrent->GetCore();
 			Data.m_PrevPredicted = pPrevious ? pPrevious->GetCore() : Data.m_Predicted;
+			// Render copies can outlive both TAS worlds. Never mutate a simulation's hook graph through them.
+			Data.m_Predicted.SetCoreWorld(nullptr, Collision(), nullptr);
+			Data.m_PrevPredicted.SetCoreWorld(nullptr, Collision(), nullptr);
 			Data.m_PrevPredicted.m_Pos = pCurrent->m_PrevPos;
 			Data.m_Predicted.Write(&Data.m_RenderCur);
 			Data.m_PrevPredicted.Write(&Data.m_RenderPrev);
@@ -92,7 +97,7 @@ namespace OpenKrx
 			Data.m_RenderPrev.m_AttackTick = pPrevious ? pPrevious->GetAttackTick() : pCurrent->GetAttackTick();
 			Data.m_IsPredicted = true;
 			Data.m_IsPredictedLocal = Id == m_aIds[0] || Id == m_aIds[1];
-			Data.m_RenderPos = mix(Data.m_PrevPredicted.m_Pos, Data.m_Predicted.m_Pos, Intra);
+			Data.m_RenderPos = mix(Data.m_PrevPredicted.m_Pos, Data.m_Predicted.m_Pos, m_RenderIntra);
 			if(Id == GameClient()->m_aLocalIds[g_Config.m_ClDummy])
 			{
 				GameClient()->m_LocalCharacterPos = Data.m_RenderPos;
@@ -104,15 +109,17 @@ namespace OpenKrx
 
 	void CKrxTas::HandleWorldEvents()
 	{
-		m_WorldEffects = g_Config.m_KrxTasShowEffects != 0;
-		const bool Sound = g_Config.m_KrxTasUseSound != 0;
+		const bool Effects = g_Config.m_KrxTasShowEffects != 0;
+		const bool Sound = g_Config.m_KrxTasUseSound && g_Config.m_SndGame;
 		for(int Slot = 0; Slot < 2; ++Slot)
 			if(auto *pCharacter = m_pWorld->GetCharacterById(m_aIds[Slot]))
 			{
 				const int Events = pCharacter->Core()->m_TriggeredEvents;
 				const vec2 Pos = pCharacter->Core()->m_Pos;
-				if(m_WorldEffects && (Events & COREEVENT_AIR_JUMP))
-					GameClient()->m_Effects.AirJump(Pos, 1, 1);
+				if(Effects && (Events & COREEVENT_AIR_JUMP))
+					GameClient()->m_Effects.AirJump(Pos, 1, Sound ? 1 : 0);
+				else if(Sound && (Events & COREEVENT_AIR_JUMP))
+					GameClient()->m_Sounds.PlayAt(CSounds::CHN_WORLD, SOUND_PLAYER_AIRJUMP, 1, Pos);
 				if(Sound)
 				{
 					if(Events & COREEVENT_GROUND_JUMP)
@@ -129,12 +136,14 @@ namespace OpenKrx
 		{
 			if(Event.m_EventId == NETEVENTTYPE_SOUNDWORLD && Sound)
 				GameClient()->m_Sounds.PlayAt(CSounds::CHN_WORLD, Event.m_ExtraInfo, 1, Event.m_Pos);
-			if(m_WorldEffects)
+			if(!Effects && Sound && Event.m_EventId == NETEVENTTYPE_HAMMERHIT)
+				GameClient()->m_Sounds.PlayAt(CSounds::CHN_WORLD, SOUND_HAMMER_HIT, 1, Event.m_Pos);
+			if(Effects)
 			{
 				if(Event.m_EventId == NETEVENTTYPE_EXPLOSION)
 					GameClient()->m_Effects.Explosion(Event.m_Pos, 1);
 				else if(Event.m_EventId == NETEVENTTYPE_HAMMERHIT)
-					GameClient()->m_Effects.HammerHit(Event.m_Pos, 1, 1);
+					GameClient()->m_Effects.HammerHit(Event.m_Pos, 1, Sound ? 1 : 0);
 				else if(Event.m_EventId == NETEVENTTYPE_DAMAGEIND)
 					GameClient()->m_Effects.DamageIndicator(Event.m_Pos, direction(Event.m_ExtraInfo / 256.0f), 1);
 			}
@@ -149,17 +158,14 @@ namespace OpenKrx
 		const ColorRGBA Color = PathColor(Packed);
 		const size_t Begin = Segmented ? std::min((size_t)std::max(0, m_PlaybackTick), vFrames.size() - 1) : 0;
 		const size_t End = Segmented ? std::min(vFrames.size() - 1, Begin + 50) : vFrames.size();
-		auto Screen = Graphics()->GetScreen();
-		Screen.Expand(3.0f, 3.0f);
+		const auto Screen = Graphics()->GetScreen();
 		for(size_t I = Begin; I < End; ++I)
 		{
 			const vec2 Position = vFrames[I].m_Position;
 			if(Mode == 0)
 			{
 				const vec2 Other = vFrames[Segmented ? I + 1 : I > 0 ? I - 1 : I].m_Position;
-				if(Segmented ||
-					(std::max(Position.x, Other.x) >= Screen.m_TopLeft.x && std::min(Position.x, Other.x) <= Screen.m_BottomRight.x &&
-						std::max(Position.y, Other.y) >= Screen.m_TopLeft.y && std::min(Position.y, Other.y) <= Screen.m_BottomRight.y))
+				if(Segmented || Screen.Inside(Position))
 					Line(Segmented ? Position : Other, Segmented ? Other : Position, Color);
 			}
 			else if(Segmented || Screen.Inside(Position))
@@ -225,7 +231,102 @@ namespace OpenKrx
 		}
 	}
 
+	void CKrxTas::RenderProgressBar(float X, float Y, float Width, float Height, float Progress)
+	{
+		const auto &Skin = GameClient()->m_HudSkin;
+		const auto Piece = [&](IGraphics::CTextureHandle Texture, float Start, float Length, float U0, float U1) {
+			if(Length <= 0)
+				return;
+			Graphics()->TextureSet(Texture);
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(1, 1, 1, 1);
+			Graphics()->QuadsSetSubset(U0, 0, U1, 1);
+			IGraphics::CQuadItem Quad(X + Start, Y, Length, Height);
+			Graphics()->QuadsDrawTL(&Quad, 1);
+			Graphics()->QuadsEnd();
+		};
+		Graphics()->WrapClamp();
+		const float Cap = Height * .5f;
+		const float Fill = Progress * (Width - Height);
+		const float Left = std::min(Cap, Fill);
+		Piece(Skin.m_SpriteHudNinjaBarFullLeft, 0, Cap + Left, 0, .5f + Left / Height);
+		Piece(Skin.m_SpriteHudNinjaBarEmptyRight, Cap + Left, Cap - Left, 0, .5f - Left / Height);
+		const float Center = Width - 2 * Height;
+		const float Middle = std::clamp(Fill - Cap, 0.f, Center);
+		Piece(Skin.m_SpriteHudNinjaBarFull, Height, Middle, 0, std::min(1.f, Middle / Height));
+		Piece(Skin.m_SpriteHudNinjaBarEmpty, Height + Middle, Center - Middle, 1 - std::min(1.f, (Center - Middle) / Height), 1);
+		const float Right = std::clamp(Fill - Cap - Center, 0.f, Cap);
+		Piece(Skin.m_SpriteHudNinjaBarFullLeft, Width - Height, Right, 1, 1 - Right / Height);
+		Piece(Skin.m_SpriteHudNinjaBarEmptyRight, Width - Height + Right, Height - Right, Right / Height, 1);
+		Graphics()->QuadsSetSubset(0, 0, 1, 1);
+		Graphics()->WrapNormal();
+	}
+
 	void CKrxTas::RenderHud()
+	{
+		RenderInputMonitor();
+		const int Frames = (int)m_Replay.m_aFrames[0].size();
+		const bool Recording = g_Config.m_KrxRecordReplay != 0;
+		const bool Playback = g_Config.m_KrxLoadReplay != 0;
+		if(!Playback)
+			m_PlaybackPanelStart = 0;
+		if(Recording || Frames >= 51)
+		{
+			const int64_t Now = time_get_impl();
+			if(Playback && !m_PlaybackPanelStart)
+				m_PlaybackPanelStart = Now;
+			const float Elapsed = Playback ? (Now - m_PlaybackPanelStart) * 1000.f / time_freq() : 0.f;
+			const float Height = 22.f + 8.f * std::min(1.f, Elapsed / 200.f);
+			const float Y = 124.f - Height;
+			Graphics()->DrawRect(0, Y, 65, Height, ColorRGBA(0, 0, 0, .4f), IGraphics::CORNER_R, 5);
+			const int Total = m_Replay.m_LoadedTicks ? m_Replay.m_LoadedTicks : Frames;
+			const int Ticks = m_LastReplayTimeTicks ? m_LastReplayTimeTicks : Total;
+			char aText[64];
+			str_format(aText, sizeof(aText), "%dm %.2fs", Ticks / 3000, (Ticks % 3000) / 50.f);
+			TextRender()->Text(4, Y + 4, 6, "Time:");
+			TextRender()->Text(61 - TextRender()->TextWidth(6, aText), Y + 4, 6, aText);
+			const int Kb = Frames / 16; // 64 bytes per main track frame
+			str_format(aText, sizeof(aText), Kb >= 1024 ? "%d MB" : "%d KB", Kb >= 1024 ? Kb / 1024 : Kb);
+			const bool Paused = (Recording || !Playback) && g_Config.m_KrxTasPause;
+			TextRender()->TextColor(Paused ? ColorRGBA(.5f, 1, 0, 1) : ColorRGBA(.5f, .5f, 1, 1));
+			TextRender()->Text(4, Y + 12, 6, Paused ? "Paused" : Recording ? "Recording" : "Playing");
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+			TextRender()->Text(61 - TextRender()->TextWidth(6, aText), Y + 12, 6, aText);
+			if(Recording && !Playback && (m_SnapshotOffset || g_Config.m_KrxTasRewind || Paused))
+			{
+				Graphics()->DrawRect(0, Y - 9, 65, 9, ColorRGBA(0, 0, 0, .4f), IGraphics::CORNER_R, 5);
+				str_format(aText, sizeof(aText), "Rewind: %d ticks", (int)RewindDepth());
+				TextRender()->Text(4, Y - 8, 6, aText);
+			}
+			if(Elapsed > 200 && Frames > 0)
+			{
+				const float Remaining = 1.f - std::clamp((float)m_PlaybackTick / Frames, 0.f, 1.f);
+				RenderProgressBar(2, Y + 20, 60, 6.f * std::min(1.f, Elapsed / 400.f), Remaining);
+			}
+		}
+	}
+
+	void CKrxTas::RenderTileEditorHud()
+	{
+		if(g_Config.m_KrxTileEditorEnable)
+		{
+			const int Slot = g_Config.m_ClDummy;
+			const vec2 Brush = GameClient()->m_Snap.m_SpecInfo.m_Active ? GameClient()->m_Snap.m_SpecInfo.m_Position : GameClient()->m_Controls.m_aTargetPos[Slot];
+			const int X = (int)(Brush.x / 32.0f), Y = (int)(Brush.y / 32.0f);
+			unsigned char Kind = 0;
+			if(X >= 0 && Y >= 0 && X < m_FlowField.Width() && Y < m_FlowField.Height())
+				Kind = m_vTunnels[(size_t)Y * m_FlowField.Width() + X];
+			else if(const auto It = m_OutsideTiles.find({X, Y}); It != m_OutsideTiles.end())
+				Kind = It->second;
+			char aLine[128];
+			str_format(aLine, sizeof(aLine), "Tile Editor Mode: %s", g_Config.m_KrxTileEditorType == 1 ? "Finish" : "Tunnel");
+			TextRender()->Text(4, 270, 6, aLine);
+			str_format(aLine, sizeof(aLine), "Tile Info: %s", Kind & TileEditor::FINISH ? "Finish" : Kind & TileEditor::TUNNEL ? "Tunnel" : "Empty");
+			TextRender()->Text(4, 278, 6, aLine);
+		}
+	}
+
+	void CKrxTas::RenderInputMonitor()
 	{
 		if(!g_Config.m_KrxTasHud || !Active())
 			return;
@@ -256,31 +357,7 @@ namespace OpenKrx
 			if(std::abs(pCharacter->DiagnosticReloadTimer() - Maximum) <= 1.5f)
 				s_ReloadTick = m_pWorld->GameTick();
 			const float Progress = Maximum > 0 ? std::clamp(Maximum - (m_pWorld->GameTick() - s_ReloadTick), 0.0f, Maximum) / Maximum : 0;
-			const auto &Skin = GameClient()->m_HudSkin;
-			const auto Piece = [&](IGraphics::CTextureHandle Texture, float X, float Width, float U0, float U1) {
-				Graphics()->TextureSet(Texture);
-				Graphics()->QuadsBegin();
-				Graphics()->SetColor(1, 1, 1, 1);
-				Graphics()->QuadsSetSubset(U0, 0, U1, 1);
-				IGraphics::CQuadItem Quad(X, Y, Width, 6);
-				Graphics()->QuadsDrawTL(&Quad, 1);
-				Graphics()->QuadsEnd();
-			};
-			// 30e1b0: horizontal ninja bar, 6 + 10 + 6 pixels, end fill .1875.
-			Graphics()->WrapClamp();
-			const float Left = std::min(1.0f, Progress / .1875f);
-			Piece(Skin.m_SpriteHudNinjaBarFullLeft, 26, 3 + Left * 3, 0, .5f + Left * .5f);
-			if(Left < 1)
-				Piece(Skin.m_SpriteHudNinjaBarEmptyRight, 29 + Left * 3, (1 - Left) * 3, 0, .5f - Left * .5f);
-			const float Middle = std::clamp((Progress - .1875f) / .625f, 0.0f, 1.0f) * 10;
-			Piece(Skin.m_SpriteHudNinjaBarFull, 32, Middle, 0, std::min(1.0f, Middle / 6));
-			Piece(Skin.m_SpriteHudNinjaBarEmpty, 32 + Middle, 10 - Middle, 1 - std::min(1.0f, (10 - Middle) / 6), 1);
-			const float Right = std::clamp((Progress - .8125f) / .1875f, 0.0f, 1.0f);
-			if(Right > 0)
-				Piece(Skin.m_SpriteHudNinjaBarFullLeft, 42, Right * 3, 1, 1 - Right * .5f);
-			Piece(Skin.m_SpriteHudNinjaBarEmptyRight, 42 + Right * 3, 6 - Right * 3, Right * .5f, 1);
-			Graphics()->QuadsSetSubset(0, 0, 1, 1);
-			Graphics()->WrapNormal();
+			RenderProgressBar(26, Y, 22, 6, Progress);
 			if(pCharacter->IsGrounded())
 				s_Jumps = 0;
 			if(Core.m_TriggeredEvents & COREEVENT_GROUND_JUMP)
@@ -305,10 +382,8 @@ namespace OpenKrx
 		UpdateVault();
 		UpdateLegacyConversion();
 		UpdateAnalysis();
-		if(g_Config.m_KrxTasAnalyzerAnalyze)
-			AnalyzeReplay();
-		if(g_Config.m_KrxTasFakeAim)
-			AddFakeAim();
+		if(!KrxProfileActive())
+			return;
 		if(g_Config.m_KrxSaveReplayToFile)
 		{
 			g_Config.m_KrxSaveReplayToFile = 0;
@@ -326,6 +401,12 @@ namespace OpenKrx
 		const auto &Camera = GameClient()->m_Camera;
 		Graphics()->MapScreen(Graphics()->MapScreenToWorld(Camera.m_Center.x, Camera.m_Center.y, 100, 100, 100, 0, 0, Graphics()->ScreenAspect(), Camera.m_Zoom));
 		RenderFlowField();
+		RenderPrediction();
+		Graphics()->MapScreen(OldScreen);
+	}
+
+	void CKrxTas::RenderReplayMarkers()
+	{
 		if(g_Config.m_KrxLoadReplay && g_Config.m_KrxTasDrawPath)
 			for(int Slot = 0; Slot < 2; ++Slot)
 				if(m_aIds[Slot] >= 0 && m_aIds[Slot] < MAX_CLIENTS)
@@ -351,43 +432,33 @@ namespace OpenKrx
 						Marker(vFrames.back().m_Position, 1, vec2(-1, 0));
 				}
 			}
-		RenderPrediction();
-		RenderHud();
-		if(g_Config.m_KrxTileEditorEnable)
-		{
-			Graphics()->MapScreen(CScreenRect(0, 0, 300.0f * Graphics()->ScreenAspect(), 300.0f));
-			const int Slot = g_Config.m_ClDummy;
-			const vec2 Brush = GameClient()->m_Snap.m_SpecInfo.m_Active ? GameClient()->m_Snap.m_SpecInfo.m_Position : GameClient()->m_Controls.m_aTargetPos[Slot];
-			const int X = (int)(Brush.x / 32.0f), Y = (int)(Brush.y / 32.0f);
-			unsigned char Kind = 0;
-			if(X >= 0 && Y >= 0 && X < m_FlowField.Width() && Y < m_FlowField.Height())
-				Kind = m_vTunnels[(size_t)Y * m_FlowField.Width() + X];
-			char aLine[128];
-			str_format(aLine, sizeof(aLine), "Tile Editor Mode: %s", g_Config.m_KrxTileEditorType == 1 ? "Finish" : "Tunnel");
-			TextRender()->Text(4, 270, 6, aLine);
-			str_format(aLine, sizeof(aLine), "Tile Info: %s", Kind & TileEditor::FINISH ? "Finish" : Kind & TileEditor::TUNNEL ? "Tunnel" : "Empty");
-			TextRender()->Text(4, 278, 6, aLine);
-		}
-		Graphics()->MapScreen(OldScreen);
 	}
 
 	bool CKrxTas::AddFakeAim()
 	{
-		g_Config.m_KrxTasFakeAim = 0;
-		if(m_Replay.m_aFrames[0].empty())
+		g_Config.m_KrxTasFakeAim = 1;
+		if(!m_Replay.m_aFrames[0].empty())
 		{
-			Message("TAS: Record or load a replay before adding fake aim.");
-			return false;
+			g_Config.m_KrxTasFakeAim = 0;
+			CGameWorld Current;
+			CopyReplaySource(Current);
+			auto Candidate = m_Replay;
+			if(AddReplayFakeAim(Candidate, Current, m_aIds, g_Config.m_KrxTasFakeAimMode, GameClient()->m_Controls.GetMaxMouseDistance(), GameClient()->KrxEngine()))
+			{
+				const size_t Bytes = ReplayFramesBytes(Candidate);
+				if(!CanAppendReplay(Bytes))
+				{
+					Message("TAS: Adding fake aim was unsucessful!", 2);
+					return false;
+				}
+				m_Replay = std::move(Candidate);
+				m_FrameJsonBytes = Bytes;
+				m_Status = "TAS: Adding fake aim was sucessful.";
+				Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "TAS", m_Status.c_str());
+				return true;
+			}
 		}
-		if(!m_pInitialWorld)
-		{
-			Message("TAS: Replay start state unavailable. Load a valid replay on its map first.");
-			return false;
-		}
-		// The live world and the current TAS cursor can both have moved since
-		// recording started. Only this snapshot precedes the first input frame.
-		const bool Result = AddReplayFakeAim(m_Replay, *m_pInitialWorld, m_aIds, g_Config.m_KrxTasFakeAimMode, GameClient()->m_Controls.GetMaxMouseDistance(), GameClient()->KrxEngine());
-		Message(Result ? "TAS: Fake aim added successfully." : "TAS: Fake aim would change the replay trajectory. Replay unchanged.");
-		return Result;
+		Message("TAS: Adding fake aim was unsucessful!", 2);
+		return false;
 	}
 }

@@ -59,7 +59,7 @@ void CItems::RenderProjectile(const CProjectileData *pCurrent, int ItemId, const
 
 	float Ct;
 	if(LocalPlayerInGame && !IsOtherTeam && (GameClient()->m_Tas.Active() || (GameClient()->Predict() && GameClient()->AntiPingGrenade())))
-		Ct = ((float)(PredictionTick - 1 - pCurrent->m_StartTick) + (GameClient()->m_Tas.Active() ? GameClient()->m_Tas.IntraTick() : Client()->PredIntraGameTick(g_Config.m_ClDummy))) / (float)Client()->GameTickSpeed();
+		Ct = ((float)(PredictionTick - 1 - pCurrent->m_StartTick) + (GameClient()->m_Tas.Active() ? GameClient()->m_Tas.RenderIntra() : Client()->PredIntraGameTick(g_Config.m_ClDummy))) / (float)Client()->GameTickSpeed();
 	else
 		Ct = (Client()->PrevGameTick(g_Config.m_ClDummy) - pCurrent->m_StartTick) / (float)Client()->GameTickSpeed() + s_LastGameTickTime;
 	if(Ct < 0)
@@ -95,7 +95,7 @@ void CItems::RenderProjectile(const CProjectileData *pCurrent, int ItemId, const
 	float Alpha = 1.f;
 	if(IsOtherTeam)
 	{
-		Alpha = g_Config.m_ClShowOthersAlpha / 100.0f;
+		Alpha = GameClient()->m_Camera.ShowOthersAlpha() / 100.0f;
 	}
 
 	vec2 Vel = Pos - PrevPos;
@@ -133,7 +133,7 @@ void CItems::RenderPickup(const CNetObj_Pickup *pPrev, const CNetObj_Pickup *pCu
 {
 	int CurWeapon = std::clamp(pCurrent->m_Subtype, 0, NUM_WEAPONS - 1);
 	int QuadOffset = 2;
-	float IntraTick = IsPredicted ? (GameClient()->m_Tas.Active() ? GameClient()->m_Tas.IntraTick() : Client()->PredIntraGameTick(g_Config.m_ClDummy)) : Client()->IntraGameTick(g_Config.m_ClDummy);
+	float IntraTick = IsPredicted ? (GameClient()->m_Tas.Active() ? GameClient()->m_Tas.RenderIntra() : Client()->PredIntraGameTick(g_Config.m_ClDummy)) : Client()->IntraGameTick(g_Config.m_ClDummy);
 	vec2 Pos = mix(vec2(pPrev->m_X, pPrev->m_Y), vec2(pCurrent->m_X, pCurrent->m_Y), IntraTick);
 	if(pCurrent->m_Type == POWERUP_HEALTH)
 	{
@@ -308,7 +308,7 @@ void CItems::RenderLaser(const CLaserData *pCurrent, bool IsPredicted)
 
 	bool IsOtherTeam = (pCurrent->m_ExtraInfo && pCurrent->m_Owner >= 0 && GameClient()->IsOtherTeam(pCurrent->m_Owner));
 
-	float Alpha = IsOtherTeam ? g_Config.m_ClShowOthersAlpha / 100.0f : 1.f;
+	float Alpha = IsOtherTeam ? GameClient()->m_Camera.ShowOthersAlpha() / 100.0f : 1.f;
 
 	const ColorRGBA OuterColor = color_cast<ColorRGBA>(ColorHSLA(ColorOut).WithAlpha(Alpha));
 	const ColorRGBA InnerColor = color_cast<ColorRGBA>(ColorHSLA(ColorIn).WithAlpha(Alpha));
@@ -322,8 +322,8 @@ void CItems::RenderLaser(const CLaserData *pCurrent, bool IsPredicted)
 	else if(IsPredicted)
 	{
 		int PredictionTick = (GameClient()->m_Tas.Active() ? GameClient()->m_Tas.World()->GameTick() : Client()->GetPredictionTick());
-		Ticks = (float)(PredictionTick - pCurrent->m_StartTick) + (GameClient()->m_Tas.Active() ? GameClient()->m_Tas.IntraTick() : Client()->PredIntraGameTick(g_Config.m_ClDummy));
-		TicksHead += (GameClient()->m_Tas.Active() ? GameClient()->m_Tas.IntraTick() : Client()->PredIntraGameTick(g_Config.m_ClDummy));
+		Ticks = (float)(PredictionTick - pCurrent->m_StartTick) + (GameClient()->m_Tas.Active() ? GameClient()->m_Tas.RenderIntra() : Client()->PredIntraGameTick(g_Config.m_ClDummy));
+		TicksHead += (GameClient()->m_Tas.Active() ? GameClient()->m_Tas.RenderIntra() : Client()->PredIntraGameTick(g_Config.m_ClDummy));
 	}
 	else
 	{
@@ -547,7 +547,6 @@ void CItems::OnRender()
 			bool Inactive = !IsSuper && Data.m_SwitchNumber > 0 && Data.m_SwitchNumber < (int)aSwitchers.size() && !aSwitchers[Data.m_SwitchNumber].m_aStatus[SwitcherTeam];
 			if(Inactive && (Data.m_Explosive ? BlinkingProjEx : BlinkingProj))
 				continue;
-			GameClient()->m_KrxMovementPreTas.ObserveProjectile(Data.m_StartTick);
 			if(UsePredicted)
 
 			{
@@ -754,7 +753,7 @@ void CItems::ReconstructSmokeTrail(const CProjectileData *pCurrent, int DestroyT
 		Speed = pTuning->m_GunSpeed;
 	}
 
-	float Pt = ((float)(PredictionTick - pCurrent->m_StartTick) + (GameClient()->m_Tas.Active() ? GameClient()->m_Tas.IntraTick() : Client()->PredIntraGameTick(g_Config.m_ClDummy))) / (float)Client()->GameTickSpeed();
+	float Pt = ((float)(PredictionTick - pCurrent->m_StartTick) + (GameClient()->m_Tas.Active() ? GameClient()->m_Tas.RenderIntra() : Client()->PredIntraGameTick(g_Config.m_ClDummy))) / (float)Client()->GameTickSpeed();
 	if(Pt < 0)
 		return; // projectile haven't been shot yet
 
@@ -763,12 +762,12 @@ void CItems::ReconstructSmokeTrail(const CProjectileData *pCurrent, int DestroyT
 	float Alpha = 1.f;
 	if(pCurrent->m_ExtraInfo && pCurrent->m_Owner >= 0 && GameClient()->IsOtherTeam(pCurrent->m_Owner))
 	{
-		Alpha = g_Config.m_ClShowOthersAlpha / 100.0f;
+		Alpha = GameClient()->m_Camera.ShowOthersAlpha() / 100.0f;
 	}
 
 	float T = Pt;
 	if(DestroyTick >= 0)
-		T = std::min(Pt, ((float)(DestroyTick - 1 - pCurrent->m_StartTick) + (GameClient()->m_Tas.Active() ? GameClient()->m_Tas.IntraTick() : Client()->PredIntraGameTick(g_Config.m_ClDummy))) / (float)Client()->GameTickSpeed());
+		T = std::min(Pt, ((float)(DestroyTick - 1 - pCurrent->m_StartTick) + (GameClient()->m_Tas.Active() ? GameClient()->m_Tas.RenderIntra() : Client()->PredIntraGameTick(g_Config.m_ClDummy))) / (float)Client()->GameTickSpeed());
 
 	float MinTrailSpan = 0.4f * ((pCurrent->m_Type == WEAPON_GRENADE) ? 0.5f : 0.25f);
 	float Step = std::max(Client()->FrameTimeAverage(), (pCurrent->m_Type == WEAPON_GRENADE) ? 0.02f : 0.01f);

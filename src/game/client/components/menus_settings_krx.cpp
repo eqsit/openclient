@@ -5,6 +5,7 @@
 #include <base/str.h>
 
 #include <engine/client.h>
+#include <engine/discord.h>
 #include <engine/font_icons.h>
 #include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
@@ -75,7 +76,6 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 	CUIRect Tabs, Button;
 	MainView.HSplitTop(20.0f, &Tabs, &MainView);
 	const float TabWidth = Tabs.w / (Nrx ? std::size(apTabs) : DummyTab);
-	MenuTab = std::clamp(MenuTab, 0, Nrx ? DummyTab : DummyTab - 1);
 	for(const int Index : aTabOrder)
 	{
 		if(Index >= DummyTab && !Nrx)
@@ -87,6 +87,8 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			   Corners, nullptr, nullptr, nullptr, nullptr, 4.0f))
 			MenuTab = Index;
 	}
+	if(MenuTab < 0 || MenuTab > (Nrx ? DummyTab : DummyTab - 1))
+		return;
 	bool FlyPage = false;
 	if(MenuTab == 3)
 	{
@@ -104,10 +106,9 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			g_Config.m_NrxFlySelected = Agent == FlyAgent;
 		FlyPage = Agent == FlyAgent;
 		if(!FlyPage && Agent != Previous && Agent != g_Config.m_AvoidAgentType)
-		{
 			g_Config.m_AvoidAgentType = Agent;
-			g_Config.m_AvoidFreeze = 0;
-		}
+		if(Agent == 0)
+			return;
 		if(Agent == 2)
 		{
 			RenderSettingsAvoid(MainView);
@@ -116,7 +117,10 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 	}
 
 	static CScrollRegion s_aScrollRegions[std::size(apTabs)], s_FlyScroll;
-	CScrollRegion &Scroll = FlyPage ? s_FlyScroll : s_aScrollRegions[MenuTab];
+	static CScrollRegion s_aAvoidScrollRegions[5];
+	CScrollRegion &Scroll = FlyPage ? s_FlyScroll :
+		MenuTab == 3 ? s_aAvoidScrollRegions[std::clamp(g_Config.m_AvoidAgentType, 0, 4)] :
+		s_aScrollRegions[MenuTab];
 	CScrollRegionParams Params;
 	Params.m_ScrollUnit = 120.0f;
 	Scroll.Begin(&MainView, &Params);
@@ -126,7 +130,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		Left.VMargin(10.0f, &Left);
 	else
 		Right.VMargin(10.0f, &Right);
-	const auto Card = [&](CUIRect &Column, float Height, const char *pTitle, const char *pHelpUrl = nullptr) {
+	const auto Card = [&](CUIRect &Column, float Height, const char *pTitle, const char *pHelpUrl = nullptr, bool *pShowOptions = nullptr) {
 		Column.HSplitTop(10.0f, nullptr, &Column);
 		CUIRect Panel, Header;
 		Column.HSplitTop(Height, &Panel, &Column);
@@ -144,6 +148,15 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			if(Ui()->DoButton_FontIcon(&s_aHelp[MenuTab], FontIcon::BOOK, 0, &Help, BUTTONFLAG_LEFT))
 				Client()->ViewLink(pHelpUrl);
 		}
+		if(pShowOptions)
+		{
+			CUIRect Options;
+			Header.VSplitRight(Header.w * 0.55f, &Header, &Options);
+			Options.HMargin(5.0f, &Options);
+			static CButtonContainer s_Options;
+			if(DoButton_Menu(&s_Options, Localize("OpenKRX options"), *pShowOptions, &Options))
+				*pShowOptions = !*pShowOptions;
+		}
 		Ui()->DoLabel(&Header, Localize(pTitle), 20.0f,
 			MenuTab == 3 || MenuTab == 4 ? TEXTALIGN_TL : TEXTALIGN_ML);
 		return true;
@@ -155,7 +168,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		if(DoButton_CheckBox(&Value, Localize(pText), Value, &Row))
 			Value ^= 1;
 		if(pTip)
-			Ui()->DoToolTip(&Value, &Row, Localize(pTip));
+			Ui()->DoToolTip(&Value, &Row, Localize(pTip), 340.0f);
 	};
 	const auto Slider = [&](int &Value, const char *pText, int Min, int Max, bool Indent = false, const char *pTip = nullptr, bool Logarithmic = false, unsigned Flags = CUi::SCROLLBAR_OPTION_NOCLAMPVALUE) {
 		Body.HSplitTop(20.0f, &Row, &Body);
@@ -164,7 +177,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		Ui()->DoScrollbarOption(&Value, &Value, &Row, Localize(pText), Min, Max,
 			Logarithmic ? static_cast<const IScrollbarScale *>(&CUi::ms_LogarithmicScrollbarScale) : &CUi::ms_LinearScrollbarScale, Flags);
 		if(pTip)
-			Ui()->DoToolTip(&Value, &Row, Localize(pTip));
+			Ui()->DoToolTip(&Value, &Row, Localize(pTip), 340.0f);
 	};
 	const auto LogSlider = [&](int &Value, const char *pText, int Min, int Max, bool Indent = false, const char *pTip = nullptr, unsigned Flags = CUi::SCROLLBAR_OPTION_NOCLAMPVALUE) {
 		Slider(Value, pText, Min, Max, Indent, pTip, true, Flags);
@@ -192,9 +205,9 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		if(DoButton_CheckBox(&Second, Localize(pSecond), Second, &RightRow))
 			Second ^= 1;
 		if(pFirstTip)
-			Ui()->DoToolTip(&First, &LeftRow, Localize(pFirstTip));
+			Ui()->DoToolTip(&First, &LeftRow, Localize(pFirstTip), 340.0f);
 		if(pSecondTip)
-			Ui()->DoToolTip(&Second, &RightRow, Localize(pSecondTip));
+			Ui()->DoToolTip(&Second, &RightRow, Localize(pSecondTip), 340.0f);
 	};
 	const auto FlatSlider = [&](int &Value, const char *pText, int Min, int Max, const char *pTip = nullptr) {
 		Body.HSplitTop(20.0f, &Row, &Body);
@@ -206,10 +219,14 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		else
 			str_format(aLabel, sizeof(aLabel), "%s: %d", Localize(pText), Value);
 		Ui()->DoLabel(&Label, aLabel, 13.0f, TEXTALIGN_ML);
-		const float Position = Ui()->DoScrollbarH(&Value, &Row, (Value - Min) / (float)(Max - Min));
-		Value = Min + (int)(Position * (Max - Min) + .1f);
+		// Truncation is intentional while dragging, but rounding a stored integer
+		// through float every frame can change it just by scrolling past the row.
+		const float Current = (std::clamp(Value, Min, Max) - Min) / (float)(Max - Min);
+		const float Position = Ui()->DoScrollbarH(&Value, &Row, Current);
+		if(Position != Current)
+			Value = Min + (int)(Position * (Max - Min) + (Min == 0 ? .1f : 0.f));
 		if(pTip)
-			Ui()->DoToolTip(&Value, &Row, Localize(pTip));
+			Ui()->DoToolTip(&Value, &Row, Localize(pTip), 340.0f);
 	};
 	static CButtonContainer s_aColorReset[32];
 	const auto Color = [&](unsigned &Value, const char *pText, int Index, unsigned Default) {
@@ -233,14 +250,13 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		s_aDropDowns[Index].m_SelectionPopupContext.m_pScrollRegion = &s_aDropDownScrolls[Index];
 		Value = Ui()->DoDropDown(&Row, Value, ppNames, Count, s_aDropDowns[Index]);
 	};
-	const auto Key = [&](int Index, const char *pLabel, const char *pCommand, const char *pLegacyCommand = nullptr) {
+	const auto Key = [&](int Index, const char *pLabel, const char *pCommand) {
 		char aNrxCommand[160] = "", aLegacyNrxCommand[160] = "";
 		if(str_startswith(pCommand, "toggle krx_") || str_startswith(pCommand, "+toggle krx_"))
 		{
 			const char *pSpace = str_find(pCommand, " ");
 			str_format(aNrxCommand, sizeof(aNrxCommand), "%.*s nrx_%s", static_cast<int>(pSpace - pCommand), pCommand, pSpace + 1);
 			str_format(aLegacyNrxCommand, sizeof(aLegacyNrxCommand), "%.*s nlrx_%s", static_cast<int>(pSpace - pCommand), pCommand, pSpace + 1);
-
 		}
 		static CButtonContainer s_aKeys[24], s_aClear[24];
 		CBindSlot Current = EMPTY_BIND_SLOT;
@@ -248,13 +264,14 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			for(int KeyIndex = 0; KeyIndex < KEY_LAST; ++KeyIndex)
 				if(str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), pCommand) == 0 ||
 					(aNrxCommand[0] && str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), aNrxCommand) == 0) ||
-					(aLegacyNrxCommand[0] && str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), aLegacyNrxCommand) == 0) ||
-					(pLegacyCommand && str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), pLegacyCommand) == 0))
+					(aLegacyNrxCommand[0] && str_comp(GameClient()->m_Binds.Get(KeyIndex, Modifier), aLegacyNrxCommand) == 0))
 					Current = CBindSlot(KeyIndex, Modifier);
 		Body.HSplitTop(20.0f, &Row, &Body);
 		CUIRect Label;
 		Row.VSplitLeft(135.0f, &Label, &Row);
-		Ui()->DoLabel(&Label, Localize(pLabel), 13.0f, MenuTab == 4 ? TEXTALIGN_TL : TEXTALIGN_ML);
+		char aLabel[128];
+		str_format(aLabel, sizeof(aLabel), "%s:", Localize(pLabel));
+		Ui()->DoLabel(&Label, aLabel, 13.0f, MenuTab == 4 ? TEXTALIGN_TL : TEXTALIGN_ML);
 		const auto Result = GameClient()->m_KeyBinder.DoKeyReader(&s_aKeys[Index], &s_aClear[Index], &Row, Current, false, false);
 		if(!Result.m_Aborted && Result.m_Bind != Current)
 		{
@@ -603,9 +620,9 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		}
 		if(Card(Left, 110.0f, "Hotkeys"))
 		{
-			Key(13, "Aimbot:", "toggle krx_aimbot 1 0");
-			Key(11, "Aimbot Auto Hook:", "+toggle krx_aimbot_autohook_key 1 0");
-			Key(12, "Aimbot Auto Shoot:", "+toggle krx_aimbot_autoshoot_key 1 0");
+			Key(13, "Aimbot", "toggle krx_aimbot 1 0");
+			Key(11, "Aimbot Auto Hook", "+toggle krx_aimbot_autohook_key 1 0");
+			Key(12, "Aimbot Auto Shoot", "+toggle krx_aimbot_autoshoot_key 1 0");
 		}
 		struct CWeaponSettings
 		{
@@ -694,7 +711,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			}
 		}
 		const float PvpHeight = Nrx ? 40.0f + 20.0f * g_Config.m_NullHookFlicker + 40.0f * g_Config.m_NullJuke : 0.0f;
-		if(Card(Left, 205.0f + PvpHeight + 20.0f * (g_Config.m_KrxQuickStop + g_Config.m_KrxAutoJumpSave), "Bots", "https://krxclient.gitbook.io/docs/features/misc"))
+		if(Card(Left, 205.0f + PvpHeight + 20.0f * g_Config.m_KrxQuickStop, "Bots", "https://krxclient.gitbook.io/docs/features/misc"))
 		{
 			Check(g_Config.m_KrxMoonwalk, "Moonwalk");
 			Check(g_Config.m_KrxAutoFire, "Auto Fire");
@@ -725,18 +742,13 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				}
 			}
 			Check(g_Config.m_KrxAutoJumpSave, "Auto jump save", false, "Automatically jumps when it can save you");
-			if(g_Config.m_KrxAutoJumpSave)
-			{
-				const char *apModes[] = {Localize("Immediate danger"), Localize("Predictive"), Localize("Mostly vertical")};
-				Choice(g_Config.m_KrxAutoJumpSaveMode, "Jump mode", apModes, std::size(apModes), 13, true);
-			}
-			if(g_Config.m_OpenKrxAvoidProvider == 1)
+			if(OpenKrx::NullProfileActive())
 			{
 				Body.HSplitTop(20.0f, &Row, &Body);
 				TextRender()->TextColor(ColorRGBA(0.55f, 0.55f, 0.55f, 1));
 				Ui()->DoLabel(&Row, Localize("Auto grenade save: part of Null Avoid"), 13.0f, TEXTALIGN_ML);
 				TextRender()->TextColor(TextRender()->DefaultTextColor());
-				Ui()->DoToolTip(&g_Config.m_KrxGrenadeSaver, &Row, Localize("NullClient uses its own weapon rescue inside Avoid. Configure Grenade in the NullClient profile."));
+				Ui()->DoToolTip(&g_Config.m_KrxGrenadeSaver, &Row, Localize("NullClient uses its own weapon rescue inside Avoid. Configure Grenade in the NullClient profile."), 340.0f);
 			}
 			else
 				Check(g_Config.m_KrxGrenadeSaver, "Auto grenade save", false, "Automatically shoots a grenade to try and save you");
@@ -783,8 +795,8 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			{
 				Slider(g_Config.m_KrxAutoEdgeDetectionRange, "Detection Range", 100, 800, false, nullptr, false, 0);
 				LogSlider(g_Config.m_KrxAutoEdgePopulationSize, "Population Size", 128, 8192, false, nullptr, 0);
-				Slider(g_Config.m_KrxAutoEdgeExplorationDepth, "Exploration Depth", 5, 50, false, nullptr, false, 0);
-				Slider(g_Config.m_KrxAutoEdgeTopKCandidates, "Top-K Candidates", 5, 100, false, nullptr, false, 0);
+				Slider(g_Config.m_KrxAutoEdgeExplorationDepth, "Exploration Depth", 1, 50, false, nullptr, false, 0);
+				Slider(g_Config.m_KrxAutoEdgeTopKCandidates, "Top-K Candidates", 1, 100, false, nullptr, false, 0);
 				Slider(g_Config.m_KrxAutoEdgeSequenceLength, "Sequence Length", 1, 20, false, nullptr, false, 0);
 			}
 		}
@@ -796,11 +808,11 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				Check(g_Config.m_KrxAutoShotgunAdvanced, "Advanced settings");
 				if(g_Config.m_KrxAutoShotgunAdvanced)
 				{
-					Check(g_Config.m_KrxAutoShotgunMostBounces, g_Config.m_KrxAutoShotgunMostBounces ? "Bounces: Most" : "Bounces: Least");
-					Check(g_Config.m_KrxAutoShotgunHighestVel, g_Config.m_KrxAutoShotgunHighestVel ? "Speed: Most" : "Speed: Least");
+					Check(g_Config.m_KrxAutoShotgunMostBounces, g_Config.m_KrxAutoShotgunMostBounces ? "Bounces: Most" : "Bounces: Least", false, "Chooses a direction with least/most bounces(most bounces is useful in TAS: longer bounce results -> faster reload time");
+					Check(g_Config.m_KrxAutoShotgunHighestVel, g_Config.m_KrxAutoShotgunHighestVel ? "Speed: Most" : "Speed: Least", false, "Chooses a direction with least/most speed");
 					Check(g_Config.m_KrxAutoShotgunSilent, "Silent");
-					LogSlider(g_Config.m_KrxAutoShotgunPoints, "Points", 1, 100);
-					LogSlider(g_Config.m_KrxAutoShotgunTicks, "Ticks", 1, 100);
+					LogSlider(g_Config.m_KrxAutoShotgunPoints, "Points", 1, 100, false, "How many points are considered when checking for unfreeze");
+					LogSlider(g_Config.m_KrxAutoShotgunTicks, "Ticks", 1, 100, false, "How many ticks of the laser are used when finding an unfreeze direction");
 					LogSlider(g_Config.m_KrxAutoShotgunFov, "FOV", 1, 315);
 				}
 			}
@@ -814,39 +826,62 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				Check(g_Config.m_KrxUnfreezeBotAdvanced, "Advanced settings");
 				if(g_Config.m_KrxUnfreezeBotAdvanced)
 				{
-					Check(g_Config.m_KrxUnfreezeBotMostBounces, g_Config.m_KrxUnfreezeBotMostBounces ? "Bounces: Most" : "Bounces: Least");
+					Check(g_Config.m_KrxUnfreezeBotMostBounces, g_Config.m_KrxUnfreezeBotMostBounces ? "Bounces: Most" : "Bounces: Least", false, "Chooses a direction with least/most bounces(most bounces is useful in TAS: longer bounce results -> faster reload time");
 					Check(g_Config.m_KrxUnfreezeBotSilent, "Silent");
-					LogSlider(g_Config.m_KrxUnfreezeBotPoints, "Points", 1, 100);
-					LogSlider(g_Config.m_KrxUnfreezeBotCurDirTicks, "Current dir ticks", 1, 100);
-					LogSlider(g_Config.m_KrxUnfreezeBotTicks, "Ticks", 1, 100);
+					LogSlider(g_Config.m_KrxUnfreezeBotPoints, "Points", 1, 100, false, "How many points are considered when checking for unfreeze");
+					LogSlider(g_Config.m_KrxUnfreezeBotCurDirTicks, "Current dir ticks", 1, 100, false, "How many ticks of the laser are used when checking current direction");
+					LogSlider(g_Config.m_KrxUnfreezeBotTicks, "Ticks", 1, 100, false, "How many ticks of the laser are used when finding an unfreeze direction");
 					LogSlider(g_Config.m_KrxUnfreezeBotFov, "FOV", 1, 315);
 				}
 			}
 		}
 		if(Card(Left, g_Config.m_KrxFakeAim ? (g_Config.m_KrxFakeAimMode == 2 ? 145.0f : 125.0f) : 65.0f, "Fake aim"))
 		{
-			Check(g_Config.m_KrxFakeAim, "Enable");
+			Check(g_Config.m_KrxFakeAim, "Enable", false, "If avoid can change aim for \"min ticks\" then it uses this aim");
 			if(g_Config.m_KrxFakeAim)
 			{
-				Check(g_Config.m_KrxFakeAimSendAlways, "Send always");
-				Check(g_Config.m_KrxFakeAimVisible, "Visible");
+				Check(g_Config.m_KrxFakeAimSendAlways, "Send always", false, "If enabled, the aim direction will be sent every tick to the server(looks smoother for others)");
+				Check(g_Config.m_KrxFakeAimVisible, "Visible", false, "Will show the fake aim on your screen");
 				const char *apModes[] = {"Mouse pos", "Robot aim", "Spinbot", "Random", "Fake angles", "Aimbot troll aim"};
-				Choice(g_Config.m_KrxFakeAimMode, "", apModes, 6, 1);
-				if(g_Config.m_KrxFakeAimMode == 2)
-					Slider(g_Config.m_KrxFakeAimSpeed, "Speed", -50, 50);
+				int &Mode = g_Config.m_KrxFakeAimMode;
+				Body.HSplitTop(20.0f, &Row, &Body);
+				CUIRect Label, Bar;
+				Row.VSplitMid(&Label, &Bar, std::min(10.0f, Row.w * 0.05f));
+				char aLabel[256];
+				str_format(aLabel, sizeof(aLabel), "%s: %s", Localize("Mode"), apModes[std::clamp(Mode, 0, 5)]);
+				Ui()->DoLabel(&Label, aLabel, 13.0f, TEXTALIGN_ML);
+				const auto &Scale = CUi::ms_LogarithmicScrollbarScale;
+				const float Current = Scale.ToRelative(std::clamp(Mode, 0, 5), 0, 5);
+				const float Position = Ui()->DoScrollbarH(&Mode, &Bar, Current);
+				if(Position != Current)
+					Mode = Scale.ToAbsolute(Position, 0, 5);
+				Ui()->DoToolTip(&Mode, &Row, Localize("Arbitrary aim mode(MOUSE POS mode is very useful for avoid, because it makes your aim more legit)"), 340.0f);
+				if(Mode == 2)
+				{
+					int &Speed = g_Config.m_KrxFakeAimSpeed;
+					Body.HSplitTop(20.0f, &Row, &Body);
+					Row.VSplitMid(&Label, &Bar);
+					str_format(aLabel, sizeof(aLabel), Localize("Speed: %d"), Speed);
+					Ui()->DoLabel(&Label, aLabel, 13.0f, TEXTALIGN_ML);
+					const float CurrentSpeed = (Speed + 50) / 100.0f;
+					const float SpeedPosition = Ui()->DoScrollbarH(&Speed, &Bar, CurrentSpeed);
+					if(SpeedPosition != CurrentSpeed)
+						Speed = -50 - (int)(SpeedPosition * -100.0f);
+				}
 			}
 		}
 		if(Card(Left, 105.0f, "Prediction Benchmark"))
 		{
 			static CButtonContainer s_PredictionBenchmark;
 			Body.HSplitTop(20, &Row, &Body);
-			if(DoButton_Menu(&s_PredictionBenchmark, Localize(GameClient()->m_KrxMiscPreTas.PredictionBenchmarkRunning() ? "Stop" : "Start"), 0, &Row))
+			if(DoButton_Menu(&s_PredictionBenchmark, Localize(GameClient()->m_KrxMiscPreTas.PredictionBenchmarkRunning() ? "Stop benchmark" : "Start benchmark"), 0, &Row))
 				g_Config.m_KrxPredBenchmark ^= 1;
-			LogSlider(g_Config.m_KrxPredBenchmarkRuns, "Runs", 1, 20);
-			LogSlider(g_Config.m_KrxPredBenchmarkThreads, "Threads", 1, 256);
+			Ui()->DoToolTip(&s_PredictionBenchmark, &Row, Localize("Testing prediction speed(related to fentbot, aimbot, ... all bots). Tests by simulating as much as possible within 1 second. Computes single/multi threaded"), 340.0f);
+			LogSlider(g_Config.m_KrxPredBenchmarkRuns, "Runs", 1, 20, false, "How many test runs are completed in total. Higher = Higher accuracy in results");
+			LogSlider(g_Config.m_KrxPredBenchmarkThreads, "Threads", 1, 512, false, "How many threads to use for benchmarking. Could be automatic, but useful for testing for example 16 threads new cpu vs 24 threads old cpu.");
 		}
 		const int NameField = g_Config.m_KrxChangeNameOnFinish && !g_Config.m_KrxChangeNameOnFinishRandom;
-		if(Card(Right, 185.0f + 20.0f * (g_Config.m_KrxChangeNameOnFinish + NameField + g_Config.m_KrxAutoTeam + g_Config.m_KrxAntiAfk + g_Config.m_ClFastInput), "Other"))
+		if(Card(Right, 165.0f + 20.0f * (g_Config.m_KrxChangeNameOnFinish + NameField + g_Config.m_KrxAutoTeam + g_Config.m_KrxAntiAfk + g_Config.m_ClFastInput), "Other"))
 		{
 			Check(g_Config.m_KrxChangeNameOnFinish, "Change name on finish", false, "Changes name on finish");
 			if(g_Config.m_KrxChangeNameOnFinish)
@@ -858,7 +893,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			Check(g_Config.m_KrxAutoTeam, "Auto team", false, "Automatically joins a team and locks it");
 			if(g_Config.m_KrxAutoTeam)
 				FlatSlider(g_Config.m_KrxAutoTeamPreferred, "Team", 0, 63, "Preferred team number (0 for random)");
-			Check(g_Config.m_KrxAntiAfk, "Anti afk");
+			Check(g_Config.m_KrxAntiAfk, "Anti afk", false, "Makes you not be afk on a server by changing mouse pos");
 			if(g_Config.m_KrxAntiAfk)
 				LogSlider(g_Config.m_KrxAntiAfkSeconds, "Seconds", 1, 300, true, "Duration in seconds for getting afk on a server");
 			Check(g_Config.m_KrxKillOnFreeze, "Kill on freeze", false, "Automatically kills when you get frozen");
@@ -866,18 +901,8 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			if(g_Config.m_ClFastInput)
 				Check(g_Config.m_ClFastInputOthers, "Fast input others", true, "Makes dragging other tees easier(increases other tees visual latency");
 			Check(g_Config.m_KrxHideBubble, "Hide Chat Bubble", false, "Keep the previous player state while chatting");
-			Body.HSplitTop(20.0f, &Row, &Body);
-			CUIRect VerifyButton;
-			Row.VSplitLeft(200.0f, &Row, &VerifyButton);
-			if(DoButton_CheckBox(&g_Config.m_ClAutoVerify, "Auto Verify", g_Config.m_ClAutoVerify, &Row))
-				g_Config.m_ClAutoVerify ^= 1;
-			Ui()->DoToolTip(&g_Config.m_ClAutoVerify, &Row, Localize("Will verify you for DDOS protected servers (visits the site ger10.ddnet.tw)"));
-			static CButtonContainer s_ManualVerify;
-			if(DoButton_Menu(&s_ManualVerify, Localize("Manual Verify"), 0, &VerifyButton))
-				Client()->ViewLink("https://ger10.ddnet.tw/");
-
 		}
-		if(Card(Right, g_Config.m_KrxChatRepeater ? 185.0f : 145.0f, "Troll"))
+		if(Card(Right, g_Config.m_KrxChatRepeater ? 165.0f : 145.0f, "Troll"))
 		{
 			Check(g_Config.m_KrxEmoteSpam, "Emote Spam");
 			Check(g_Config.m_KrxKillsay, "Killsay/Deathsay");
@@ -885,10 +910,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			Check(g_Config.m_KrxMassMentionSpam, "Mass Mention Spam");
 			Check(g_Config.m_KrxChatRepeater, "Chat Repeater");
 			if(g_Config.m_KrxChatRepeater)
-			{
 				FlatSlider(g_Config.m_KrxChatRepeaterLength, "Min Message Length", 1, 20);
-				Slider(g_Config.m_KrxChatRepeaterCooldown, "Cooldown (seconds)", 5, 10);
-			}
 		}
 		if(Card(Right, g_Config.m_KrxIdStealer ? 205.0f : 65.0f, "ID Stealer"))
 		{
@@ -917,11 +939,11 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		}
 		if(!Nrx && Card(Right, g_Config.m_KrxDummyFly ? 105.0f : 65.0f, "Dummy Fly"))
 		{
-			Check(g_Config.m_KrxDummyFly, "Enable", false, "The dummy becomes your hammer-fly partner");
+			Check(g_Config.m_KrxDummyFly, "Enable", false, "The dummy becomes ur ultimate hammer fly duo");
 			if(g_Config.m_KrxDummyFly)
 			{
-				Check(g_Config.m_KrxDummyFlyHook, "Hook");
-				Check(g_Config.m_KrxDummyFlyKinta, "Kinta");
+				Check(g_Config.m_KrxDummyFlyHook, "Hook", false, "The dummy will hook you when you are beneath it");
+				Check(g_Config.m_KrxDummyFlyKinta, "Kinta", false, "The dummy will copy ur direction moves if ur in a kinta setup(solid tiles above main tee)");
 			}
 		}
 		if(Card(Right, g_Config.m_KrxAutoVote ? 85.0f : 65.0f, "Auto Vote"))
@@ -946,7 +968,12 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				CUIRect Label;
 				Row.VSplitMid(&Label, &Row);
 				Ui()->DoLabel(&Label, aTarget, 13.0f, TEXTALIGN_ML);
-				g_Config.m_KrxAutoVoteKickTarget = std::clamp((int)(Ui()->DoScrollbarH(&g_Config.m_KrxAutoVoteKickTarget, &Row, Target / 63.0f) * 63), 0, 63);
+				constexpr int MaxTarget = MAX_CLIENTS - 1;
+				// An invalid legacy target must not silently become a valid vote.
+				const float Current = std::clamp(Target, 0, MaxTarget) / (float)MaxTarget;
+				const float Position = Ui()->DoScrollbarH(&g_Config.m_KrxAutoVoteKickTarget, &Row, Current);
+				if(Position != Current || (Target > MaxTarget && Ui()->CheckActiveItem(&g_Config.m_KrxAutoVoteKickTarget)))
+					g_Config.m_KrxAutoVoteKickTarget = round_to_int(Position * MaxTarget);
 			}
 			Body.HSplitTop(20.0f, &Row, &Body);
 			Ui()->DoLabel(&Row, Localize("Kick Reason:"), 13.0f, TEXTALIGN_ML);
@@ -1068,7 +1095,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				Check(g_Config.m_ClIndicatorTees, "Render tees instead of circles");
 				LogSlider(g_Config.m_ClIndicatorRadius, "Indicator size", 1, 16);
 				LogSlider(g_Config.m_ClIndicatorOpacity, "Indicator opacity", 0, 100);
-				Check(g_Config.m_ClIndicatorVariableDistance, "Change indicator offset based on distance");
+				Check(g_Config.m_ClIndicatorVariableDistance, "Change indicator offset based on distance to other tees");
 				if(g_Config.m_ClIndicatorVariableDistance)
 				{
 					LogSlider(g_Config.m_ClIndicatorOffset, "Indicator min offset", 16, 200);
@@ -1114,10 +1141,12 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				FlatSlider(g_Config.m_KrxDrawBulletLinesAlpha, "Alpha", 0, 100);
 			}
 		}
-		const bool Rainbow = (g_Config.m_KrxCustomColorTee && g_Config.m_KrxCustomColorTeeRainbow) ||
-				     (g_Config.m_KrxCustomColorHook && g_Config.m_KrxCustomColorHookRainbow) ||
-				     (g_Config.m_KrxCustomColorWeapon && g_Config.m_KrxCustomColorWeaponRainbow);
-		if(Card(Right, 105.0f + 50.0f * (g_Config.m_KrxCustomColorTee + g_Config.m_KrxCustomColorHook + g_Config.m_KrxCustomColorWeapon) + (Rainbow ? 20.0f : 0.0f), "Custom Colors"))
+		const auto Rainbow = [] {
+			return (g_Config.m_KrxCustomColorTee && g_Config.m_KrxCustomColorTeeRainbow) ||
+			       (g_Config.m_KrxCustomColorHook && g_Config.m_KrxCustomColorHookRainbow) ||
+			       (g_Config.m_KrxCustomColorWeapon && g_Config.m_KrxCustomColorWeaponRainbow);
+		};
+		if(Card(Right, 105.0f + 50.0f * (g_Config.m_KrxCustomColorTee + g_Config.m_KrxCustomColorHook + g_Config.m_KrxCustomColorWeapon) + (Rainbow() ? 20.0f : 0.0f), "Custom Colors"))
 		{
 			Check(g_Config.m_KrxCustomColorTee, "Tee");
 			if(g_Config.m_KrxCustomColorTee)
@@ -1137,8 +1166,8 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				Color(g_Config.m_KrxCustomColorWeaponCol, "Color", 4, 0x55ff80);
 				Check(g_Config.m_KrxCustomColorWeaponRainbow, "Rainbow", true);
 			}
-			if(Rainbow)
-				Slider(g_Config.m_KrxCustomColorRainbowSpeed, "Rainbow speed", 1, 100);
+			if(Rainbow())
+				Slider(g_Config.m_KrxCustomColorRainbowSpeed, "Rainbow speed", 1, 200, false, "How fast the rainbow color will progress");
 		}
 		if(Card(Right, g_Config.m_KrxCustomFreezeColorTee ? 90.0f : 70.0f, "Custom Frozen Color"))
 		{
@@ -1164,7 +1193,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				Color(g_Config.m_KrxTrajectoryEspPathColorOthers, "Others color", 20, 0x80ff80);
 			}
 		}
-		if(Card(Right, g_Config.m_KrxTrail ? (g_Config.m_KrxTrailType == 4 ? 255.0f : 140.0f) : 65.0f, "Trail"))
+		if(Card(Right, g_Config.m_KrxTrail ? (g_Config.m_KrxTrailType == 4 ? (g_Config.m_ClTeeTrailColorMode == 0 ? 255.0f : 230.0f) : 140.0f) : 65.0f, "Trail"))
 		{
 			Check(g_Config.m_KrxTrail, "Enable");
 			if(g_Config.m_KrxTrail)
@@ -1173,18 +1202,19 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				Choice(g_Config.m_KrxTrailType, "", apModes, 5, 2);
 				if(g_Config.m_KrxTrailType == 4)
 				{
-					LogSlider(g_Config.m_ClTeeTrailWidth, "Trail width", 1, 20);
-					LogSlider(g_Config.m_ClTeeTrailLength, "Trail length", 5, 200);
-					LogSlider(g_Config.m_ClTeeTrailAlpha, "Trail alpha", 1, 100);
 					Check(g_Config.m_ClTeeTrailTaper, "Trail low taper");
 					Check(g_Config.m_ClTeeTrailFade, "Trail fade");
 					const char *apColors[] = {"Solid", "Tee", "Rainbow", "Speed", "Random"};
 					Choice(g_Config.m_ClTeeTrailColorMode, "Color", apColors, 5, 12);
-					Color(g_Config.m_ClTeeTrailColor, "Solid color", 25, 0xff);
+					if(g_Config.m_ClTeeTrailColorMode == 0)
+						Color(g_Config.m_ClTeeTrailColor, "Solid color", 25, 0x55ff80);
+					LogSlider(g_Config.m_ClTeeTrailWidth, "Trail width", 0, 20);
+					LogSlider(g_Config.m_ClTeeTrailLength, "Trail length", 5, 200);
+					LogSlider(g_Config.m_ClTeeTrailAlpha, "Trail alpha", 1, 100);
 				}
 				else
 				{
-					Color(g_Config.m_KrxTrailColor, "Color", 12, 0xb3ff18);
+					Color(g_Config.m_KrxTrailColor, "Color", 12, 0x55ff80);
 					Check(g_Config.m_KrxTrailColorRainbow, "Rainbow");
 				}
 			}
@@ -1203,47 +1233,44 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			static CButtonContainer s_aActions[8];
 			Body.HSplitTop(20, &Row, &Body);
 			if(pTip)
-				Ui()->DoToolTip(&s_aActions[Index], &Row, Localize(pTip));
+				Ui()->DoToolTip(&s_aActions[Index], &Row, Localize(pTip), 340.0f);
 			return DoButton_Menu(&s_aActions[Index], Localize(pText), 0, &Row, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5, 0,
 				Active ? ColorRGBA(1, 0, 0, .5f) : ColorRGBA(1, 1, 1, .5f));
 		};
-		if(g_Config.m_AvoidAgentType < 2)
+		if(g_Config.m_AvoidAgentType == 1)
 		{
-			if(Card(Left, g_Config.m_AvoidAfkProtection ? 135 : 115, "Main"))
+			if(Card(Left, g_Config.m_AvoidAfkProtection ? 135 : 115, "Main", "https://krxclient.gitbook.io/docs/ultimate-features/avoid/legit"))
 			{
 				Body.HSplitTop(5, nullptr, &Body);
-				if(Action(g_Config.m_AvoidFreeze ? "Stop" : "Enable", 5, g_Config.m_AvoidFreeze, g_Config.m_AvoidAgentType == 1 ? "Enable legit gores bot" : nullptr))
+				if(Action(g_Config.m_AvoidFreeze ? "Stop" : "Enable", 5, g_Config.m_AvoidFreeze, "Enable legit gores bot"))
 					g_Config.m_AvoidFreeze ^= 1;
 				Body.HSplitTop(5, nullptr, &Body);
-				Check(g_Config.m_AvoidPlayerPrediction, "Player Prediction", false, g_Config.m_AvoidAgentType == 1 ? "Different from settings player prediction - this completely removes all characters" : nullptr);
-				Check(g_Config.m_AvoidAfkProtection, "Afk protection", false, g_Config.m_AvoidAgentType == 1 ? "Disables your bot in x seconds. Doesn't work if you are gonna freeze before x seconds passes." : nullptr);
+				Check(g_Config.m_AvoidPlayerPrediction, "Player Prediction", false, "Different from settings player prediction - this completely removes all characters");
+				Check(g_Config.m_AvoidAfkProtection, "Afk protection", false, "Disables your bot in x seconds. Doesn't work if you are gonna freeze before x seconds passes.");
 				if(g_Config.m_AvoidAfkProtection)
-					LogSlider(g_Config.m_AvoidAfkTime, "Seconds", 5, 300, true);
+					LogSlider(g_Config.m_AvoidAfkTime, "Seconds", 1, 300, true);
 			}
-			if(g_Config.m_AvoidAgentType == 1)
+			if(Card(Left, 105, "Settings"))
 			{
-				if(Card(Left, 105, "Settings", "https://krxclient.gitbook.io/docs/ultimate-features/avoid/legit"))
-				{
-					LogSlider(g_Config.m_AvoidLegitCheckTicks, "Check ticks", 1, 50, false, "How many inputs to check");
-					Check(g_Config.m_AvoidLegitHook, "Hook", false, "Enables hook assistance.");
-					Check(g_Config.m_AvoidLegitDirection, "Direction", false, "Enables direction assistance.");
-				}
-				if(Card(Right, g_Config.m_AvoidLegitUnfreeze ? 125 : 105, "Tiles"))
-				{
-					Check(g_Config.m_AvoidLegitTeles, "Teles");
-					Check(g_Config.m_AvoidLegitDeath, "Death");
-					Check(g_Config.m_AvoidLegitUnfreeze, "Unfreeze", false, "Amount of ticks to simulate to find an unfreeze tile");
-					if(g_Config.m_AvoidLegitUnfreeze)
-						LogSlider(g_Config.m_AvoidLegitUnfreezeTicks, "Ticks", 1, 30, true, "How many ticks to simulate forward to check for unfreeze");
-				}
-				if(Card(Right, 145, "Priority"))
-				{
-					LogSlider(g_Config.m_ClAvoidNumIterations, "Quality", 1, 1000);
-					LogSlider(g_Config.m_AvoidExplorationConstant, "Randomness", 1, 100);
-					LogSlider(g_Config.m_AvoidDirectionWeight, "Direction priority", 1, 1000);
-					LogSlider(g_Config.m_AvoidHookWeight, "Hook priority", 1, 1000);
-					LogSlider(g_Config.m_AvoidLifespanWeight, "Life priority", 1, 1000);
-				}
+				LogSlider(g_Config.m_AvoidLegitCheckTicks, "Check ticks", 1, 50, false, "How many inputs to check");
+				Check(g_Config.m_AvoidLegitHook, "Hook", false, "Enables hook assistance.");
+				Check(g_Config.m_AvoidLegitDirection, "Direction", false, "Enables direction assistance.");
+			}
+			if(Card(Right, g_Config.m_AvoidLegitUnfreeze ? 125 : 105, "Tiles"))
+			{
+				Check(g_Config.m_AvoidLegitTeles, "Teles");
+				Check(g_Config.m_AvoidLegitDeath, "Death");
+				Check(g_Config.m_AvoidLegitUnfreeze, "Unfreeze", false, "Amount of ticks to simulate to find an unfreeze tile");
+				if(g_Config.m_AvoidLegitUnfreeze)
+					LogSlider(g_Config.m_AvoidLegitUnfreezeTicks, "Ticks", 1, 50, true, "How many ticks to simulate forward to check for unfreeze");
+			}
+			if(Card(Right, 145, "Priority"))
+			{
+				LogSlider(g_Config.m_ClAvoidNumIterations, "Quality", 1, 1000);
+				LogSlider(g_Config.m_AvoidExplorationConstant, "Randomness", 1, 1000);
+				LogSlider(g_Config.m_AvoidDirectionWeight, "Direction priority", 1, 1000);
+				LogSlider(g_Config.m_AvoidHookWeight, "Hook priority", 1, 1000);
+				LogSlider(g_Config.m_AvoidLifespanWeight, "Life priority", 1, 1000);
 			}
 			Scroll.End();
 			return;
@@ -1253,20 +1280,20 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			if(Card(Left, 125, "Main", "https://krxclient.gitbook.io/docs/ultimate-features/avoid/pilot-bot"))
 			{
 				Body.HSplitTop(5, nullptr, &Body);
-				if(Action(g_Config.m_AvoidFreeze ? "Stop" : "Enable", 5, g_Config.m_AvoidFreeze))
+				if(Action(g_Config.m_AvoidFreeze ? "Stop" : "Enable", 5, g_Config.m_AvoidFreeze, "Enable Pilot Bot"))
 					g_Config.m_AvoidFreeze ^= 1;
 				Body.HSplitTop(5, nullptr, &Body);
-				Check(g_Config.m_AvoidPlayerPrediction, "Player Prediction");
+				Check(g_Config.m_AvoidPlayerPrediction, "Player Prediction", false, "Different from settings player prediction - this completely removes all characters");
 				Body.HSplitTop(5, nullptr, &Body);
 				const char *apModes[] = {"Autonomous", "Follow Cursor", "Follow Player"};
 				Choice(g_Config.m_AvoidPilotBotMode, "", apModes, 3, 13);
 			}
 			if(Card(Left, 135, "Settings"))
 			{
-				LogSlider(g_Config.m_AvoidPilotBotPopulationSize, "Population Size", 128, 8192);
-				Slider(g_Config.m_AvoidPilotBotExplorationDepth, "Exploration Depth", 5, 50);
-				Slider(g_Config.m_AvoidPilotBotTopKCandidates, "Top-K Candidates", 1, 100);
-				Slider(g_Config.m_AvoidPilotBotSequenceLength, "Sequence Length", 1, 20);
+				LogSlider(g_Config.m_AvoidPilotBotPopulationSize, "Population Size", 128, 8192, false, "Number of sequences to generate in parallel (population size).");
+				Slider(g_Config.m_AvoidPilotBotExplorationDepth, "Exploration Depth", 5, 50, false, "The number of ticks to simulate for each sequence.");
+				Slider(g_Config.m_AvoidPilotBotTopKCandidates, "Top-K Candidates", 1, 100, false, "Number of top candidates to validate further.");
+				Slider(g_Config.m_AvoidPilotBotSequenceLength, "Sequence Length", 1, 20, false, "How many ticks to use from the planned sequence.");
 			}
 		}
 		const float FentHeight = (g_Config.m_KrxFentAdvancedSettings ? 210 : 155) + (g_Config.m_KrxFentLightTile ? 20 : 0);
@@ -1275,14 +1302,20 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			Check(g_Config.m_AvoidPlayerPrediction, "Player Prediction", false, "Different from settings player prediction - this completely removes all characters");
 			Check(g_Config.m_KrxFentLightTile, "Unfreeze", false, "Supports going through light tiles");
 			if(g_Config.m_KrxFentLightTile)
-				Slider(g_Config.m_KrxFentLightTileRadius, "Radius", 1, 20, true, "Radius for the light tiles");
-			Check(g_Config.m_KrxFentAdvancedSettings, "Advanced Settings");
+			{
+				// The legacy radius builds an unused mask. Keep the saved setting
+				// compatible without offering a slider that cannot change a route.
+				Body.HSplitTop(20.0f, &Row, &Body);
+				Row.VSplitLeft(20.0f, nullptr, &Row);
+				Ui()->DoLabel(&Row, Localize("Radius has no effect on pathfinding."), 12, TEXTALIGN_ML);
+			}
+			Check(g_Config.m_KrxFentAdvancedSettings, "Advanced Settings", false, "Advanced search controls");
 			if(g_Config.m_KrxFentAdvancedSettings)
 			{
-				Slider(g_Config.m_KrxFentTicks, "Fent ticks", 1000, 10000);
-				Slider(g_Config.m_KrxFentTweakerActions, "Tweaker inputs", 50, 5000);
-				Slider(g_Config.m_KrxFentTweakerTicks, "Tweaker ticks", 1, 30);
-				Slider(g_Config.m_KrxFentTweakerDosage, "Tweaker dosage", 1, 500);
+				Slider(g_Config.m_KrxFentTicks, "Fent ticks", 1000, 10000, false, "Fent bot will take fent for this many ticks");
+				Slider(g_Config.m_KrxFentTweakerActions, "Tweaker inputs", 50, 5000, false, "Fent bot will be tweaking this many times");
+				Slider(g_Config.m_KrxFentTweakerTicks, "Tweaker ticks", 1, 30, false, "Fent bot will be tweaking this many ways");
+				Slider(g_Config.m_KrxFentTweakerDosage, "Tweaker dosage", 1, 500, false, "Fent bot will be dosing this much");
 			}
 			else
 			{
@@ -1291,7 +1324,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				Choice(g_Config.m_KrxFentQualitySetting, "", apQuality, 3, 8);
 			}
 			Body.HSplitTop(5, nullptr, &Body);
-			if(Action(g_Config.m_AvoidFreeze ? "Overdose" : "Inject fent", 0, g_Config.m_AvoidFreeze))
+			if(Action(g_Config.m_AvoidFreeze ? "Overdose" : "Inject fent", 0, g_Config.m_AvoidFreeze, "Fent bot will start/terminate the scan"))
 				g_Config.m_AvoidFreeze ^= 1;
 		}
 		if(Card(Right, g_Config.m_AvoidAgentType == 3 ? 110 : 85, "Visuals"))
@@ -1307,29 +1340,28 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		if(Card(Right, 215, "Tile Editor"))
 		{
 			if(Action("Recalculate", 1))
-				g_Config.m_KrxPathFinding = 1;
+				g_Config.m_KrxPathFinding ^= 1;
 			Body.HSplitTop(5, nullptr, &Body);
-			if(Action("Auto Finish", 2))
+			if(Action("Auto Finish", 2, false, "Automatically find and add finish tiles."))
 				g_Config.m_KrxTileEditorAutoFinish = 1;
 			Body.HSplitTop(10, nullptr, &Body);
-			Check(g_Config.m_KrxTileEditorEnable, "Enable Editor");
+			Check(g_Config.m_KrxTileEditorEnable, "Enable Editor", false, "Enable tile editor to draw tunnels and finish points. Also shows existing tiles.");
 			Body.HSplitTop(5, nullptr, &Body);
 			const char *apTypes[] = {"Tunnel", "Finish"};
 			Choice(g_Config.m_KrxTileEditorType, "", apTypes, 2, 14);
 			Body.HSplitTop(5, nullptr, &Body);
-			if(Action("Auto Tunnels", 3))
+			if(Action("Auto Tunnels", 3, false, "Automatically creates a restricted tunnel from a saved TAS."))
 				g_Config.m_KrxTileEditorAutoTunnel = 1;
 			Slider(g_Config.m_KrxTileEditorAutoTunnelWidth, "Auto Tunnel Width", 0, 10);
 			Body.HSplitTop(5, nullptr, &Body);
-			if(Action("Clear All Tiles", 4))
+			if(Action("Clear All Tiles", 4, false, "Clears all editor tiles (tunnels and finish points)."))
 				g_Config.m_KrxTileEditorClear = 1;
 		}
 	}
 	else if(MenuTab == 4)
 	{
-		GameClient()->m_Tas.CheckAutoSyncVault();
+		static CButtonContainer s_aActions[16];
 		const auto Action = [&](const char *pText, int Index, ColorRGBA ButtonColor = ColorRGBA(1, 1, 1, .5f)) {
-			static CButtonContainer s_aActions[16];
 			Body.HSplitTop(20, &Row, &Body);
 			return DoButton_Menu(&s_aActions[Index], Localize(pText), 0, &Row, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5, 0, ButtonColor);
 		};
@@ -1348,15 +1380,13 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			Buttons[1].VSplitRight(5, &Buttons[1], nullptr);
 			if(Ui()->DoButton_FontIcon(&s_aTransport[0], g_Config.m_KrxRecordReplay ? FontIcon::STOP : FontIcon::CIRCLE_PLAY, 0, &Buttons[0], BUTTONFLAG_LEFT))
 				g_Config.m_KrxRecordReplay ^= 1;
-			Ui()->DoToolTip(&s_aTransport[0], &Buttons[0], Localize(g_Config.m_KrxRecordReplay ? "Stop recording TAS" : "Start recording TAS"));
+			Ui()->DoToolTip(&s_aTransport[0], &Buttons[0], Localize(g_Config.m_KrxRecordReplay ? "Stop recording TAS" : "Start recording TAS"), 340.0f);
 			if(DoButton_Menu(&s_aTransport[1], g_Config.m_KrxTasPause ? "Unpause" : "Pause", 0, &Buttons[1], BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5, 0, g_Config.m_KrxTasPause ? ColorRGBA(1, 0, 0, .5f) : ColorRGBA(1, 1, 1, .5f)))
 				g_Config.m_KrxTasPause ^= 1;
-			const bool FentBusy = GameClient()->m_Fent.Busy();
-			if(DoButton_Menu(&s_aTransport[2], FentBusy ? Localize("Waiting for Fent") : (g_Config.m_KrxLoadReplay ? Localize("Stop replay") : Localize("Playback replay")), 0, &Buttons[2], BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5, 0, g_Config.m_KrxLoadReplay ? ColorRGBA(1, 0, 0, .5f) : ColorRGBA(1, 1, 1, .5f)) && !FentBusy)
+			if(DoButton_Menu(&s_aTransport[2], g_Config.m_KrxLoadReplay ? "Stop replay" : "Playback replay", 0, &Buttons[2], BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5, 0, g_Config.m_KrxLoadReplay ? ColorRGBA(1, 0, 0, .5f) : ColorRGBA(1, 1, 1, .5f)))
 				g_Config.m_KrxLoadReplay ^= 1;
-			Ui()->DoToolTip(&s_aTransport[1], &Buttons[1], Localize(g_Config.m_KrxTasPause ? "Unpause TAS" : "Pause TAS"));
-			Ui()->DoToolTip(&s_aTransport[2], &Buttons[2], Localize(FentBusy ? "Fent is still searching. Wait for Replay transferred to TAS." : g_Config.m_KrxLoadReplay ? "Stop replay" :
-																						       "Playback replay"));
+			Ui()->DoToolTip(&s_aTransport[1], &Buttons[1], Localize(g_Config.m_KrxTasPause ? "Unpause TAS" : "Pause TAS"), 340.0f);
+			Ui()->DoToolTip(&s_aTransport[2], &Buttons[2], Localize(g_Config.m_KrxLoadReplay ? "Stop replay" : "Playback replay"), 340.0f);
 			if(HasReplay)
 			{
 				Body.HSplitTop(5, nullptr, &Body);
@@ -1367,7 +1397,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 					Body.HSplitTop(20, &Row, &Body);
 					if(Ui()->DoButton_FontIcon(&s_ClearReplay, FontIcon::TRASH, 0, &Row, BUTTONFLAG_LEFT))
 						s_ConfirmClear = true;
-					Ui()->DoToolTip(&s_ClearReplay, &Row, Localize("Clear current replay"));
+					Ui()->DoToolTip(&s_ClearReplay, &Row, Localize("Clear current replay"), 340.0f);
 				}
 				else
 				{
@@ -1380,8 +1410,10 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 						g_Config.m_KrxTasRespawn ^= 1;
 						s_ConfirmClear = false;
 					}
+					Ui()->DoToolTip(&s_Clear, &Confirm, Localize("Confirm"), 340.0f);
 					if(Ui()->DoButton_FontIcon(&s_Cancel, FontIcon::XMARK, 0, &Cancel, BUTTONFLAG_LEFT))
 						s_ConfirmClear = false;
+					Ui()->DoToolTip(&s_Cancel, &Cancel, Localize("Cancel"), 340.0f);
 				}
 			}
 		}
@@ -1393,7 +1425,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			Check(g_Config.m_KrxTasUseSound, "Enable sound", false, "Enables using sounds in the TAS world");
 			Check(g_Config.m_KrxTasShowEffects, "Enable effects", false, "Enables showing effects(like hammer hit, double jump, ...) in TAS world");
 			Check(g_Config.m_KrxTasShowAim, "Show real aim", false, "Shows where you are aiming while replaying a TAS");
-			Check(g_Config.m_KrxTasPlayerPrediction, "Predict players", false, "When enabled, adds every tee to the TAS world");
+			Check(g_Config.m_KrxTasPlayerPrediction, "Predict players", false, "Include other players when starting or loading a replay.");
 			Body = SettingsRight;
 			Check(g_Config.m_KrxTasAutoReplay, "Auto Replay", false, "Auto replays TAS");
 			if(g_Config.m_KrxTasAutoReplay)
@@ -1407,46 +1439,63 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 		}
 		if(Card(Left, 180, "Hotkeys"))
 		{
-			Key(16, "Record:", "toggle krx_recordreplay 1 0");
-			Key(17, "Load:", "toggle krx_loadreplay 1 0");
-			Key(18, "Clear:", "+toggle krx_tasrespawn 1 0");
-			Key(19, "Pause:", "toggle krx_taspause 0 1");
-			Key(20, "Rewind:", "+toggle krx_tasrewind 1 0");
-			Key(21, "Forward:", "+toggle krx_tasforward 1 0");
+			Key(16, "Record", "toggle krx_recordreplay 1 0");
+			Key(17, "Load", "toggle krx_loadreplay 1 0");
+			Key(18, "Clear", "+toggle krx_tasrespawn 1 0");
+			Key(19, "Pause", "toggle krx_taspause 0 1");
+			Key(20, "Rewind", "+toggle krx_tasrewind 1 0");
+			Key(21, "Forward", "+toggle krx_tasforward 1 0");
 		}
 		const auto &Replay = GameClient()->m_Tas.Replay();
-		const auto &Files = GameClient()->m_Tas.ReplayFiles();
-		const bool HasLegacy = std::any_of(Files.begin(), Files.end(), [](const auto &Name) { return str_endswith(Name.c_str(), ".json"); });
-		const bool ShowReplayInfo = !Replay.m_Author.empty() && !Replay.m_aFrames[0].empty() && GameClient()->m_Tas.FinishTicks() != 0;
+		const bool HasLegacy = GameClient()->m_Tas.HasLegacyReplays();
+		const auto HasReplayInfo = [&] {
+			return !Replay.m_Author.empty() && Replay.m_LoadedTicks != 0 && GameClient()->m_Tas.FinishTicks() != 0;
+		};
+		const bool ShowReplayInfo = HasReplayInfo();
 		if(Card(Right, (ShowReplayInfo ? 200 : 140) + (HasLegacy ? 25 : 0), "Replay"))
 		{
-			// 263510: popup browser, immediate children, activation opens a
-			// directory or loads a replay. Keep its list stable across frames.
+			// Selecting a file only updates the path. Loading it is a separate action.
 			struct CReplayBrowser
 			{
 				struct CEntry
 				{
 					std::string m_Name;
 					bool m_Directory;
+					int m_StorageType;
 				};
 				CMenus *m_pMenus = nullptr;
 				std::string m_Directory;
+				int m_DirectoryStorage = IStorage::TYPE_ALL;
+				std::string m_SelectedPath;
+				int m_SelectedStorage = IStorage::TYPE_ALL;
 				std::vector<CEntry> m_vEntries;
 				CListBox m_List;
 				int m_Selected = -1;
 				void Populate()
 				{
 					m_vEntries.clear();
-					m_pMenus->Storage()->ListDirectory(IStorage::TYPE_ALL, ("replays/" + m_Directory).c_str(), [](const char *pName, int IsDir, int, void *pUser) {
-						if(pName[0] != '.' && (IsDir || str_endswith(pName, ".tas") || str_endswith(pName, ".json")))
-							static_cast<CReplayBrowser *>(pUser)->m_vEntries.push_back({pName, IsDir != 0});
-						return 0; }, this);
+					// TYPE_ALL suppresses identical names before the replay filter even runs.
+					// Keep the root attached to both files and directories throughout navigation.
+					const std::string Path = "replays/" + m_Directory;
+					auto *pStorage = m_pMenus->Storage();
+					for(int Root = IStorage::TYPE_SAVE; Root < pStorage->NumPaths(); ++Root)
+					{
+						if(m_DirectoryStorage != IStorage::TYPE_ALL && Root != m_DirectoryStorage)
+							continue;
+						pStorage->ListDirectory(Root, Path.c_str(), [](const char *pName, int IsDir, int Type, void *pUser) {
+							if(str_comp(pName, ".") && str_comp(pName, "..") && (IsDir || str_endswith(pName, ".tas") || str_endswith(pName, ".json")))
+								static_cast<CReplayBrowser *>(pUser)->m_vEntries.push_back({pName, IsDir != 0, Type});
+							return 0;
+						}, this);
+					}
 					std::sort(m_vEntries.begin(), m_vEntries.end(), [](const auto &A, const auto &B) {
-						return A.m_Directory != B.m_Directory ? A.m_Directory > B.m_Directory : A.m_Name < B.m_Name;
+						if(A.m_Directory != B.m_Directory)
+							return A.m_Directory < B.m_Directory;
+						const int Order = str_comp_filenames(A.m_Name.c_str(), B.m_Name.c_str());
+						return Order ? Order < 0 : A.m_StorageType < B.m_StorageType;
 					});
-					m_vEntries.erase(std::unique(m_vEntries.begin(), m_vEntries.end(), [](const auto &A, const auto &B) { return A.m_Name == B.m_Name && A.m_Directory == B.m_Directory; }), m_vEntries.end());
 					if(!m_Directory.empty())
-						m_vEntries.insert(m_vEntries.begin(), {"..", true});
+						m_vEntries.insert(m_vEntries.begin(), {"..", true, IStorage::TYPE_ALL});
 					m_Selected = -1;
 					m_List.ScrollToSelected();
 				}
@@ -1466,16 +1515,31 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 						pMenus->TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
 						pMenus->Ui()->DoLabel(&Icon, Entry.m_Directory ? Entry.m_Name == ".." ? FontIcon::FOLDER_TREE : FontIcon::FOLDER : FontIcon::MAP, 12, TEXTALIGN_ML);
 						pMenus->TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
-						pMenus->Ui()->DoLabel(&Label, Entry.m_Name.c_str(), 10, TEXTALIGN_ML);
+						std::string LabelText = Entry.m_Directory ? Entry.m_Name + "/" : Entry.m_Name;
+						if(Entry.m_StorageType != IStorage::TYPE_ALL && pMenus->Storage()->NumPaths() > 1)
+						{
+							LabelText = "[" + std::to_string(Entry.m_StorageType + 1) + "] " + LabelText;
+							if(pMenus->Ui()->HotItem() == &Entry)
+							{
+								static char s_aFull[IO_MAX_PATH_LENGTH];
+								pMenus->Storage()->GetCompletePath(Entry.m_StorageType, ("replays/" + Browser.m_Directory + Entry.m_Name).c_str(), s_aFull, sizeof(s_aFull));
+								pMenus->Ui()->DoToolTip(&Entry, &Item.m_Rect, s_aFull, 340.0f);
+							}
+						}
+						pMenus->Ui()->DoLabel(&Label, LabelText.c_str(), 10, TEXTALIGN_ML, {.m_MaxWidth = Label.w, .m_EllipsisAtEnd = true});
 					}
 					Browser.m_Selected = Browser.m_List.DoEnd();
-					if(Browser.m_List.WasItemActivated() && Browser.m_Selected >= 0 && Browser.m_Selected < (int)Browser.m_vEntries.size())
+					if((Browser.m_List.WasItemSelected() || Browser.m_List.WasItemActivated()) && Browser.m_Selected >= 0 && Browser.m_Selected < (int)Browser.m_vEntries.size())
 					{
 						const auto Entry = Browser.m_vEntries[Browser.m_Selected];
 						if(!Entry.m_Directory)
 						{
-							str_copy(g_Config.m_KrxReplayFile, (Browser.m_Directory + Entry.m_Name).c_str());
-							pMenus->GameClient()->m_Tas.LoadReplay(g_Config.m_KrxReplayFile);
+							const std::string Path = Browser.m_Directory + Entry.m_Name;
+							if(Path.size() >= sizeof(g_Config.m_KrxReplayFile))
+								return CUi::POPUP_KEEP_OPEN;
+							Browser.m_SelectedPath = Path;
+							Browser.m_SelectedStorage = Entry.m_StorageType;
+							str_copy(g_Config.m_KrxReplayFile, Path.c_str());
 							return CUi::POPUP_CLOSE_CURRENT;
 						}
 						if(Entry.m_Name == "..")
@@ -1483,15 +1547,25 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 							Browser.m_Directory.pop_back();
 							const auto Slash = Browser.m_Directory.find_last_of('/');
 							Browser.m_Directory.resize(Slash == std::string::npos ? 0 : Slash + 1);
+							if(Browser.m_Directory.empty())
+								Browser.m_DirectoryStorage = IStorage::TYPE_ALL;
 						}
 						else
+						{
+							Browser.m_DirectoryStorage = Entry.m_StorageType;
 							Browser.m_Directory += Entry.m_Name + "/";
+						}
 						Browser.Populate();
 					}
 					return CUi::POPUP_KEEP_OPEN;
 				}
 			};
 			static CReplayBrowser s_Browser;
+			if(s_Browser.m_SelectedPath != g_Config.m_KrxReplayFile)
+			{
+				s_Browser.m_SelectedStorage = IStorage::TYPE_ALL;
+				s_Browser.m_SelectedPath.clear();
+			}
 			static SPopupMenuId s_BrowserPopup;
 			static CButtonContainer s_OpenBrowser;
 			Body.HSplitTop(20, &Row, &Body);
@@ -1513,27 +1587,42 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			if(Ui()->DoButton_FontIcon(&s_RefreshFiles, FontIcon::ARROW_ROTATE_LEFT, 0, &Refresh, BUTTONFLAG_LEFT))
 				GameClient()->m_Tas.RefreshFiles();
 			if(Ui()->DoButton_FontIcon(&s_LoadFile, FontIcon::RIGHT_TO_BRACKET, 0, &Load, BUTTONFLAG_LEFT))
-				g_Config.m_KrxLoadReplayFromFile = 1;
+			{
+				g_Config.m_KrxLoadReplayFromFile = 0;
+				GameClient()->m_Tas.LoadReplay(g_Config.m_KrxReplayFile, s_Browser.m_SelectedStorage);
+			}
 			const char *pFilename = std::strrchr(g_Config.m_KrxReplayFile, '/');
 			pFilename = pFilename ? pFilename + 1 : g_Config.m_KrxReplayFile;
-			if(DoButton_Menu(&s_OpenBrowser, pFilename, 0, &Browse))
+			std::string Selection = pFilename;
+			if(s_Browser.m_SelectedStorage != IStorage::TYPE_ALL && Storage()->NumPaths() > 1)
+				Selection = "[" + std::to_string(s_Browser.m_SelectedStorage + 1) + "] " + Selection;
+			if(DoButton_Menu(&s_OpenBrowser, Selection.c_str(), 0, &Browse))
 			{
 				GameClient()->m_Tas.RefreshFiles();
 				s_Browser.m_pMenus = this;
 				s_Browser.Populate();
 				Ui()->DoPopupMenu(&s_BrowserPopup, Browse.x, Browse.y + Browse.h, Browse.w, 250, &s_Browser, CReplayBrowser::Render);
 			}
-			if(ShowReplayInfo)
+			if(ShowReplayInfo && HasReplayInfo())
 			{
 				Body.HSplitTop(20, &Row, &Body);
-				Ui()->DoLabel(&Row, Localize("Selected replay:"), 15, TEXTALIGN_ML);
+				static char s_aLoaded[512];
+				std::string Loaded = Localize("Loaded replay");
+				const int LoadedRoot = GameClient()->m_Tas.LoadedReplayStorageType();
+				if(LoadedRoot != IStorage::TYPE_ALL && Storage()->NumPaths() > 1)
+					Loaded += " [" + std::to_string(LoadedRoot + 1) + "]";
+				Loaded += " ";
+				Loaded += GameClient()->m_Tas.LoadedReplayName();
+				str_copy(s_aLoaded, Loaded.c_str());
+				Ui()->DoLabel(&Row, s_aLoaded, 12, TEXTALIGN_ML, {.m_MaxWidth = Row.w, .m_EllipsisAtEnd = true, .m_pTooltipId = s_aLoaded});
 				char aInfo[256];
 				str_format(aInfo, sizeof(aInfo), "Author: %s", Replay.m_Author.c_str());
 				Body.HSplitTop(20, &Row, &Body);
 				CUIRect Total;
 				Row.VSplitMid(&Row, &Total);
 				Ui()->DoLabel(&Row, aInfo, 10, TEXTALIGN_ML);
-				str_format(aInfo, sizeof(aInfo), "Total Time: %dm %.2fs (%d t)", (int)Replay.m_aFrames[0].size() / 3000, std::fmod(Replay.m_aFrames[0].size() / 50.0f, 60.0f), (int)Replay.m_aFrames[0].size());
+				const int TotalTicks = Replay.m_LoadedTicks;
+				str_format(aInfo, sizeof(aInfo), "Total Time: %dm %.2fs (%d t)", TotalTicks / 3000, std::fmod(TotalTicks / 50.0f, 60.0f), TotalTicks);
 				Ui()->DoLabel(&Total, aInfo, 10, TEXTALIGN_ML);
 				Body.HSplitTop(20, &Row, &Body);
 				Row.VSplitMid(&Row, &Total);
@@ -1564,8 +1653,11 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 					GameClient()->m_Tas.ConvertLegacyReplays();
 			}
 		}
+		if(!g_Config.m_KrxTasReplayVaultAutoSync)
+			GameClient()->m_Tas.CheckAutoSyncVault();
 		if(Card(Right, 75, "Replay Vault"))
 		{
+			GameClient()->m_Tas.CheckAutoSyncVault();
 			CUIRect Sync, Rest;
 			Body.HSplitTop(20, &Row, &Rest);
 			Row.VSplitMid(&Body, &Sync, 5);
@@ -1597,7 +1689,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			{
 				if(DoButton_Menu(&s_aTools[I], Localize(apNames[I]), 0, &Toggles[I], BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5, 0, *apValues[I] ? ColorRGBA(0, 1, 0, .5f) : ColorRGBA(1, 1, 1, .5f)))
 					*apValues[I] ^= 1;
-				Ui()->DoToolTip(&s_aTools[I], &Toggles[I], Localize(apTips[I]));
+				Ui()->DoToolTip(&s_aTools[I], &Toggles[I], Localize(apTips[I]), 340.0f);
 			}
 		}
 		if(Card(Right, 90, "Fake Aim"))
@@ -1607,12 +1699,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			Body.HSplitTop(5, nullptr, &Body);
 			if(Action("Add fake aim", 11))
 				GameClient()->m_Tas.AddFakeAim();
-		}
-		if(Card(Right, 105, "Analyzer"))
-		{
-			Slider(g_Config.m_KrxTasAnalyzerSpeed, "Reference hook speed (x100)", 0, 8100);
-			if(Action("Analyze replay", 12))
-				g_Config.m_KrxTasAnalyzerAnalyze = 1;
+			Ui()->DoToolTip(&s_aActions[11], &Row, Localize("When pressed adds selected fake aim mode to the replay"), 340.0f);
 		}
 		if(Card(Right, (g_Config.m_KrxTasDrawPath ? 175 : 105) + (g_Config.m_KrxTasDrawPredictionPath ? 120 : 0), "Visuals"))
 		{
@@ -1647,19 +1734,20 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 	}
 	else if(MenuTab == 5)
 	{
-		if(Card(Left, 290.0f + (Nrx ? 8 * 22.0f : 0.0f), "Hotkeys"))
+		static bool s_ShowOpenKrxOptions = false;
+		if(Card(Left, 290.0f + (Nrx ? 8 * 22.0f : 0.0f), "Hotkeys", nullptr, &s_ShowOpenKrxOptions))
 		{
-			Key(0, "Balance Bot:", "+toggle krx_balancebot 1 0");
-			Key(1, "Emote Spam:", "+toggle krx_emotespam 1 0");
-			Key(2, "Hook Spam:", "+toggle krx_hookspam 1 0");
-			Key(3, "Super DynCam:", "+toggle krx_superdyncam 1 0");
-			Key(4, "Pixel Walk:", "toggle krx_pixelwalk 1 0");
-			Key(5, "Hook Nearest Collision:", "+toggle krx_hooknearestcollisionautohook 1 0");
-			Key(6, "Quick Stop:", "toggle krx_quickstop 1 0");
-			Key(7, "Hook Ride (risky):", "toggle krx_hookride 1 0");
-			Key(8, "Avoid Freeze:", "toggle krx_avoidfreeze 1 0");
-			Key(9, "Auto Edge:", "+toggle krx_autoedge 1 0", "toggle krx_autoedge 1 0");
-			Key(10, "Laser Unfreeze Bot:", "toggle krx_unfreezebot 1 0");
+			Key(0, "Balance Bot", "+toggle krx_balancebot 1 0");
+			Key(1, "Emote Spam", "+toggle krx_emotespam 1 0");
+			Key(2, "Hook Spam", "+toggle krx_hookspam 1 0");
+			Key(3, "Super DynCam", "+toggle krx_superdyncam 1 0");
+			Key(4, "Pixel Walk", "toggle krx_pixelwalk 1 0");
+			Key(5, "Hook Nearest Collision", "+toggle krx_hooknearestcollisionautohook 1 0");
+			Key(6, "Quick Stop", "toggle krx_quickstop 1 0");
+			Key(7, "Hook Ride (risky)", "toggle krx_hookride 1 0");
+			Key(8, "Avoid Freeze", "toggle krx_avoidfreeze 1 0");
+			Key(9, "Auto Edge", "+toggle krx_autoedge 1 0");
+			Key(10, "Laser Unfreeze Bot", "toggle krx_unfreezebot 1 0");
 			if(Nrx)
 			{
 				Bind(g_Config.m_NullBindKnockback, "Position Hold:", 12);
@@ -1670,6 +1758,36 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 				Bind(g_Config.m_NullBindAnchorHook, "Anchor Hook:", 17);
 				Bind(g_Config.m_NullBindHookFlicker, "Hook Flicker:", 18);
 				Bind(g_Config.m_NullBindJuke, "Juke:", 19);
+			}
+		}
+		if(s_ShowOpenKrxOptions)
+		{
+			if(Card(Left, 65.0f + 20.0f * (g_Config.m_KrxAutoJumpSave + g_Config.m_KrxChatRepeater), "OpenKRX options"))
+			{
+				if(g_Config.m_KrxAutoJumpSave)
+				{
+					const char *apModes[] = {Localize("Immediate danger"), Localize("Predictive"), Localize("Mostly vertical")};
+					Choice(g_Config.m_KrxAutoJumpSaveMode, "Jump mode", apModes, std::size(apModes), 15);
+				}
+				if(g_Config.m_KrxChatRepeater)
+					Slider(g_Config.m_KrxChatRepeaterCooldown, "Cooldown (seconds)", 5, 10);
+				Body.HSplitTop(20.0f, &Row, &Body);
+				CUIRect VerifyButton;
+				Row.VSplitMid(&Row, &VerifyButton, 5.0f);
+				if(DoButton_CheckBox(&g_Config.m_ClAutoVerify, Localize("Auto Verify"), g_Config.m_ClAutoVerify, &Row))
+					g_Config.m_ClAutoVerify ^= 1;
+				Ui()->DoToolTip(&g_Config.m_ClAutoVerify, &Row, Localize("Will verify you for DDOS protected servers (visits the site ger10.ddnet.tw)"), 340.0f);
+				static CButtonContainer s_ManualVerify;
+				if(DoButton_Menu(&s_ManualVerify, Localize("Manual Verify"), 0, &VerifyButton))
+					Client()->ViewLink("https://ger10.ddnet.tw/");
+			}
+			if(Card(Left, 85, "Analyzer"))
+			{
+				Slider(g_Config.m_KrxTasAnalyzerSpeed, "Reference hook speed (x100)", 0, 8100);
+				static CButtonContainer s_Analyze;
+				Body.HSplitTop(20.0f, &Row, &Body);
+				if(DoButton_Menu(&s_Analyze, Localize("Analyze replay"), 0, &Row))
+					g_Config.m_KrxTasAnalyzerAnalyze = 1;
 			}
 		}
 		if(Card(Right, g_Config.m_KrxPredictionAdvancedSettings ? 225.0f : 125.0f, "Settings", "https://krxclient.gitbook.io/docs/features/settings"))
@@ -1687,8 +1805,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 			LogSlider(g_Config.m_KrxBalanceBotOffset, "Balance Bot Offset", 1, 10);
 			LogSlider(g_Config.m_KrxHookNearestFov, "Hook Nearest Fov", 1, 360);
 		}
-		static int s_InitialRpcId = g_Config.m_KrxDiscordRpcId;
-		const bool RpcChanged = s_InitialRpcId != g_Config.m_KrxDiscordRpcId;
+		const bool RpcChanged = Kernel()->RequestInterface<IDiscord>()->NeedsRestart(g_Config.m_KrxDiscordRpcId, g_Config.m_KrxDiscordRpcCustom);
 		const float RpcHeight = g_Config.m_KrxDiscordRpc ? (RpcChanged ? 110.0f : 90.0f) + (g_Config.m_KrxDiscordRpcId == 3 ? 25.0f : 0.0f) : 65.0f;
 		if(Card(Right, RpcHeight, "Discord RPC"))
 		{
@@ -1703,7 +1820,7 @@ void CMenus::RenderSettingsKrx(CUIRect MainView)
 					Body.HSplitTop(5.0f, nullptr, &Body);
 					Text(g_Config.m_KrxDiscordRpcCustom, sizeof(g_Config.m_KrxDiscordRpcCustom), "", 2, "Enter Custom RPC ID");
 				}
-				if(s_InitialRpcId != g_Config.m_KrxDiscordRpcId)
+				if(RpcChanged)
 				{
 					Body.HSplitTop(5.0f, nullptr, &Body);
 					Body.HSplitTop(20.0f, &Row, &Body);

@@ -6,6 +6,7 @@
 #include <engine/keys.h>
 #include <engine/shared/config.h>
 
+#include <game/client/avoid/avoid.h>
 #include <game/client/avoid/rocket_save.h>
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
@@ -42,8 +43,9 @@ namespace OpenKrx
 
 		float RandomRadians()
 		{
-			static std::mt19937 s_Generator(std::random_device{}());
-			return std::uniform_real_distribution<float>(0.0f, 2.0f * pi)(s_Generator);
+			thread_local std::random_device s_Seed;
+			std::mt19937 Generator(s_Seed());
+			return (Generator() >> 8) * (1.0f / 16777216.0f) * (2.0f * pi);
 		}
 
 		void ConfigureProbe(CGameWorld &World)
@@ -145,7 +147,15 @@ namespace OpenKrx
 
 	void CMediumBots::OnReset()
 	{
-		// The original reset leaves these process-static locks/latches alive.
+		m_State.m_JetFire = -1;
+		m_State.m_NearestAutoIssued = false;
+	}
+
+	void CMediumBots::ReleaseJetFire(CNetObj_PlayerInput &Input, bool PhysicalFire)
+	{
+		if(!PhysicalFire && OwnsJetFire(Input.m_Fire))
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		m_State.m_JetFire = -1;
 	}
 
 	CMediumBots::CSlot &CMediumBots::State(CGameClient *pGameClient)
@@ -276,7 +286,8 @@ namespace OpenKrx
 		CSlot &Current = State(pGameClient);
 		if(Current.m_NearestAutoIssued && !g_Config.m_KrxHookNearestAutoHook)
 		{
-			Input.m_Hook = 0;
+			if(!pGameClient->m_Controls.m_aPhysicalHook[g_Config.m_ClDummy])
+				Input.m_Hook = 0;
 			Current.m_NearestAutoIssued = false;
 		}
 		if(!g_Config.m_KrxHookNearestCollision && !g_Config.m_KrxHookNearestAutoHook)
@@ -418,34 +429,35 @@ namespace OpenKrx
 		const int Slot = g_Config.m_ClDummy;
 		const int Id = pGameClient->m_aLocalIds[Slot];
 		const vec2 Pos = pGameClient->m_LocalCharacterPos;
-		if(!g_Config.m_KrxJetRide || Spectating(pGameClient) || !Playing(pGameClient, Input))
-		{
-			if(Current.m_JetRideActive)
-			{
-				Current.m_JetRideActive = false;
-				Input.m_Fire = 0;
-			}
-			Current.m_JetRidePosition = Pos;
+		const bool PhysicalFire = pGameClient->m_Controls.m_aPhysicalFire[Slot];
+		auto Stop = [&] {
+			ReleaseJetFire(Input, PhysicalFire);
 			return Input;
+		};
+		if(!g_Config.m_KrxJetRide || Spectating(pGameClient) || !Playing(pGameClient, Input) ||
+			PhysicalFire || ((Input.m_Fire & 1) && !OwnsJetFire(Input.m_Fire)) ||
+			CountInput(pGameClient->m_Controls.m_aLastData[Slot].m_Fire, Input.m_Fire).m_Presses)
+		{
+			Current.m_JetRidePosition = Pos;
+			return Stop();
 		}
 		if(IsKrxCharacterFrozen(pGameClient, Id) || Current.m_JetRidePosition == vec2(0, 0) ||
 			distance(Pos, Current.m_JetRidePosition) > 210.0f)
 		{
 			Current.m_JetRidePosition = Pos;
-			return Input;
+			return Stop();
 		}
 		auto *pLocal = pGameClient->KrxGameWorld().GetCharacterById(Id);
 		if(!pLocal)
-			return Input;
+			return Stop();
 		if(pLocal->GetWeaponAmmo(pLocal->GetActiveWeapon()) == 0 || !pLocal->Core()->m_Jetpack)
 		{
 			Current.m_JetRidePosition = Pos;
-			return Input;
+			return Stop();
 		}
 		if(pGameClient->m_aClients[Id].m_RenderCur.m_Weapon != WEAPON_GUN || !pLocal->GetWeaponGot(WEAPON_GUN))
-			return Input;
+			return Stop();
 		Aim(Input, CMiscFeatures::QuantizedAim(direction(pi / 2.0f), pGameClient->m_Controls.GetMaxMouseDistance()));
-		Current.m_JetRideActive = true;
 		if(pGameClient->Input()->KeyIsPressed(KEY_W))
 			Current.m_JetRidePosition.y -= 5.0f;
 		if(pGameClient->Input()->KeyIsPressed(KEY_S))
@@ -455,7 +467,7 @@ namespace OpenKrx
 		if(pGameClient->Input()->KeyIsPressed(KEY_A))
 			Current.m_JetRidePosition.x -= 5.0f;
 		const vec2 MouseDirection = normalize(pGameClient->m_Controls.m_aMousePos[Slot]);
-		const float Force = (pGameClient->m_aTuning[Slot].m_JetpackStrength / 100.0f) / 6.11f;
+		const float Force = (pGameClient->m_aTuning[0].m_JetpackStrength / 100.0f) / 6.11f;
 		vec2 Velocity = pGameClient->m_aClients[Id].m_Predicted.m_Vel;
 		Velocity.x -= MouseDirection.x * Force;
 		if(Velocity.x + Pos.x - Current.m_JetRidePosition.x > 1.0f)
@@ -469,7 +481,13 @@ namespace OpenKrx
 			TargetVelocity *= 0.55f;
 		else
 			TargetVelocity = 0.0f;
-		Input.m_Fire = Velocity.y + MouseDirection.y * Force <= TargetVelocity ? 0 : 1;
+		// Fire is an edge counter. Assigning zero after a manual click
+		// turns a stationary tick into a burst of presses on the server.
+		if(Velocity.y + MouseDirection.y * Force <= TargetVelocity)
+			return Stop();
+		if(!(Input.m_Fire & 1))
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		Current.m_JetFire = Input.m_Fire;
 		return Input;
 	}
 
@@ -576,7 +594,8 @@ namespace OpenKrx
 	CNetObj_PlayerInput CMediumBots::FakeAim(CGameClient *pGameClient, CNetObj_PlayerInput Input)
 	{
 		CSlot &Current = State(pGameClient);
-		if(!g_Config.m_KrxFakeAim || g_Config.m_KrxRecordReplay || Spectating(pGameClient) || !Playing(pGameClient, Input))
+		if(!g_Config.m_KrxFakeAim || g_Config.m_KrxRecordReplay ||
+			IsAvoidSpectator(pGameClient, pGameClient->m_aLocalIds[g_Config.m_ClDummy]) || !Playing(pGameClient, Input))
 			return Input;
 		const int Slot = g_Config.m_ClDummy;
 		const int PreviousHook = pGameClient->m_Controls.m_aLastData[Slot].m_Hook;

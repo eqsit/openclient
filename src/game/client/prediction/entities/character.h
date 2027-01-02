@@ -66,6 +66,7 @@ public:
 
 	CTeamsCore *TeamsCore();
 	bool Freeze(int Seconds);
+	bool FreezeKrxFng();
 	bool Freeze();
 	bool Unfreeze();
 	void GiveAllWeapons();
@@ -226,6 +227,8 @@ private:
 	int m_LastTuneZoneTick;
 
 	bool m_Interfering;
+	bool m_KrxFngCountdown = false;
+	bool m_KrxFngSawFreezeEnd = false;
 };
 
 #endif

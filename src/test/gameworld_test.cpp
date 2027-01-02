@@ -30,6 +30,51 @@
 #include <memory>
 #include <thread>
 
+TEST(KrxFreeze, SnapshotDoesNotReplaceCountdown)
+{
+	CCharacterCore Core;
+	CNetObj_DDNetCharacter Snapshot{};
+	Snapshot.m_FreezeStart = 990;
+	Snapshot.m_FreezeEnd = 1100;
+	Snapshot.m_Flags = CHARACTERFLAG_IN_FREEZE;
+	Core.m_FreezeStart = 1000;
+	Core.m_FreezeEnd = 1500;
+	Core.m_IsInFreeze = false;
+	Core.ReadDDNet(&Snapshot, true);
+	EXPECT_EQ(Core.m_KrxFngFreezeStart, 990);
+	EXPECT_EQ(Core.m_KrxFngFreezeEnd, 1100);
+	EXPECT_EQ(Core.m_FreezeStart, 1000);
+	EXPECT_EQ(Core.m_FreezeEnd, 1500);
+	EXPECT_FALSE(Core.m_IsInFreeze);
+	Snapshot.m_FreezeStart = -1;
+	Snapshot.m_FreezeEnd = 0;
+	Core.ReadDDNet(&Snapshot, true);
+	EXPECT_EQ(Core.m_KrxFngFreezeStart, 990);
+	EXPECT_EQ(Core.m_KrxFngFreezeEnd, 0);
+	EXPECT_EQ(Core.m_FreezeEnd, 1500);
+	Snapshot.m_FreezeEnd = -1;
+	Core.ReadDDNet(&Snapshot, true);
+	EXPECT_TRUE(Core.m_DeepFrozen);
+	Core.Reset();
+	EXPECT_EQ(Core.m_KrxFngFreezeStart, 0);
+	EXPECT_EQ(Core.m_KrxFngFreezeEnd, 0);
+}
+
+TEST(KrxFreeze, OrdinarySnapshotUsesRegularFields)
+{
+	CCharacterCore Core;
+	CNetObj_DDNetCharacter Snapshot{};
+	Snapshot.m_FreezeStart = 990;
+	Snapshot.m_FreezeEnd = 1100;
+	Snapshot.m_Flags = CHARACTERFLAG_IN_FREEZE;
+	Core.ReadDDNet(&Snapshot);
+	EXPECT_EQ(Core.m_KrxFngFreezeStart, 0);
+	EXPECT_EQ(Core.m_KrxFngFreezeEnd, 0);
+	EXPECT_EQ(Core.m_FreezeStart, 990);
+	EXPECT_EQ(Core.m_FreezeEnd, 1100);
+	EXPECT_TRUE(Core.m_IsInFreeze);
+}
+
 bool IsInterrupted()
 {
 	return false;
@@ -391,4 +436,22 @@ TEST(Tunings, OutOfRangeBecomesIntMin)
 	EXPECT_EQ((float)(Param = -555555555555555.0f), IntMin);
 	EXPECT_EQ((float)(Param = std::numeric_limits<float>::quiet_NaN()), IntMin);
 	EXPECT_EQ((float)(Param = 0.5f), 0.5f);
+}
+
+TEST(GameWorldCore, BackgroundPredictionSettings)
+{
+	CWorldCore Core;
+	Core.m_Background.m_Active = true;
+	EXPECT_TRUE(Core.PredictMoveRestrictions());
+	EXPECT_TRUE(Core.PredictPlayerCollision());
+
+	Core.m_IsClientPrediction = true;
+	Core.m_Background.m_MoveRestrictions = !g_Config.m_KrxPredictionMoveRestriction;
+	Core.m_Background.m_PlayerCollision = !g_Config.m_KrxPredictionPlayers;
+	EXPECT_EQ(Core.PredictMoveRestrictions(), !g_Config.m_KrxPredictionMoveRestriction);
+	EXPECT_EQ(Core.PredictPlayerCollision(), !g_Config.m_KrxPredictionPlayers);
+
+	Core.m_Background.m_Active = false;
+	EXPECT_EQ(Core.PredictMoveRestrictions(), g_Config.m_KrxPredictionMoveRestriction != 0);
+	EXPECT_EQ(Core.PredictPlayerCollision(), g_Config.m_KrxPredictionPlayers != 0);
 }

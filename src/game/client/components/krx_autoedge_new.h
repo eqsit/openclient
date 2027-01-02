@@ -20,13 +20,16 @@ public:
 	};
 	int Sizeof() const override { return sizeof(*this); }
 	void OnReset() override;
-	void OnRender() override;
+	void RenderEdges();
 	void AutoEdge(CNetObj_PlayerInput &Input);
 	static std::vector<CEdge> FindEdges(const CCollision *pCollision, vec2 Position, int Range, bool Freeze, bool Death, bool Tele);
 	bool Locked() const { return m_Locked; }
 	const CEdge &LockedEdge() const { return m_LockedEdge; }
 
 private:
+	int m_OwnerSlot = -1;
+	int m_OwnerClientId = -1;
+	bool m_OwnerTas = false;
 	std::vector<CEdge> m_vEdges;
 	CEdge m_LockedEdge;
 	bool m_Locked = false;

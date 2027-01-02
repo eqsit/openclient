@@ -34,6 +34,14 @@ namespace OpenKrx
 			Writer.WriteStrValue(S.c_str());
 			return Writer.GetOutputString();
 		}
+		void WriteFrame(std::ostream &Json, const CReplayFrame &Frame)
+		{
+			Json << "{\"input\":{";
+			const auto Values = InputValues(Frame.m_Input);
+			for(size_t I = 0; I < Values.size(); ++I)
+				Json << (I ? "," : "") << '"' << INPUT_KEYS[I] << "\":" << Values[I];
+			Json << "},\"pos\":{\"x\":" << Frame.m_Position.x << ",\"y\":" << Frame.m_Position.y << "}}";
+		}
 		bool ReadNumber(const json_value &Value, float &Out)
 		{
 			if(Value.type != json_integer && Value.type != json_double)
@@ -44,7 +52,38 @@ namespace OpenKrx
 		}
 	}
 
+	size_t ReplayFrameBytes(const CReplayFrame &Frame)
+	{
+		std::ostringstream Json;
+		Json.imbue(std::locale::classic());
+		Json << std::setprecision(std::numeric_limits<float>::max_digits10);
+		WriteFrame(Json, Frame);
+		return (size_t)Json.tellp() + 1; // Include a separator even for the first frame.
+	}
+
+	size_t ReplayFramesBytes(const CReplay &Replay)
+	{
+		size_t Bytes = 0;
+		for(const auto &vFrames : Replay.m_aFrames)
+			for(const auto &Frame : vFrames)
+				Bytes += ReplayFrameBytes(Frame);
+		return Bytes;
+	}
+
+	bool CanAppendReplay(size_t FrameBytes)
+	{
+		// Reserve escaped save metadata and one whole two-tee tick (ten
+		// signed ints and two floats per frame), including the zlib envelope.
+		constexpr size_t Reserve = 8192 + 2 * 512;
+		return FrameBytes <= MAX_JSON_BYTES - Reserve && compressBound(FrameBytes + Reserve) + 4 <= MAX_JSON_BYTES;
+	}
+
 	bool EncodeReplay(const CReplay &Replay, std::vector<unsigned char> &vBytes, std::string &Error)
+	{
+		return EncodeReplayFile(Replay, {Replay.m_Author, Replay.m_Description, Replay.m_Map, Replay.m_Date}, false, vBytes, Error);
+	}
+
+	bool EncodeReplayFile(const CReplay &Replay, const CReplayFileInfo &Info, bool PlainJson, std::vector<unsigned char> &vBytes, std::string &Error)
 	{
 		Error.clear();
 		if(Replay.m_aFrames[0].empty() || Replay.m_aFrames[0].size() > MAX_FRAMES || Replay.m_aFrames[1].size() > MAX_FRAMES)
@@ -55,8 +94,8 @@ namespace OpenKrx
 		std::ostringstream Json;
 		Json.imbue(std::locale::classic());
 		Json << std::setprecision(std::numeric_limits<float>::max_digits10);
-		Json << "{\"info\":{\"author\":" << Quote(Replay.m_Author) << ",\"description\":" << Quote(Replay.m_Description)
-		     << ",\"date_modified\":" << Quote(Replay.m_Date) << ",\"map\":" << Quote(Replay.m_Map) << "}";
+		Json << "{\"info\":{\"author\":" << Quote(Info.m_Author) << ",\"description\":" << Quote(Info.m_Description)
+		     << ",\"date_modified\":" << Quote(Info.m_Date) << ",\"map\":" << Quote(Info.m_Map) << "}";
 		for(int Slot = 0; Slot < 2; ++Slot)
 		{
 			if(Slot && Replay.m_aFrames[Slot].empty())
@@ -73,15 +112,22 @@ namespace OpenKrx
 				if(!First)
 					Json << ',';
 				First = false;
-				Json << "{\"input\":{";
-				const auto Values = InputValues(Frame.m_Input);
-				for(size_t I = 0; I < Values.size(); ++I)
-					Json << (I ? "," : "") << '"' << INPUT_KEYS[I] << "\":" << Values[I];
-				Json << "},\"pos\":{\"x\":" << Frame.m_Position.x << ",\"y\":" << Frame.m_Position.y << "}}";
+				WriteFrame(Json, Frame);
 			}
 			Json << ']';
 		}
 		Json << '}';
+		if(PlainJson)
+		{
+			const std::string Text = std::move(Json).str();
+			if(Text.size() > MAX_JSON_BYTES)
+			{
+				Error = "TAS: Invalid replay JSON size.";
+				return false;
+			}
+			vBytes.assign(Text.begin(), Text.end());
+			return true;
+		}
 		return EncodeReplayJson(Json.str(), vBytes, Error);
 	}
 
@@ -108,7 +154,7 @@ namespace OpenKrx
 		return true;
 	}
 
-	bool DecodeReplay(const std::vector<unsigned char> &vBytes, CReplay &Replay, std::string &Error)
+	static bool UnpackReplay(const std::vector<unsigned char> &vBytes, std::string &Text, std::string &Error)
 	{
 		Error.clear();
 		const auto Fail = [&Error](const char *pMessage) { Error = pMessage; return false; };
@@ -119,11 +165,30 @@ namespace OpenKrx
 			Length |= (uint32_t)vBytes[I] << (8 * I);
 		if(!Length || Length > MAX_JSON_BYTES)
 			return Fail("TAS: Invalid replay JSON size.");
-		std::string Text(Length, '\0');
+		Text.resize(Length);
 		uLongf Size = Length;
-		if(uncompress((Bytef *)Text.data(), &Size, vBytes.data() + 4, vBytes.size() - 4) != Z_OK || Size != Length)
+		if(uncompress((Bytef *)Text.data(), &Size, vBytes.data() + 4, vBytes.size() - 4) != Z_OK)
 			return Fail("TAS: Couldn't decompress replay JSON.");
-		return DecodeReplayJson(Text, Replay, Error);
+		Text.resize(Size);
+		return true;
+	}
+
+	std::string ReplayMapName(const std::vector<unsigned char> &vBytes)
+	{
+		std::string Text, Error;
+		if(!UnpackReplay(vBytes, Text, Error))
+			return {};
+		std::unique_ptr<json_value, decltype(&json_value_free)> pRoot(JsonParse(Text.data(), Text.size()), json_value_free);
+		if(!pRoot || pRoot->type != json_object)
+			return {};
+		const auto &Map = (*pRoot)["info"]["map"];
+		return Map.type == json_string ? std::string(Map.u.string.ptr, Map.u.string.length) : std::string();
+	}
+
+	bool DecodeReplay(const std::vector<unsigned char> &vBytes, CReplay &Replay, std::string &Error)
+	{
+		std::string Text;
+		return UnpackReplay(vBytes, Text, Error) && DecodeReplayJson(Text, Replay, Error);
 	}
 
 	bool DecodeReplayJson(std::string_view Text, CReplay &Replay, std::string &Error)
@@ -137,10 +202,13 @@ namespace OpenKrx
 			return Fail("TAS: Invalid replay JSON.");
 		CReplay Loaded;
 		const auto &Info = (*pRoot)["info"];
-		Loaded.m_Author = Info["author"].type == json_string ? (const char *)Info["author"] : "unknown";
-		Loaded.m_Description = (const char *)Info["description"];
-		Loaded.m_Date = Info["date_modified"].type == json_string ? (const char *)Info["date_modified"] : "unknown";
-		Loaded.m_Map = Info["map"].type == json_string ? (const char *)Info["map"] : "unknown";
+		if(Info.type == json_object)
+		{
+			Loaded.m_Author = Info["author"].type == json_string ? (const char *)Info["author"] : "unknown";
+			Loaded.m_Description = (const char *)Info["description"];
+			Loaded.m_Date = Info["date_modified"].type == json_string ? (const char *)Info["date_modified"] : "unknown";
+			Loaded.m_Map = Info["map"].type == json_string ? (const char *)Info["map"] : "unknown";
+		}
 		for(int Slot = 0; Slot < 2; ++Slot)
 		{
 			const auto &Frames = (*pRoot)[Slot ? "replay_dummy" : "replay_local"];
@@ -160,9 +228,14 @@ namespace OpenKrx
 				for(size_t J = 0; J < Values.size(); ++J)
 				{
 					const auto &V = Input[INPUT_KEYS[J]];
-					if(V.type != json_integer || V.u.integer < INT_MIN || V.u.integer > INT_MAX)
+					if(V.type == json_boolean)
+						Values[J] = V.u.boolean;
+					else if(V.type == json_double && std::trunc(V.u.dbl) >= INT_MIN && std::trunc(V.u.dbl) <= INT_MAX)
+						Values[J] = (int)V.u.dbl;
+					else if(V.type == json_integer && V.u.integer >= INT_MIN && V.u.integer <= INT_MAX)
+						Values[J] = (int)V.u.integer;
+					else
 						return Fail("TAS: Invalid replay input field.");
-					Values[J] = (int)V.u.integer;
 				}
 				vec2 Position;
 				if(!ReadNumber(Frame["pos"]["x"], Position.x) || !ReadNumber(Frame["pos"]["y"], Position.y))
@@ -172,6 +245,7 @@ namespace OpenKrx
 		}
 		if(Loaded.m_aFrames[0].empty())
 			return Fail("TAS: Empty replay.");
+		Loaded.m_LoadedTicks = (int)Loaded.m_aFrames[0].size();
 		Replay = std::move(Loaded);
 		return true;
 	}

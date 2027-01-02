@@ -62,10 +62,16 @@ namespace OpenKrx
 		CAimbot();
 		~CAimbot();
 		void OnReset();
+		bool OwnsPendingFire(int Fire, int ClientId, int Slot) const;
+		void ReleaseOwnedInput(CNetObj_PlayerInput &Input, int ClientId, int Slot, bool PhysicalFire, bool PhysicalHook);
 		void ResetTasAim()
 		{
 			m_HookAim = {};
 			m_HookAcquired = false;
+			m_AutoHookIssued = false;
+			m_FireLength = 0;
+			m_FireCounter = -1;
+			m_OwnerClientId = m_OwnerSlot = -1;
 		}
 		void SetJobEngine(IEngine *pEngine) { m_pJobEngine = pEngine; }
 		void SetSettings(const CAimbotSettings &Settings) { m_CachedSettings = Settings; }
@@ -77,7 +83,7 @@ namespace OpenKrx
 			const std::array<bool, MAX_CLIENTS> *pFriends = nullptr);
 		// Source must be an owned speculative world: selection prunes it in place.
 		std::optional<vec2> FindDragAim(CGameWorld &Source, int ClientId,
-			CGameClient *pGameClient, vec2 PhysicalMouse);
+			CGameClient *pGameClient, vec2 PhysicalMouse, const CNetObj_PlayerInput *pDummyInput = nullptr) const;
 
 		int HookTarget() const { return m_HookTarget; }
 		int WeaponTarget() const { return m_WeaponTarget; }
@@ -100,19 +106,21 @@ namespace OpenKrx
 		std::unique_ptr<CGameWorld> m_pTargetWorld;
 		void CollectTargets(CGameWorld &World, CGameClient *pGameClient, bool TeamPlay,
 			const std::array<bool, MAX_CLIENTS> *pFriends);
-		void SelectTargets(CGameWorld &World, CGameClient *pGameClient, vec2 Mouse,
+		void SelectTargets(CGameWorld &World, int ClientId, CGameClient *pGameClient, vec2 Mouse,
 			const CAimbotSettings &Settings, bool TeamPlay);
 		void PruneTargets(CGameWorld &World);
 		CAimbotSettings m_CachedSettings{};
 		int m_HookTarget = -1;
 		int m_WeaponTarget = -1;
+		int m_WeaponFov = 0;
 		int m_ClientId = -1;
-		int m_Slot = -1;
 		vec2 m_HookAim{};
 		bool m_HookAcquired = false;
 		bool m_AutoHookIssued = false;
 		int m_FireLength = 0;
 		int m_FireCounter = -1;
+		int m_OwnerClientId = -1;
+		int m_OwnerSlot = -1;
 	};
 
 } // namespace OpenKrx

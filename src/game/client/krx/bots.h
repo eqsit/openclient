@@ -24,7 +24,7 @@ namespace OpenKrx
 			vec2 m_HookRidePosition = vec2(0, 0);
 			vec2 m_JetRidePosition = vec2(0, 0);
 			bool m_HookRideActive = false;
-			bool m_JetRideActive = false;
+			int m_JetFire = -1;
 			bool m_JumpPending = false;
 			bool m_NearestAutoIssued = false;
 			vec2 m_RobotAim = vec2(0, 0);
@@ -37,6 +37,8 @@ namespace OpenKrx
 
 	public:
 		void OnReset();
+		bool OwnsJetFire(int Fire) const { return (Fire & 1) && m_State.m_JetFire == Fire; }
+		void ReleaseJetFire(CNetObj_PlayerInput &Input, bool PhysicalFire);
 		CNetObj_PlayerInput HookRide(CGameClient *pGameClient, CNetObj_PlayerInput Input);
 		CNetObj_PlayerInput HookNearest(CGameClient *pGameClient, CNetObj_PlayerInput Input);
 		CNetObj_PlayerInput JetRide(CGameClient *pGameClient, CNetObj_PlayerInput Input);

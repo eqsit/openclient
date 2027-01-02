@@ -31,12 +31,12 @@ namespace OpenKrx
 		std::vector<CTrajectory> m_vTrajectories;
 		void WorldLine(vec2 From, vec2 To, float Width, ColorRGBA Color);
 		void WorldCircle(vec2 Center, float Radius, ColorRGBA Color, float Width, bool Filled);
-		void RenderTrajectory();
 		void RenderTileOutlines();
-		void RenderFrozenHud();
-		void RenderPlayerIndicator();
 
 	public:
+		void RenderTrajectory();
+		void RenderFrozenHud();
+		void RenderPlayerIndicator();
 		int Sizeof() const override { return sizeof(*this); }
 		bool ShouldSuspendAvoid();
 		void PredictTrajectory();

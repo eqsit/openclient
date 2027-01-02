@@ -1,6 +1,8 @@
 #ifndef GAME_CLIENT_AVOID_ROCKET_SAVE_H
 #define GAME_CLIENT_AVOID_ROCKET_SAVE_H
 
+#include <cstdint>
+
 #include <generated/protocol.h>
 
 class CCharacter;
@@ -10,6 +12,7 @@ class CGameWorld;
 namespace OpenKrx
 {
 	struct CImmediateWeaponSwitch;
+	int RandomReleaseModulo();
 
 	// Recovered b4450 gate shared by Avoid and Rocket Save. This reads the
 	// authoritative world and the server's snapshot freeze convention.
@@ -70,7 +73,8 @@ namespace OpenKrx
 		{
 			// A later pulse can be armed before the first grenade appears in a
 			// snapshot. Keep the earliest unresolved attack baseline.
-			if(!m_AwaitingShot && !m_Returning)
+			// After confirmation a new save supersedes the queued return.
+			if(!m_AwaitingShot)
 				OnIssued(AttackTick);
 		}
 		void CancelUnfired() { m_AwaitingShot = false; }
@@ -121,10 +125,20 @@ namespace OpenKrx
 		int m_RestoreSlot = -1;
 		int m_ShotInputTick = -1;
 		int m_ConfirmedGrenadeTick = -1;
+		int m_ReturnInputTick = -1;
+		int m_PrepareTick = -1;
+		int m_PrepareClientId = -1;
+		int m_PrepareSlot = -1;
 		int m_ReleaseModulo = 0;
 		int m_GeneratedFire = -1;
 		int m_GeneratedClientId = -1;
 		int m_GeneratedSlot = -1;
+		void ResetRestoreState()
+		{
+			m_WeaponRestore.Reset();
+			m_RestoreClientId = m_RestoreSlot = -1;
+			m_ShotInputTick = m_ConfirmedGrenadeTick = m_ReturnInputTick = -1;
+		}
 		void ClearPulse()
 		{
 			m_ReleaseModulo = 0;
@@ -140,11 +154,18 @@ namespace OpenKrx
 			m_Sequence = {};
 			ClearPulse();
 		}
+		bool OwnsWeaponRestore(int ClientId, int Slot) const
+		{
+			return m_RestoreClientId == ClientId && m_RestoreSlot == Slot && m_WeaponRestore.Weapon() >= 0;
+		}
+		bool IsReturningWeapon(int ClientId, int Slot) const
+		{
+			return OwnsWeaponRestore(ClientId, Slot) && m_WeaponRestore.WantedWeapon(false, false) != 0;
+		}
 		void CancelWeaponRestore()
 		{
-			m_WeaponRestore.Reset();
-			m_RestoreClientId = m_RestoreSlot = -1;
-			m_ShotInputTick = m_ConfirmedGrenadeTick = -1;
+			m_PrepareTick = -1;
+			ResetRestoreState();
 		}
 		bool OwnsPendingFire(int Fire, int ClientId, int Slot) const
 		{
@@ -157,7 +178,7 @@ namespace OpenKrx
 			return ShouldReleaseFire(GameTick, m_ReleaseModulo, Fire);
 		}
 		// Run after Avoid in the prepared-input portion of CControls::SnapInput.
-		CNetObj_PlayerInput AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, bool ManualJump, bool *pDefensiveIntent = nullptr);
+		CNetObj_PlayerInput AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, bool ManualJump, bool *pDefensiveIntent = nullptr, int *pReturnWeapon = nullptr);
 
 		// Recovered policy from 0x1402ba150; public for deterministic oracle tests.
 		static CRocketSaveDecision RequireReadyShot(CRocketSaveDecision Decision, const CNetObj_PlayerInput &Original, bool Ready);

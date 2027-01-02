@@ -143,8 +143,15 @@ void CVoting::AddvoteOption(const char *pDescription, const char *pCommand)
 
 void CVoting::Vote(int v)
 {
+	m_VoteSent = true;
 	CNetMsg_Cl_Vote Msg = {v};
 	Client()->SendPackMsgActive(&Msg, MSGFLAG_VITAL);
+}
+
+bool CVoting::CanAutoVote() const
+{
+	// A manual vote takes precedence even before the server acknowledges it.
+	return IsVoting() && m_Closetime > time() && !m_VoteSent && m_Voted == 0;
 }
 
 int CVoting::SecondsLeft() const
@@ -238,6 +245,7 @@ void CVoting::OnReset()
 	m_aReason[0] = '\0';
 	m_Yes = m_No = m_Pass = m_Total = 0;
 	m_Voted = 0;
+	m_VoteSent = false;
 	m_ReceivingOptions = false;
 }
 

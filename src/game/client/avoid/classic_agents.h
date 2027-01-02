@@ -21,6 +21,7 @@ namespace OpenKrx
 	public:
 		virtual ~IClassicSimulation() = default;
 		virtual std::unique_ptr<IClassicSimulation> Clone() const = 0;
+		virtual std::unique_ptr<IClassicSimulation> FreshEvaluation() const { return Clone(); }
 		virtual bool Valid() const = 0;
 		virtual void Tick(const CNetObj_PlayerInput &Input, bool Direct = true, bool Advance = true) = 0;
 		virtual bool RawFrozen() const = 0;

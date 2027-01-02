@@ -3,57 +3,16 @@
 #include <engine/engine.h>
 #include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
-#include <engine/shared/jobs.h>
 
 #include <game/client/gameclient.h>
+#include <game/client/krx/parallel_prediction.h>
 #include <game/client/prediction/entities/character.h>
 #include <game/client/prediction/entities/pickup.h>
 #include <game/collision.h>
 #include <game/mapitems.h>
 
-#include <atomic>
-#include <future>
-
 namespace OpenKrx
 {
-	namespace
-	{
-		class CGreedyCandidateJob final : public IJob
-		{
-			const CGameWorldSimulation &m_World;
-			const std::vector<CNetObj_PlayerInput> &m_vInputs;
-			std::vector<CBlatantPlan> &m_vResults;
-			int m_Begin, m_End, m_CheckTicks;
-			std::promise<void> m_Completed;
-			std::atomic<bool> m_Claimed{false};
-
-			void Run() override
-			{
-				RunInline();
-			}
-
-		public:
-			CGreedyCandidateJob(const CGameWorldSimulation &World, const std::vector<CNetObj_PlayerInput> &vInputs,
-				std::vector<CBlatantPlan> &vResults, int Begin, int End, int CheckTicks) :
-				m_World(World), m_vInputs(vInputs), m_vResults(vResults), m_Begin(Begin), m_End(End), m_CheckTicks(CheckTicks)
-			{
-				Abortable(false);
-			}
-			std::future<void> Result() { return m_Completed.get_future(); }
-			void RunInline()
-			{
-				// A queued job may be claimed by the input thread when the shared
-				// engine pool is busy with unrelated work. A late worker then returns
-				// without ever dereferencing the (possibly already destroyed) world.
-				if(m_Claimed.exchange(true, std::memory_order_acq_rel))
-					return;
-				for(int Index = m_Begin; Index < m_End; ++Index)
-					m_vResults[Index] = CBlatantPlanner::Greedy(*m_World.CloneForJob(), m_vInputs[Index], m_CheckTicks);
-				m_Completed.set_value();
-			}
-		};
-	}
-
 	int WeaponOnDirectInput(const CGameWorld &Source, int ClientId, const CNetObj_PlayerInput &Input)
 	{
 		const auto *pSource = const_cast<CGameWorld &>(Source).GetCharacterById(ClientId);
@@ -137,33 +96,25 @@ namespace OpenKrx
 
 	std::vector<CBlatantPlan> CGameWorldSimulation::SearchCandidates(const std::vector<CNetObj_PlayerInput> &vInputs, int CheckTicks) const
 	{
-		// Each candidate isolates collision writes and shares read-only tuning.
-		if(!m_pJobEngine || m_pJobEngine->JobThreadCount() <= 0 || vInputs.size() < 2)
-			return IBlatantSimulation::SearchCandidates(vInputs, CheckTicks);
+		return EvaluateBatch(vInputs, CheckTicks, std::nullopt);
+	}
 
-		// 32eb50 partitions candidates over the pool and collects results in
-		// candidate order. Each job writes a disjoint range.
-		const int Count = static_cast<int>(vInputs.size());
-		const int Workers = std::min(Count, m_pJobEngine->JobThreadCount());
-		std::vector<CBlatantPlan> vResults(Count);
-		std::vector<std::future<void>> vPending;
-		std::vector<std::shared_ptr<CGreedyCandidateJob>> vJobs;
-		vPending.reserve(Workers);
-		vJobs.reserve(Workers);
-		int Begin = 0;
-		for(int Worker = 0; Worker < Workers; ++Worker)
-		{
-			const int End = Begin + Count / Workers + (Worker < Count % Workers);
-			auto pJob = std::make_shared<CGreedyCandidateJob>(*this, vInputs, vResults, Begin, End, CheckTicks);
-			vPending.push_back(pJob->Result());
-			vJobs.push_back(pJob);
-			m_pJobEngine->AddJob(std::move(pJob));
-			Begin = End;
-		}
-		for(auto &pJob : vJobs)
-			pJob->RunInline();
-		for(auto &Result : vPending)
-			Result.get();
+	CBlatantPlan CGameWorldSimulation::Continuation(const CNetObj_PlayerInput &Input, int CheckTicks, std::optional<vec2> Anchor) const
+	{
+		auto vPlans = EvaluateBatch({Input}, CheckTicks, Anchor);
+		return std::move(vPlans.front());
+	}
+
+	std::vector<CBlatantPlan> CGameWorldSimulation::EvaluateBatch(const std::vector<CNetObj_PlayerInput> &vInputs, int CheckTicks, std::optional<vec2> Anchor) const
+	{
+		if(vInputs.empty())
+			return {};
+	const int Count = static_cast<int>(vInputs.size());
+	std::vector<CBlatantPlan> vResults(Count);
+	RunPredictionRanges(m_pJobEngine, Count, [&](int Begin, int End) {
+		for(int Index = Begin; Index < End; ++Index)
+			vResults[Index] = CBlatantPlanner::Greedy(*this, vInputs[Index], CheckTicks, Anchor);
+	});
 		return vResults;
 	}
 
@@ -171,20 +122,11 @@ namespace OpenKrx
 	{
 		auto pResult = std::make_unique<CGameWorldSimulation>();
 		pResult->CopyFrom(m_World, m_LocalClientId);
-		pResult->m_pJobCollision = m_pJobCollision;
 		pResult->m_pGameClient = m_pGameClient;
 		pResult->m_pJobEngine = m_pJobEngine;
 		pResult->m_LimitAutomaticFire = m_LimitAutomaticFire;
 		pResult->m_AllowImmediateShot = m_AllowImmediateShot;
 		pResult->m_AutomaticFireStep = m_AutomaticFireStep;
-		return pResult;
-	}
-
-	std::unique_ptr<CGameWorldSimulation> CGameWorldSimulation::CloneForJob() const
-	{
-		auto pResult = std::unique_ptr<CGameWorldSimulation>(static_cast<CGameWorldSimulation *>(Clone().release()));
-		pResult->m_pJobCollision = m_World.Collision()->CreateSynchronousPredictionCopy();
-		pResult->m_World.RebindCollision(pResult->m_pJobCollision.get());
 		return pResult;
 	}
 
@@ -215,17 +157,22 @@ namespace OpenKrx
 			m_World.m_WorldConfig.m_KrxExplosionStrengthValid = true;
 			m_World.m_WorldConfig.m_KrxExplosionStrength = pGameClient->m_aTuning[g_Config.m_ClDummy].m_ExplosionStrength;
 		}
-		if(!m_pLocal)
+		const int SnapId = pGameClient ? pGameClient->m_Snap.m_LocalClientId : m_LocalClientId;
+		const auto *pCenter = m_World.GetCharacterById(SnapId);
+		if(!m_pLocal || !pCenter || (pGameClient && !pGameClient->m_Snap.m_aCharacters[SnapId].m_Active))
+		{
+			m_pLocal = nullptr;
 			return;
-		// 0x1402cd0c0: discard inactive/other-team/distant tees, then remove all
-		// remaining non-local tees when krx_avoidtileplayerprediction is disabled.
+		}
+		// The snapshot tee sets the radius origin; the active slot is exempt.
+		const vec2 Center = pCenter->m_Pos;
 		const float Radius = HookLength() + 56.0f;
 		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
 		{
 			auto *pCharacter = m_World.GetCharacterById(Id);
 			if(!pCharacter || Id == m_LocalClientId || pCharacter->m_IsLocal)
 				continue;
-			if(!PredictPlayers || distance(m_pLocal->m_Pos, pCharacter->m_Pos) > Radius ||
+			if(!PredictPlayers || distance(Center, pCharacter->m_Pos) > Radius ||
 				(pGameClient && ((!pGameClient->m_Snap.m_aCharacters[Id].m_Active && pCharacter->m_SnapTicks > 10) || pGameClient->IsOtherTeam(Id))))
 				delete pCharacter;
 		}
@@ -328,6 +275,7 @@ std::optional<vec2> OpenKrx::CGameWorldSimulation::DragAim()
 {
 	if(!m_pGameClient || !m_pLocal)
 		return std::nullopt;
+	// FindDragAim binds a private probe to this tee, including in NRX.
 	return m_pGameClient->m_Aimbot.FindDragAim(m_World, m_LocalClientId, m_pGameClient,
 		m_pGameClient->m_Controls.m_aMousePos[g_Config.m_ClDummy]);
 }

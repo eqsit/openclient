@@ -55,7 +55,7 @@ public:
 	std::optional<vec2> DragAim() override;
 
 	void CopyFrom(const CGameWorld &SourceWorld, int LocalClientId, bool PredictWeapons = false);
-	std::unique_ptr<CGameWorldSimulation> CloneForJob() const;
+	CBlatantPlan Continuation(const CNetObj_PlayerInput &Input, int CheckTicks, std::optional<vec2> Anchor) const override;
 	// User-authorized coupling fix: a pending Rocket press is not a promise
 	// to hold Fire/aim through reload. Existing projectiles remain simulated.
 	void LimitPendingAutomaticFire(bool AllowImmediateShot)
@@ -72,8 +72,7 @@ public:
 	int LocalClientId() const { return m_LocalClientId; }
 
 private:
-	// Declared before world so its entities are destroyed before these owners.
-	std::shared_ptr<CCollision> m_pJobCollision;
+	std::vector<CBlatantPlan> EvaluateBatch(const std::vector<CNetObj_PlayerInput> &vInputs, int CheckTicks, std::optional<vec2> Anchor) const;
 	CGameWorld m_World;
 	CCharacter *m_pLocal = nullptr;
 	int m_LocalClientId = -1;

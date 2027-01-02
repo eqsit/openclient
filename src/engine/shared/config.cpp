@@ -326,6 +326,7 @@ bool SharedNrxSetting(const char *pName, int Flags)
 		// All TAS command spellings operate on the active replay. The replay
 		// itself is still swapped by SuspendKrxTasProfile.
 		return ((Flags & CFGFLAG_SAVE) && !Is("krx_menu_tab")) ||
+		       Is("krx_spoofversion") || Is("krx_httplog") || Is("krx_sendadsdetectiontests") ||
 		       Starts("krx_tas") || Starts("krx_tile_editor_") ||
 		       Is("krx_recordreplay") || Is("krx_loadreplay");
 	}
@@ -400,12 +401,15 @@ void CConfigManager::Init()
 	};
 
 	const auto &&AddIntVariable = [this, AddVariable, NrxName](const char *pScriptName, int Flags, const char *pDesc, int *pVariable, int *pNrxVariable, int Default, int Min, int Max) {
-		dbg_assert(Min == 0 || Max == 0 || Min < Max, "MACRO_CONFIG_INT(%s): minimum (%d) must be less than maximum (%d)", pScriptName, Min, Max);
-		dbg_assert((Min == 0 || Default >= Min) && (Max == 0 || Default <= Max), "MACRO_CONFIG_INT(%s): default (%d) must be in range of minimum (%d) and maximum (%d)", pScriptName, Default, Min, Max);
+		// These point counts use equal nonzero bounds to disable clamping.
+		const bool UnboundedPoints = Min == 1 && Max == 1 &&
+			(str_comp(pScriptName, "krx_unfreezebotpoints") == 0 || str_comp(pScriptName, "krx_autoshotgunpoints") == 0);
+		dbg_assert(UnboundedPoints || Min == 0 || Max == 0 || Min < Max, "MACRO_CONFIG_INT(%s): minimum (%d) must be less than maximum (%d)", pScriptName, Min, Max);
+		dbg_assert(UnboundedPoints || ((Min == 0 || Default >= Min) && (Max == 0 || Default <= Max)), "MACRO_CONFIG_INT(%s): default (%d) must be in range of minimum (%d) and maximum (%d)", pScriptName, Default, Min, Max);
 
 		char aHelp[512];
 		size_t HelpSize;
-		if(Min == 0 && Max == 0)
+		if(UnboundedPoints || (Min == 0 && Max == 0))
 			HelpSize = str_format(aHelp, sizeof(aHelp), "%s (default: %d)", pDesc, Default);
 		else if(Max == 0)
 			HelpSize = str_format(aHelp, sizeof(aHelp), "%s (default: %d, min: %d)", pDesc, Default, Min);

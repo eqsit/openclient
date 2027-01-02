@@ -36,7 +36,7 @@ bool CLaser::HitCharacter(vec2 From, vec2 To)
 	vec2 At;
 	CCharacter *pOwnerChar = GameWorld()->GetCharacterById(m_Owner);
 	CCharacter *pHit;
-	bool DontHitSelf = (GameWorld()->m_WorldConfig.m_OldLaser || !GameWorld()->m_WorldConfig.m_IsDDRace) || (m_Bounces == 0);
+	bool DontHitSelf = (GameWorld()->m_WorldConfig.m_OldLaser || !GameWorld()->m_WorldConfig.m_IsDDRace) || (m_Bounces == 0 && !m_WasTele);
 
 	if(pOwnerChar ? (!pOwnerChar->LaserHitDisabled() && m_Type == WEAPON_LASER) || (!pOwnerChar->ShotgunHitDisabled() && m_Type == WEAPON_SHOTGUN) : g_Config.m_SvHit)
 		pHit = GameWorld()->IntersectCharacter(m_Pos, To, 0.f, At, DontHitSelf ? pOwnerChar : nullptr, m_Owner);
@@ -111,7 +111,17 @@ void CLaser::DoBounce()
 	int Res;
 	vec2 To = m_Pos + m_Dir * m_Energy;
 
-	Res = Collision()->IntersectLineTeleWeapon(m_Pos, To, &Coltile, &To);
+	const bool Krx = KrxTileRules();
+	int TeleNumber = 0;
+	Res = Collision()->IntersectLineTeleWeapon(m_Pos, To, &Coltile, &To, Krx ? &TeleNumber : nullptr);
+	// Trace from the old endpoint first; only the character test starts at the exit.
+	if(!Krx)
+		m_WasTele = false;
+	if(m_WasTele)
+	{
+		m_PrevPos = m_Pos = m_TelePos;
+		m_TelePos = vec2(0, 0);
+	}
 
 	if(Res)
 	{
@@ -150,7 +160,14 @@ void CLaser::DoBounce()
 			}
 			m_ZeroEnergyBounceInLastTick = Distance == 0.0f;
 
-			m_Bounces++;
+			m_WasTele = Res == TILE_TELEINWEAPON && TeleNumber > 0 && !Collision()->TeleOuts(TeleNumber - 1).empty();
+			if(m_WasTele)
+			{
+				const auto &vOuts = Collision()->TeleOuts(TeleNumber - 1);
+				m_TelePos = vOuts[GameWorld()->m_Core.RandomOr0(vOuts.size())];
+			}
+			else
+				m_Bounces++;
 
 			int BounceNum = GetTuning(m_TuneZone)->m_LaserBounceNum;
 
@@ -169,6 +186,37 @@ void CLaser::DoBounce()
 			m_Energy = -1;
 		}
 	}
+	if(Krx && m_Owner >= 0 && m_Type == WEAPON_LASER)
+		UpdateKrxTeleGun(Coltile, To);
+}
+
+void CLaser::UpdateKrxTeleGun(vec2 Coltile, vec2 To)
+{
+	CCharacter *pOwner = GameWorld()->GetCharacterById(m_Owner);
+	// A spent beam uses the permissions carried from the previous bounce.
+	if(m_Energy <= 0 && !m_TeleCancelled && pOwner && pOwner->Core()->m_HasTelegunLaser)
+	{
+		const bool IgnoreOwner = GameWorld()->m_WorldConfig.m_OldLaser || (m_Bounces == 0 && !m_WasTele);
+		vec2 At, Destination;
+		CCharacter *pTarget = GameWorld()->IntersectCharacter(m_Pos, To, 0.0f, At, IgnoreOwner ? pOwner : nullptr, m_Owner, pOwner->LaserHitDisabled() ? pOwner : nullptr);
+		if(pTarget ? KrxNearestAirPosPlayer(pTarget->m_Pos, &Destination) : KrxNearestAirPos(m_Pos, m_From, &Destination))
+		{
+			pOwner->m_KrxTeleGunPos = Destination;
+			pOwner->m_KrxTeleGunTeleport = true;
+			pOwner->m_KrxBlueTeleGunTeleport = m_BlueTeleport;
+		}
+		return;
+	}
+
+	const int Index = Collision()->GetPureMapIndex(Coltile);
+	if(Collision()->IsTeleportWeapon(Index))
+		return;
+	const int Front = Collision()->GetFrontTileIndex(Index);
+	const int Switch = Collision()->GetSwitchType(Index);
+	const int Delay = Collision()->GetSwitchDelay(Index);
+	const bool LaserSwitch = Delay == 0 || Delay == 3;
+	m_BlueTeleport = Front == TILE_ALLOW_BLUE_TELE_GUN || (LaserSwitch && Switch == TILE_ALLOW_BLUE_TELE_GUN);
+	m_TeleCancelled = !m_BlueTeleport && Front != TILE_ALLOW_TELE_GUN && !(LaserSwitch && Switch == TILE_ALLOW_TELE_GUN);
 }
 
 void CLaser::Tick()

@@ -138,6 +138,11 @@ float CPlayers::GetPlayerTargetAngle(
 			return angle(vec2(Input.m_TargetX, Input.m_TargetY));
 		}
 	}
+	// The recording world advances in discrete steps, but local aim is rendered every frame.
+	if(GameClient()->m_Tas.Active() && ClientId == GameClient()->m_aLocalIds[g_Config.m_ClDummy] &&
+		!GameClient()->m_Snap.m_SpecInfo.m_Active && Client()->State() != IClient::STATE_DEMOPLAYBACK &&
+		!(g_Config.m_KrxFakeAim && g_Config.m_KrxFakeAimVisible))
+		return angle(GameClient()->m_Controls.m_aMousePos[g_Config.m_ClDummy]);
 	if(GameClient()->m_Tas.Active())
 		if(auto *pCharacter = GameClient()->m_Tas.World()->GetCharacterById(ClientId))
 		{
@@ -268,7 +273,7 @@ void CPlayers::RenderHookCollLine(
 	if(!AlwaysRenderHookColl && !RenderHookCollPlayer)
 		return;
 
-	float Intra = GameClient()->m_Tas.Active() ? GameClient()->m_Tas.IntraTick() : (GameClient()->m_aClients[ClientId].m_IsPredicted ? Client()->PredIntraGameTick(g_Config.m_ClDummy) : Client()->IntraGameTick(g_Config.m_ClDummy));
+	float Intra = GameClient()->m_Tas.Active() ? GameClient()->m_Tas.RenderIntra() : (GameClient()->m_aClients[ClientId].m_IsPredicted ? Client()->PredIntraGameTick(g_Config.m_ClDummy) : Client()->IntraGameTick(g_Config.m_ClDummy));
 	float Angle = GetPlayerTargetAngle(&Prev, &Player, ClientId, Intra);
 
 	vec2 Position = GameClient()->m_aClients[ClientId].m_RenderPos;
@@ -471,7 +476,7 @@ void CPlayers::RenderHookCollLine(
 	// Render hook coll line
 	const int HookCollSize = Local ? g_Config.m_ClHookCollSize : g_Config.m_ClHookCollSizeOther;
 
-	float Alpha = GameClient()->IsOtherTeam(ClientId) ? g_Config.m_ClShowOthersAlpha / 100.0f : 1.0f;
+	float Alpha = GameClient()->IsOtherTeam(ClientId) ? GameClient()->m_Camera.ShowOthersAlpha() / 100.0f : 1.0f;
 	Alpha *= (float)g_Config.m_ClHookCollAlpha / 100;
 	if(Alpha <= 0.0f)
 		return;
@@ -552,10 +557,10 @@ void CPlayers::RenderHook(
 		return;
 
 	if(ClientId >= 0)
-		Intra = GameClient()->m_Tas.Active() ? GameClient()->m_Tas.IntraTick() : (GameClient()->m_aClients[ClientId].m_IsPredicted ? Client()->PredIntraGameTick(g_Config.m_ClDummy) : Client()->IntraGameTick(g_Config.m_ClDummy));
+		Intra = GameClient()->m_Tas.Active() ? GameClient()->m_Tas.RenderIntra() : (GameClient()->m_aClients[ClientId].m_IsPredicted ? Client()->PredIntraGameTick(g_Config.m_ClDummy) : Client()->IntraGameTick(g_Config.m_ClDummy));
 
 	bool OtherTeam = GameClient()->IsOtherTeam(ClientId);
-	float Alpha = (OtherTeam || ClientId < 0) ? g_Config.m_ClShowOthersAlpha / 100.0f : 1.0f;
+	float Alpha = (OtherTeam || ClientId < 0) ? GameClient()->m_Camera.ShowOthersAlpha() / 100.0f : 1.0f;
 	if(ClientId == -2) // ghost
 		Alpha = g_Config.m_ClRaceGhostAlpha / 100.0f;
 
@@ -661,9 +666,11 @@ void CPlayers::RenderPlayer(
 	const bool Paused = GameClient()->IsWorldPaused() || GameClient()->IsDemoPlaybackPaused();
 	bool Local = GameClient()->m_Snap.m_LocalClientId == ClientId;
 	bool OtherTeam = GameClient()->IsOtherTeam(ClientId);
-	float Alpha = (OtherTeam || ClientId < 0) ? g_Config.m_ClShowOthersAlpha / 100.0f : 1.0f;
+	float Alpha = (OtherTeam || ClientId < 0) ? GameClient()->m_Camera.ShowOthersAlpha() / 100.0f : 1.0f;
 	if(ClientId == -2) // ghost
 		Alpha = g_Config.m_ClRaceGhostAlpha / 100.0f;
+	if((ClientId == -2 || ClientId >= 0) && GameClient()->m_Tas.Active())
+		Alpha = GameClient()->m_Camera.ShowOthersAlpha() / 100.f;
 	const bool KrxLocal = ClientId >= 0 && ClientId == GameClient()->m_aLocalIds[g_Config.m_ClDummy];
 	if((OpenKrx::KrxProfileActive() && g_Config.m_KrxCustomColorTee) && KrxLocal)
 		KrxTintTee(RenderInfo, KrxPlayerColor(g_Config.m_KrxCustomColorTeeCol, g_Config.m_KrxCustomColorTeeRainbow, Client()->LocalTime()));
@@ -674,14 +681,18 @@ void CPlayers::RenderPlayer(
 	}
 	if((OpenKrx::KrxProfileActive() && !OpenKrx::NrxProfileActive() && g_Config.m_KrxAimbot) && g_Config.m_KrxAimbotTargetGlow && in_range(ClientId, MAX_CLIENTS - 1))
 	{
-		unsigned Glow = 0;
-		if(g_Config.m_KrxAimbotWeaponHook && ClientId == GameClient()->m_Aimbot.HookTarget())
-			Glow = g_Config.m_KrxAimbotTargetGlowHookColor;
-		if(ClientId == GameClient()->m_Aimbot.WeaponTarget() && (ClientId != GameClient()->m_Aimbot.HookTarget() || !g_Config.m_KrxAimbotWeaponHook))
-			Glow = g_Config.m_KrxAimbotTargetGlowWeaponColor;
-		if(Glow)
+		const unsigned *pGlow = nullptr;
+		const int LocalId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
+		const auto *pLocal = GameClient()->KrxPredictedWorld().GetCharacterById(LocalId);
+		if(!pLocal)
+			pLocal = GameClient()->KrxGameWorld().GetCharacterById(LocalId);
+		if(pLocal && g_Config.m_KrxAimbotWeaponHook && ClientId == GameClient()->m_Aimbot.HookTarget())
+			pGlow = &g_Config.m_KrxAimbotTargetGlowHookColor;
+		else if(pLocal && ClientId == GameClient()->m_Aimbot.WeaponTarget() && OpenKrx::CMediumVisuals::WeaponTargetEnabled(pLocal->GetActiveWeapon()))
+			pGlow = &g_Config.m_KrxAimbotTargetGlowWeaponColor;
+		if(pGlow)
 		{
-			ColorHSLA Hsl(Glow);
+			ColorHSLA Hsl(*pGlow);
 			Hsl.l = Hsl.l * .5f + .5f;
 			KrxTintTee(RenderInfo, color_cast<ColorRGBA>(Hsl));
 		}
@@ -693,7 +704,7 @@ void CPlayers::RenderPlayer(
 	RenderInfo.m_Size = 64.0f;
 
 	if(ClientId >= 0)
-		Intra = GameClient()->m_Tas.Active() ? GameClient()->m_Tas.IntraTick() : (GameClient()->m_aClients[ClientId].m_IsPredicted ? Client()->PredIntraGameTick(g_Config.m_ClDummy) : Client()->IntraGameTick(g_Config.m_ClDummy));
+		Intra = GameClient()->m_Tas.Active() ? GameClient()->m_Tas.RenderIntra() : (GameClient()->m_aClients[ClientId].m_IsPredicted ? Client()->PredIntraGameTick(g_Config.m_ClDummy) : Client()->IntraGameTick(g_Config.m_ClDummy));
 
 	static float s_LastGameTickTime = Client()->GameTickTime(g_Config.m_ClDummy);
 	static float s_LastPredIntraTick = Client()->PredIntraGameTick(g_Config.m_ClDummy);
@@ -715,7 +726,7 @@ void CPlayers::RenderPlayer(
 	float AttackTicksPassed = AttackTime * (float)Client()->GameTickSpeed();
 	if(GameClient()->m_Tas.Active() && ClientId >= 0)
 	{
-		Intra = GameClient()->m_Tas.IntraTick();
+		Intra = GameClient()->m_Tas.RenderIntra();
 		AttackTime = (GameClient()->m_Tas.World()->GameTick() - 1 - Player.m_AttackTick + Intra) / 50.0f;
 		LastAttackTime = AttackTime;
 		AttackTicksPassed = AttackTime * 50;
@@ -725,6 +736,24 @@ void CPlayers::RenderPlayer(
 
 	vec2 Direction = direction(Angle);
 	vec2 Vel = mix(vec2(Prev.m_VelX / 256.0f, Prev.m_VelY / 256.0f), vec2(Player.m_VelX / 256.0f, Player.m_VelY / 256.0f), Intra);
+
+	if(OpenKrx::KrxProfileActive() && in_range(ClientId, MAX_CLIENTS - 1))
+	{
+		if(KrxLocal)
+		{
+			if(Client()->State() == IClient::STATE_ONLINE)
+			{
+				GameClient()->m_Tas.RenderReplayMarkers();
+				GameClient()->m_RescueBots.RenderUnfreeze(GameClient());
+			}
+			GameClient()->m_PreTasVisuals.RenderTrajectory();
+			GameClient()->m_MediumVisuals.RenderTrail();
+			GameClient()->m_PreTasVisuals.RenderPlayerIndicator();
+			GameClient()->m_KrxAutoEdgeNew.RenderEdges();
+			GameClient()->m_Avoid.Render(GameClient());
+		}
+		GameClient()->m_MediumVisuals.RenderAimLines(ClientId, Angle, Position);
+	}
 
 	GameClient()->m_Flow.Add(Position, Vel * 100.0f, 10.0f);
 
@@ -967,6 +996,8 @@ void CPlayers::RenderPlayer(
 		RenderTools()->RenderTee(&State, &RenderInfo, Player.m_Emote, Direction, ShadowPosition, g_Config.m_ClUnpredictedShadowAlpha / 100.f); // render ghost
 	}
 
+	if(OpenKrx::KrxProfileActive() && KrxLocal)
+		GameClient()->m_MediumVisuals.RenderTargetIndicators();
 	RenderTools()->RenderTee(&State, &RenderInfo, Player.m_Emote, Direction, Position, Alpha);
 
 	float TeeAnimScale, TeeBaseSize;
@@ -1144,7 +1175,7 @@ void CPlayers::OnRender()
 		}
 
 		const int ClientId = Client.ClientId();
-		float Alpha = (GameClient()->IsOtherTeam(ClientId) || ClientId < 0) ? g_Config.m_ClShowOthersAlpha / 100.f : 1.f;
+		float Alpha = (GameClient()->IsOtherTeam(ClientId) || ClientId < 0) ? GameClient()->m_Camera.ShowOthersAlpha() / 100.f : 1.f;
 		if(ClientId == -2) // ghost
 		{
 			Alpha = g_Config.m_ClRaceGhostAlpha / 100.f;

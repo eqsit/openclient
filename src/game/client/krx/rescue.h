@@ -29,8 +29,12 @@ namespace OpenKrx
 		struct CPulse
 		{
 			int m_Modulo = 0;
-			bool Release(CNetObj_PlayerInput &Input, int GameTick);
-			void Press(CNetObj_PlayerInput &Input);
+			int m_Fire = -1;
+			int m_ClientId = -1;
+			int m_Slot = -1;
+			bool Owns(int Fire, int ClientId, int Slot) const;
+			bool Release(CNetObj_PlayerInput &Input, int GameTick, int ClientId, int Slot, bool PhysicalFire);
+			void Press(CNetObj_PlayerInput &Input, int ClientId, int Slot);
 		};
 		CPulse m_AledPulse;
 		CPulse m_UnfreezePulse;
@@ -57,8 +61,12 @@ namespace OpenKrx
 			vec2 m_Aim = vec2(0, 0);
 		};
 		void OnReset();
+		bool OwnsPendingFire(int Fire, int ClientId, int Slot) const;
+		void ReleaseOwnedInput(CNetObj_PlayerInput &Input, int ClientId, int Slot, bool PhysicalFire, bool PhysicalHook);
 		void ResetTasAim()
 		{
+			m_AledPulse = {};
+			m_UnfreezePulse = {};
 			m_LastUnfreezeAim = {};
 			m_UnfreezeAimReleased = true;
 		}
@@ -84,7 +92,7 @@ namespace OpenKrx
 			int DummyHookedPlayer, float MouseRadius, CNetObj_PlayerInput DummyInput);
 		// New 1.36.1 helper33c4f0: evaluate hammer now and at delays1..5.
 		static std::optional<CNetObj_PlayerInput> SearchDummyHammerWorld(const CGameWorld &Source, int DummyId, int LocalId, float MouseRadius, int MaxDelay = 5);
-		static CNetObj_PlayerInput DummyFlyWorld(const CGameWorld &Source, int LocalId, int DummyId,
+		static CNetObj_PlayerInput DummyFlyWorld(CGameWorld &Source, int LocalId, int DummyId,
 			CNetObj_PlayerInput DummyInput, CNetObj_PlayerInput OtherLiveInput, int ActiveDirection,
 			bool AllowHook, bool Kinta, float MouseRadius, CGameClient *pGameClient = nullptr);
 	};

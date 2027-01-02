@@ -1,5 +1,15 @@
 # Changes
 
+## Unreleased
+
+- Fixed an extra jump on respawn when TAS auto-restarted a replay that ended with jump held.
+- Rewinding and stepping forward after switching characters now keeps main and dummy inputs on the correct tracks. Switching between KRX and NRX preserves each profile’s recording.
+- TAS now asks before overwriting an existing replay. Fent keeps the previous recording until it produces new input and flags incomplete routes.
+- Fixed stuck fire and hook inputs when entering spectator mode, and stale automatic inputs when switching to NRX Fly.
+- Auto Unfreeze and Auto Shotgun now enforce the same 1–100 point range in config files and in the menu.
+- Auto Verify no longer freezes the client while waiting for a network response. Hiding the HUD or switching to Null stops Now Playing cover downloads.
+- Fixed a startup crash with an invalid custom Discord ID. Disabling Discord activity now takes effect immediately.
+
 ## v2.4.3
 
 - Saving a replay now rejects names already in use or queued for saving. Existing recordings are preserved.

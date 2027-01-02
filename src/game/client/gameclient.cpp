@@ -780,8 +780,9 @@ void CGameClient::SyncFeatureProfile()
 		const int Left = m_Controls.m_aInputDirectionLeft[ActiveSlot];
 		const int Right = m_Controls.m_aInputDirectionRight[ActiveSlot];
 		const int Hook = m_Controls.m_aPhysicalHook[ActiveSlot];
-		const int Jump = m_Controls.m_PhysicalJump;
-		const bool JumpConsumed = m_Controls.m_ManualJumpConsumed;
+		auto Jump = m_Controls.m_aManualJump[ActiveSlot];
+		Jump.m_Suppressed = false;
+		m_Controls.ResetProfileInput();
 		const bool Fire = m_Controls.m_aPhysicalFire[ActiveSlot];
 		for(int Slot = 0; Slot < NUM_DUMMIES; ++Slot)
 		{
@@ -792,11 +793,10 @@ void CGameClient::SyncFeatureProfile()
 				if(const int *pLastSent = Client()->GetInput(Client()->PredGameTick(ActiveSlot), Dummy))
 					mem_copy(&Previous, pLastSent, sizeof(Previous));
 			}
-			m_Controls.ResetInput(Slot);
+			m_Controls.ResetInput(Slot, !Dummy);
 			m_Controls.m_aInputData[Slot] = m_Controls.m_aLastData[Slot] = ReleasedProfileInput(Previous);
 			if(!Dummy && Fire)
 				m_Controls.m_aInputData[Slot].m_Fire = (static_cast<unsigned>(Previous.m_Fire) | 1U) & INPUT_STATE_MASK;
-			m_Controls.m_aMouseOnAction[Slot] = false;
 			m_Controls.m_aMousePosOnAction[Slot] = vec2(0.0f, 0.0f);
 			if(Dummy)
 				m_LastDummyPacket = Previous;
@@ -805,12 +805,12 @@ void CGameClient::SyncFeatureProfile()
 		m_Controls.m_aInputDirectionLeft[ActiveSlot] = Left;
 		m_Controls.m_aInputDirectionRight[ActiveSlot] = Right;
 		m_Controls.m_aPhysicalHook[ActiveSlot] = Active.m_Hook = Hook;
-		m_Controls.m_PhysicalJump = Jump;
-		m_Controls.m_ManualJumpConsumed = JumpConsumed;
-		Active.m_Jump = Jump && !JumpConsumed;
+		m_Controls.m_aManualJump[ActiveSlot] = Jump;
+		m_Controls.m_PhysicalJump = Jump.m_Held;
+		Active.m_Jump = Jump.m_Held && !Jump.m_Consumed;
 		m_Controls.m_aPhysicalFire[ActiveSlot] = Fire;
 
-		m_Controls.m_LastSendTime = 0;
+		m_Controls.m_LastMenuSendTime = 0;
 		m_NrxDummyWasManual = m_NrxDummyWasPair = false;
 		m_DummyInput = m_HammerInput = m_Controls.m_aInputData[!ActiveSlot];
 		m_DummyFire = 0;
@@ -848,21 +848,11 @@ void CGameClient::OnUpdate()
 		}
 	}
 
-	std::fill(std::begin(m_Controls.m_aMouseOnAction), std::end(m_Controls.m_aMouseOnAction), false);
-
 	// handle key presses
 	Input()->ConsumeEvents([&](const IInput::CEvent &Event) {
 		OnInput(Event);
 	});
-
-	if(g_Config.m_ClSubTickAiming)
-	{
-		for(int Dummy = 0; Dummy < NUM_DUMMIES; Dummy++)
-		{
-			if(m_Controls.m_aMouseOnAction[Dummy])
-				m_Controls.m_aMousePosOnAction[Dummy] = m_Controls.m_aMousePos[Dummy];
-		}
-	}
+	m_Controls.FinishSubTick();
 
 	for(auto &pComponent : m_vpAll)
 	{
@@ -888,13 +878,48 @@ void CGameClient::OnInput(const IInput::CEvent &Event)
 void CGameClient::OnDummySwap()
 {
 	const int OldSlot = !g_Config.m_ClDummy;
-	m_KrxAutoEdgeNew.OnReset();
-	m_PilotBot.OnReset();
-	m_Tas.ResetFollowPath();
 	auto &OldInput = m_Controls.m_aInputData[OldSlot];
-	if(m_RocketSave.OwnsPendingFire(OldInput.m_Fire, m_aLocalIds[OldSlot], OldSlot))
+	m_PilotBot.OnReset();
+	m_KrxAutoEdgeNew.OnReset();
+	if(OpenKrx::KrxProfileActive() && !g_Config.m_KrxLoadReplay)
+	{
+		auto &Last = m_Controls.m_aLastData[OldSlot];
+		const int Id = m_aLocalIds[OldSlot];
+		const bool Fire = m_Controls.m_aPhysicalFire[OldSlot];
+		const bool Hook = m_Controls.m_aPhysicalHook[OldSlot];
+		auto &Simple = m_Controls.m_aKrxInput[OldSlot];
+		if(Simple.m_HookSpamCounter >= 0)
+			OldInput.m_Hook = Hook;
+		Simple.m_HookSpamCounter = -1;
+		Simple.m_RehookPending = false;
+		m_MediumBots.ReleaseJetFire(OldInput, Fire);
+		m_Aimbot.ReleaseOwnedInput(OldInput, Id, OldSlot, Fire, Hook);
+		m_RescueBots.ReleaseOwnedInput(OldInput, Id, OldSlot, Fire, Hook);
+		Last.m_Fire = OldInput.m_Fire;
+		Last.m_Hook = OldInput.m_Hook;
+	}
+	// Never leave the cancelled preparation selected on the inactive tee.
+	// Manual weapon commands relinquish ownership before changing Wanted.
+	if(!g_Config.m_KrxRecordReplay && !g_Config.m_KrxLoadReplay && m_RocketSave.OwnsWeaponRestore(m_aLocalIds[OldSlot], OldSlot))
+	{
+		if(OldInput.m_WantedWeapon == WEAPON_GRENADE + 1)
+			OldInput.m_WantedWeapon = 0;
+		auto &Last = m_Controls.m_aLastData[OldSlot];
+		if(Last.m_WantedWeapon == WEAPON_GRENADE + 1)
+			Last.m_WantedWeapon = 0;
+	}
+	// The inactive tee will no longer run Rocket's release timer. Finish only
+	// the synthetic press we own before handing this input to the dummy.
+	if(!g_Config.m_KrxRecordReplay && !g_Config.m_KrxLoadReplay &&
+		!m_Controls.m_aPhysicalFire[OldSlot] &&
+		m_RocketSave.OwnsPendingFire(OldInput.m_Fire, m_aLocalIds[OldSlot], OldSlot))
+	{
 		OldInput.m_Fire = (OldInput.m_Fire + 1) & INPUT_STATE_MASK;
+		m_Controls.m_aLastData[OldSlot].m_Fire = OldInput.m_Fire;
+	}
 	m_RocketSave.OnReset();
+	if(OpenKrx::NullProfileActive())
+		m_Tas.ResetFollowPath();
 	auto PreviousDummyPacket = m_LastDummyPacket;
 	const bool LostDummy = !Client()->DummyConnected() && !g_Config.m_ClDummy;
 	if(LostDummy && (OpenKrx::NrxProfileActive() || OpenKrx::NullProfileActive()))
@@ -913,6 +938,14 @@ void CGameClient::OnDummySwap()
 		if(const int *pLast = Client()->GetInput(Client()->PredGameTick(OldSlot), true))
 			mem_copy(&m_LastDummyPacket, pLast, sizeof(m_LastDummyPacket));
 	}
+	if(OpenKrx::KrxProfileActive() && (g_Config.m_KrxRecordReplay || g_Config.m_KrxLoadReplay))
+	{
+		const int Fire = m_DummyInput.m_Fire;
+		m_DummyInput = OldInput;
+		m_Controls.m_aInputData[g_Config.m_ClDummy].m_Fire = Fire;
+		return;
+	}
+	m_Controls.ReleaseDummyButtons(g_Config.m_ClDummy, true);
 	if(g_Config.m_ClDummyResetOnSwitch)
 	{
 		int PlayerOrDummy = (g_Config.m_ClDummyResetOnSwitch == 2) ? g_Config.m_ClDummy : (!g_Config.m_ClDummy);
@@ -959,14 +992,19 @@ void CGameClient::OnDummySwap()
 	{
 		const int Slot = g_Config.m_ClDummy;
 		const int Hook = m_Controls.m_aPhysicalHook[Slot];
-		m_Controls.ResetInput(Slot);
+		m_Controls.m_aPhysicalFire[Slot] = false;
+		m_Controls.ResetInput(Slot, Hook != 0);
 		m_Controls.m_aInputData[Slot] = m_Controls.m_aLastData[Slot] = ReleasedProfileInput(PreviousDummyPacket);
 		m_Controls.m_aPhysicalHook[Slot] = m_Controls.m_aInputData[Slot].m_Hook = Hook;
-		m_Controls.m_LastSendTime = 0;
+		m_Controls.m_LastMenuSendTime = 0;
 	}
 	m_Controls.m_aInputData[g_Config.m_ClDummy].m_Fire = PrevDummyFire;
 	if(LostDummy)
 		m_LastDummyPacket = {};
+	// Null keeps the previous wire value until its release is transmitted.
+	if(!OpenKrx::NullProfileActive())
+		m_Controls.m_aLastData[g_Config.m_ClDummy].m_Fire = PrevDummyFire;
+	m_Controls.m_aLastSendTick[g_Config.m_ClDummy] = -1;
 	m_IsDummySwapping = 1;
 }
 
@@ -1082,14 +1120,12 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		}
 		return m_Controls.SnapInput(pData);
 	}
-	if(m_aLocalIds[!g_Config.m_ClDummy] < 0)
-	{
-		return 0;
-	}
 
 	const int Slot = !g_Config.m_ClDummy;
 	const int DummyId = m_aLocalIds[Slot];
 	const bool ValidDummy = DummyId >= 0 && DummyId < MAX_CLIENTS;
+	if(!ValidDummy && (OpenKrx::NrxProfileActive() || OpenKrx::NullProfileActive()))
+		return 0;
 	if(m_DummyProfileReleasePending && ValidDummy)
 	{
 		m_DummyProfileReleasePending = false;
@@ -1172,12 +1208,20 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		// A release must reach the server even when the active tee sent no input.
 		const bool ReleasePending = NullSelected &&
 			(Moving(m_LastDummyPacket) || m_DummyInput.m_Fire != m_LastDummyPacket.m_Fire);
-		if(!Force && !Moving(m_DummyInput) && !ReleasePending && !LaserApplied &&
+		if(NullSelected && !Force && !Moving(m_DummyInput) && !ReleasePending && !LaserApplied &&
 			mem_comp(&BeforeNull, &m_DummyInput, sizeof(m_DummyInput)) == 0)
 		{
 			return 0;
 		}
 
+		// Suppress only repeated idle packets. Never lose a release, a weapon change
+		// or the first neutral packet after movement, even on a non-forced tick.
+		if(!NullSelected && !Force && !m_DummyInput.m_Direction && !m_DummyInput.m_Jump && !m_DummyInput.m_Hook)
+		{
+			const auto *pPrevious = Client()->GetInput(Client()->PredGameTick(g_Config.m_ClDummy), 1);
+			if(pPrevious && mem_comp(pPrevious, &m_DummyInput, sizeof(m_DummyInput)) == 0)
+				return 0;
+		}
 		m_LastDummyPacket = m_DummyInput;
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
@@ -1189,9 +1233,15 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		if(m_DummyFire % 25 != 0)
 		{
 			m_DummyFire++;
+			if(!NullSelected)
+			{
+				m_LastDummyPacket = m_HammerInput;
+				mem_copy(pData, &m_HammerInput, sizeof(m_HammerInput));
+				return sizeof(m_HammerInput);
+			}
 			// A hook reset is independent of the next hammer swing. Release
 			// the old press without creating an extra one on the new tee.
-			if(NullSelected && m_LastDummyPacket.m_Hook != int(DummyHookHeld()))
+			if(m_LastDummyPacket.m_Hook != int(DummyHookHeld()))
 			{
 				m_HammerInput = IdleDummyInput();
 				m_LastDummyPacket = m_HammerInput;
@@ -1212,11 +1262,25 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			m_DummyInput.m_WantedWeapon = WEAPON_HAMMER + 1;
 		}
 
-		const vec2 Dir = m_LocalCharacterPos - m_aClients[DummyId].m_Predicted.m_Pos;
-		m_HammerInput.m_TargetX = (int)Dir.x;
-		m_HammerInput.m_TargetY = (int)Dir.y;
 		if(NullSelected)
+		{
+			const vec2 Aim = m_LocalCharacterPos - m_aClients[DummyId].m_Predicted.m_Pos;
+			m_HammerInput.m_TargetX = (int)Aim.x;
+			m_HammerInput.m_TargetY = (int)Aim.y;
 			m_HammerInput.m_Hook = DummyHookHeld();
+		}
+		else
+		{
+			const auto *pMain = m_PredictedWorld.GetCharacterById(m_aLocalIds[g_Config.m_ClDummy]);
+			const auto *pOther = m_PredictedWorld.GetCharacterById(m_aLocalIds[!g_Config.m_ClDummy]);
+			if(pMain && pOther)
+			{
+				const vec2 Dir = pMain->m_Pos - pOther->m_Pos;
+				m_HammerInput.m_TargetX = (int)Dir.x;
+				m_HammerInput.m_TargetY = (int)Dir.y;
+				m_Controls.m_aInputData[!g_Config.m_ClDummy] = m_HammerInput;
+			}
+		}
 
 		m_LastDummyPacket = m_HammerInput;
 		mem_copy(pData, &m_HammerInput, sizeof(m_HammerInput));
@@ -1441,6 +1505,11 @@ void CGameClient::UpdatePositions()
 		ResetMultiView();
 
 	UpdateRenderedCharacters();
+	if(m_Tas.Active())
+	{
+		const auto *pLive = m_PredictedWorld.GetCharacterById(m_aLocalIds[g_Config.m_ClDummy]);
+		m_MediumVisuals.CaptureLiveTrail(m_LocalCharacterPos, pLive ? pLive->Core()->m_Vel : m_PredictedChar.m_Vel);
+	}
 	m_Tas.ApplyRenderState();
 }
 
@@ -1485,8 +1554,8 @@ void CGameClient::OnRender()
 	}
 
 	// update camera data prior to CControls::OnRender to allow CControls::m_aTargetPos to compensate using camera data
-	m_Fent.UpdateScanCamera();
 	m_Camera.UpdateCamera();
+	m_Fent.UpdateScanCamera();
 
 	UpdateSpectatorCursor();
 
@@ -1527,7 +1596,7 @@ void CGameClient::OnRender()
 				if(
 					str_comp(m_aClients[m_aLocalIds[0]].m_aName, Client()->PlayerName()) ||
 					str_comp(m_aClients[m_aLocalIds[0]].m_aClan, g_Config.m_PlayerClan) ||
-					m_aClients[m_aLocalIds[0]].m_Country != g_Config.m_PlayerCountry ||
+					m_aClients[m_aLocalIds[0]].m_Country != (g_Config.m_PlayerCountry == 1000 ? CountryCode::DEFAULT : g_Config.m_PlayerCountry) ||
 					str_comp(m_aClients[m_aLocalIds[0]].m_aSkinName, g_Config.m_ClPlayerSkin) ||
 					m_aClients[m_aLocalIds[0]].m_UseCustomColor != g_Config.m_ClPlayerUseCustomColor ||
 					m_aClients[m_aLocalIds[0]].m_ColorBody != (int)g_Config.m_ClPlayerColorBody ||
@@ -1559,7 +1628,7 @@ void CGameClient::OnRender()
 					if(
 						str_comp(m_aClients[m_aLocalIds[1]].m_aName, Client()->DummyName()) ||
 						str_comp(m_aClients[m_aLocalIds[1]].m_aClan, g_Config.m_ClDummyClan) ||
-						m_aClients[m_aLocalIds[1]].m_Country != g_Config.m_ClDummyCountry ||
+						m_aClients[m_aLocalIds[1]].m_Country != (g_Config.m_ClDummyCountry == 1000 ? CountryCode::DEFAULT : g_Config.m_ClDummyCountry) ||
 						str_comp(m_aClients[m_aLocalIds[1]].m_aSkinName, g_Config.m_ClDummySkin) ||
 						m_aClients[m_aLocalIds[1]].m_UseCustomColor != g_Config.m_ClDummyUseCustomColor ||
 						m_aClients[m_aLocalIds[1]].m_ColorBody != (int)g_Config.m_ClDummyColorBody ||
@@ -2001,6 +2070,36 @@ void CGameClient::OnStateChange(int NewState, int OldState)
 	// then change the state
 	for(auto &pComponent : m_vpAll)
 		pComponent->OnStateChange(NewState, OldState);
+
+	if(!OpenKrx::KrxProfileActive())
+	{
+		m_KrxJoinedTick = 0;
+		return;
+	}
+
+	if(NewState == IClient::STATE_ONLINE)
+	{
+		m_KrxJoinedTick = Client()->PredGameTick(g_Config.m_ClDummy);
+		Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "KRX", "Joined the server");
+	}
+	else
+	{
+		if(NewState == IClient::STATE_OFFLINE && OldState == IClient::STATE_ONLINE &&
+			(str_startswith(Client()->ErrorString(), "Kicked") || str_startswith(Client()->ErrorString(), "You have been banned")))
+		{
+			const int Tick = Client()->PredGameTick(g_Config.m_ClDummy);
+			char aDuration[96];
+			if(Tick == 0 || m_KrxJoinedTick == 0)
+				str_copy(aDuration, "Time on server: unknown");
+			else
+			{
+				const int Seconds = (Tick - m_KrxJoinedTick) / 50;
+				str_format(aDuration, sizeof(aDuration), "Time on server: %dm %ds", Seconds / 60, Seconds % 60);
+			}
+			Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "KRX", aDuration);
+		}
+		m_KrxJoinedTick = 0;
+	}
 }
 
 void CGameClient::OnShutdown()
@@ -2161,7 +2260,6 @@ void CGameClient::ProcessEvents()
 			const CNetEvent_Explosion *pEvent = (const CNetEvent_Explosion *)Item.m_pData;
 
 			vec2 ExplosionPos = vec2(pEvent->m_X, pEvent->m_Y);
-			m_KrxMovementPreTas.ObserveExplosion(ExplosionPos, m_GameWorld.GameTick());
 			if(!m_PredictedWorld.CheckPredictedEventHandled(CGameWorld::CPredictedEvent(Item.m_Type, ExplosionPos, -1, Client()->GameTick(g_Config.m_ClDummy))))
 			{
 				m_Effects.Explosion(ExplosionPos, Alpha);
@@ -2658,7 +2756,7 @@ void CGameClient::OnNewSnapshot(bool DummySwapped)
 					pClient->m_HasTelegunGun = pCharacterData->m_Flags & CHARACTERFLAG_TELEGUN_GUN;
 					pClient->m_HasTelegunLaser = pCharacterData->m_Flags & CHARACTERFLAG_TELEGUN_LASER;
 
-					pClient->m_Predicted.ReadDDNet(pCharacterData);
+					pClient->m_Predicted.ReadDDNet(pCharacterData, OpenKrx::KrxProfileActive() && OpenKrx::IsKrxFng(this));
 
 					m_Teams.SetSolo(Item.m_Id, pClient->m_Solo);
 				}
@@ -3013,16 +3111,16 @@ void CGameClient::OnNewSnapshot(bool DummySwapped)
 		// update state
 		m_aShowOthers[g_Config.m_ClDummy] = SHOW_OTHERS_ONLY_TEAM;
 	}
-	else if(m_aShowOthers[g_Config.m_ClDummy] == SHOW_OTHERS_NOT_SET || m_aShowOthers[g_Config.m_ClDummy] != g_Config.m_ClShowOthers)
+	else if(m_aShowOthers[g_Config.m_ClDummy] == SHOW_OTHERS_NOT_SET || m_aShowOthers[g_Config.m_ClDummy] != m_Camera.ShowOthers())
 	{
 		{
 			CNetMsg_Cl_ShowOthers Msg;
-			Msg.m_Show = g_Config.m_ClShowOthers;
+			Msg.m_Show = m_Camera.ShowOthers();
 			Client()->SendPackMsgActive(&Msg, MSGFLAG_VITAL);
 		}
 
 		// update state
-		m_aShowOthers[g_Config.m_ClDummy] = g_Config.m_ClShowOthers;
+		m_aShowOthers[g_Config.m_ClDummy] = m_Camera.ShowOthers();
 	}
 
 	if(m_aEnableSpectatorCount[0] == -1 || m_aEnableSpectatorCount[0] != g_Config.m_ClShowhudSpectatorCount)
@@ -3040,9 +3138,9 @@ void CGameClient::OnNewSnapshot(bool DummySwapped)
 		m_aEnableSpectatorCount[1] = g_Config.m_ClShowhudSpectatorCount;
 	}
 
+	m_Camera.UpdateCamera();
 	if(DummySwapped)
 		m_Fent.UpdateScanCamera();
-	m_Camera.UpdateCamera();
 
 	float ShowDistanceZoom = m_Camera.m_Zoom;
 	float Zoom = m_Camera.m_Zoom;
@@ -3152,7 +3250,7 @@ void CGameClient::OnNewSnapshot(bool DummySwapped)
 					Client()->IntraGameTick(g_Config.m_ClDummy));
 				float Alpha = 1.0f;
 				if(IsOtherTeam(i))
-					Alpha = g_Config.m_ClShowOthersAlpha / 100.0f;
+					Alpha = m_Camera.ShowOthersAlpha() / 100.0f;
 				const float Volume = 1.0f; // TODO snd_game_volume_others
 
 				const bool Grounded = Collision()->IsOnGround(vec2(m_Snap.m_aCharacters[i].m_Prev.m_X, m_Snap.m_aCharacters[i].m_Prev.m_Y), CCharacterCore::PhysicalSize());
@@ -3375,18 +3473,13 @@ void CGameClient::OnPredict()
 
 	const int FastInputTicks = OpenKrx::KrxProfileActive() && !NrxNullFlyActive() ? g_Config.m_ClFastInput : 0;
 	const int EndTick = Client()->PredGameTick(g_Config.m_ClDummy) + FastInputTicks;
-	const int PredictionTick = FastInputTicks ? Client()->PredGameTick(g_Config.m_ClDummy) + g_Config.m_ClFastInputOthers : Client()->GetPredictionTick();
+	const int PredictionTick = Client()->GetPredictionTick();
 	bool SavedFastInputWorld = false;
 	// predict
 	for(int Tick = Client()->GameTick(g_Config.m_ClDummy) + 1; Tick <= EndTick; Tick++)
 	{
 		const bool FastInputVisualTick = FastInputTicks && Tick == EndTick;
-		if(FastInputVisualTick)
-		{
-			// Keep speculative input out of the world consumed by Avoid/Rocket.
-			m_FastInputWorld.CopyWorldIsolated(&m_PredictedWorld);
-			SavedFastInputWorld = true;
-		}
+
 
 		// fetch the previous characters
 		if(Tick == PredictionTick)
@@ -3439,6 +3532,11 @@ void CGameClient::OnPredict()
 		if(Tick == PredictionTick)
 		{
 			m_PrevPredictedWorld.CopyWorld(&m_PredictedWorld);
+			if(FastInputTicks)
+			{
+				m_FastInputWorld.CopyWorldIsolated(&m_PredictedWorld);
+				SavedFastInputWorld = true;
+			}
 
 			for(int i = 0; i < MAX_CLIENTS; i++)
 				if(CCharacter *pChar = m_PredictedWorld.GetCharacterById(i))
@@ -3482,15 +3580,11 @@ void CGameClient::OnPredict()
 					m_Sounds.PlayAndRecord(CSounds::CHN_WORLD, SOUND_HOOK_ATTACH_GROUND, 1.0f, Pos);
 				if(Events & COREEVENT_HOOK_HIT_NOHOOK)
 					m_Sounds.PlayAndRecord(CSounds::CHN_WORLD, SOUND_HOOK_NOATTACH, 1.0f, Pos);
-				if(Events & COREEVENT_HOOK_ATTACH_PLAYER)
-				{
-					m_PredictedWorld.CreatePredictedSound(Pos, SOUND_HOOK_ATTACH_PLAYER, pLocalChar->GetCid());
-				}
 			}
 		}
 
 		// check if we want to trigger predicted airjump for dummy
-		if(!FastInputVisualTick && AntiPingPlayers() && pDummyChar && Tick > m_aLastNewPredictedTick[!Dummy])
+		if(AntiPingPlayers() && pDummyChar && Tick > m_aLastNewPredictedTick[!Dummy])
 		{
 			m_aLastNewPredictedTick[!Dummy] = Tick;
 			vec2 Pos = pDummyChar->Core()->m_Pos;
@@ -4363,6 +4457,7 @@ void CGameClient::UpdatePrediction()
 		}
 
 	// update the local gameworld with the new snapshot
+	m_GameWorld.m_WorldConfig.m_KrxFngSnapshot = OpenKrx::KrxProfileActive() && OpenKrx::IsKrxFng(this);
 	m_GameWorld.NetObjBegin(m_Teams, m_Snap.m_LocalClientId);
 
 	for(int i = 0; i < MAX_CLIENTS; i++)
@@ -4855,7 +4950,7 @@ vec2 CGameClient::GetSmoothPos(int ClientId)
 			const bool FastInputOthers = FastInputTicks && g_Config.m_ClFastInputOthers && ClientId != m_Snap.m_LocalClientId;
 			if(FastInputOthers)
 				SmoothTick -= FastInputTicks;
-			if(SmoothTick > 0 && m_aClients[ClientId].m_aPredTick[(SmoothTick - 1) % 200] >= Client()->PrevGameTick(g_Config.m_ClDummy) && m_aClients[ClientId].m_aPredTick[SmoothTick % 200] <= Client()->PredGameTick(g_Config.m_ClDummy) + (FastInputOthers ? FastInputTicks : 0))
+			if(SmoothTick > 0 && m_aClients[ClientId].m_aPredTick[(SmoothTick - 1) % 200] >= Client()->PrevGameTick(g_Config.m_ClDummy) && m_aClients[ClientId].m_aPredTick[SmoothTick % 200] <= Client()->PredGameTick(g_Config.m_ClDummy) + FastInputTicks)
 				Pos[i] = mix(m_aClients[ClientId].m_aPredPos[(SmoothTick - 1) % 200][i], m_aClients[ClientId].m_aPredPos[SmoothTick % 200][i], SmoothIntra);
 		}
 	}

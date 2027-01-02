@@ -45,9 +45,10 @@ namespace OpenKrx
 	private:
 		CBlatantPlanner m_Planner;
 		CDiagnostic m_Diagnostic;
+		int m_OwnerSlot = -1;
+		int m_OwnerClientId = -1;
+		bool m_OwnerTas = false;
 		bool m_WasActive = false;
-		int m_LastClientId = -1;
-		int m_LastSlot = -1;
 		bool m_OwnsHook = false;
 	};
 

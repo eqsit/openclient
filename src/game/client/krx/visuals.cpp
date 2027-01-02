@@ -21,6 +21,7 @@
 #include <game/client/projectile_data.h>
 #include <game/client/ui_rect.h>
 #include <game/collision.h>
+#include <game/version.h>
 
 #include <algorithm>
 #include <cmath>
@@ -28,8 +29,21 @@
 
 namespace OpenKrx
 {
+	void CMediumVisuals::ResetNowPlaying()
+	{
+		m_NowPlaying.Track(false);
+		m_NowPlayingRendered = false;
+		m_NowPlayingSince = 0;
+		m_NowPlayingText.clear();
+		if(m_NowPlayingArt.IsValid())
+			Graphics()->UnloadTexture(&m_NowPlayingArt);
+		m_pNowPlayingArt.reset();
+	}
+
 	void CMediumVisuals::OnReset()
 	{
+		// Switching to Null disables this component before the next render pass.
+		ResetNowPlaying();
 		m_LastTrail = m_LastIdentity = 0;
 		m_HudPhase = m_WatermarkPhase = 0;
 		for(auto &Trail : m_aTeeTrail)
@@ -96,26 +110,23 @@ namespace OpenKrx
 		CGameWorld Copy;
 		Copy.CopyWorldIsolated(&Source);
 		const auto *pTune = Source.GlobalTuning();
-		auto *pLaser = new CLaser(&Copy, Pos, Dir, pTune->m_LaserReach, Owner, Type);
-		int LastEval = -1;
-		for(int Step = 0; Step < 2048; ++Step)
+		float Energy = pTune->m_LaserReach;
+		const int Limit = (int)pTune->m_LaserBounceNum;
+		// Each reflection is a fresh probe in the same frozen world. Check the
+		// limit after drawing the reflection, including the first at limit zero.
+		for(int Segment = 0; Segment < 2048; ++Segment)
 		{
-			bool Exists = false;
-			for(auto *pEntity = Copy.FindFirst(CGameWorld::ENTTYPE_LASER); pEntity; pEntity = pEntity->TypeNext())
-				if(pEntity == pLaser)
-				{
-					Exists = true;
-					break;
-				}
-			if(!Exists)
+			const auto *pLaser = new CLaser(&Copy, Pos, Dir, Energy, Segment ? -1 : Owner, Type);
+			const vec2 End = pLaser->m_Pos;
+			const auto Truncate = [](vec2 Point) { return vec2(std::trunc(Point.x), std::trunc(Point.y)); };
+			Result.push_back({Truncate(pLaser->GetFrom()), Truncate(End)});
+			if((Segment && Segment >= Limit) || Energy <= 0 || !pLaser->GetBounces() || End == Pos)
 				break;
-			if(pLaser->GetEvalTick() != LastEval)
-			{
-				Result.push_back({pLaser->GetFrom(), pLaser->m_Pos});
-				LastEval = pLaser->GetEvalTick();
-			}
-			++Copy.m_GameTick;
-			Copy.Tick();
+			Energy -= distance(Pos, End) + pTune->m_LaserBounceCost;
+			if(Energy < 0)
+				break;
+			Pos = End;
+			Dir = pLaser->BounceDirection();
 		}
 		return Result;
 	}
@@ -123,9 +134,9 @@ namespace OpenKrx
 	void CMediumVisuals::WorldLine(vec2 From, vec2 To, ColorRGBA Color, float Width)
 	{
 		const vec2 Difference = To - From;
-		if(length(Difference) < .001f)
+		if(length(Difference) < 1.f)
 			return;
-		const vec2 Perp = vec2(-Difference.y, Difference.x) / length(Difference) * (Width * .5f);
+		const vec2 Perp = vec2(-Difference.y, Difference.x) / length(Difference) * ((Width - 1.f) * .25f + .5f) * GameClient()->m_Camera.m_Zoom;
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
 		Graphics()->SetColor(Color);
@@ -149,12 +160,12 @@ namespace OpenKrx
 		if(Weapon != WEAPON_GUN && Weapon != WEAPON_GRENADE && Weapon != WEAPON_SHOTGUN)
 			return;
 		ColorRGBA Color = Weapon == WEAPON_GUN ? ColorRGBA(.9f, .9f, .9f) : Weapon == WEAPON_SHOTGUN ? ColorRGBA(0, .8f, 0) :
-													       ColorRGBA(1, .3f, .6f);
+													       ColorRGBA(1, .2f, .2f);
 		Color.a = g_Config.m_KrxDrawBulletLinesAlpha / 100.f;
 		if(Projectile.m_ExtraInfo && Projectile.m_Owner >= 0 && GameClient()->IsOtherTeam(Projectile.m_Owner))
-			Color.a *= g_Config.m_ClShowOthersAlpha / 100.f;
+			Color.a = GameClient()->m_Camera.ShowOthersAlpha() / 100.f;
 		// Keep the actual projectile's tune-zone curvature/speed, not global aim tuning.
-		const auto *pTune = GameClient()->GetTuning(Projectile.m_TuneZone);
+		const auto *pTune = GameClient()->GetTuning(0);
 		float Lifetime = Weapon == WEAPON_GUN ? pTune->m_GunLifetime : Weapon == WEAPON_GRENADE ? pTune->m_GrenadeLifetime :
 													  pTune->m_ShotgunLifetime;
 		float t = 0;
@@ -171,42 +182,67 @@ namespace OpenKrx
 		}
 	}
 
-	void CMediumVisuals::RenderAimLines()
+	void CMediumVisuals::RenderAimLines(int Id, float Angle, vec2 Pos)
 	{
-		if(!g_Config.m_KrxDrawAimLines)
-			return;
 		const int Own = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
-		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
+		if(!g_Config.m_KrxDrawAimLines || (g_Config.m_KrxDrawAimLinesSelfOnly && Id != Own))
+			return;
+		auto &World = GameClient()->KrxGameWorld();
+		const auto *pCharacter = World.GetCharacterById(Id);
+		if(!pCharacter)
+			return;
+		const int Weapon = pCharacter->GetActiveWeapon();
+		if(Weapon < WEAPON_GUN || Weapon > WEAPON_LASER ||
+			(Weapon == WEAPON_GUN && !g_Config.m_KrxDrawAimLinesGun) || (Weapon == WEAPON_GRENADE && !g_Config.m_KrxDrawAimLinesGrenade) ||
+			(Weapon == WEAPON_SHOTGUN && !g_Config.m_KrxDrawAimLinesShotgun) || (Weapon == WEAPON_LASER && !g_Config.m_KrxDrawAimLinesLaser))
+			return;
+		if(GameClient()->m_Tas.Active())
+			Pos = GameClient()->m_LocalCharacterPos;
+		const vec2 Dir = normalize(direction(Angle));
+		const float Alpha = g_Config.m_KrxDrawAimLinesAlpha / 100.f;
+		if(Weapon == WEAPON_LASER || (Weapon == WEAPON_SHOTGUN && World.m_WorldConfig.m_IsDDRace))
 		{
-			if((g_Config.m_KrxDrawAimLinesSelfOnly && Id != Own) || !GameClient()->m_aClients[Id].m_Active)
-				continue;
-			auto *pCharacter = GameClient()->KrxGameWorld().GetCharacterById(Id);
-			if(!pCharacter)
-				continue;
-			const int Weapon = pCharacter->GetActiveWeapon();
-			if((Weapon == WEAPON_GUN && !g_Config.m_KrxDrawAimLinesGun) || (Weapon == WEAPON_GRENADE && !g_Config.m_KrxDrawAimLinesGrenade) ||
-				(Weapon == WEAPON_SHOTGUN && !g_Config.m_KrxDrawAimLinesShotgun) || (Weapon == WEAPON_LASER && !g_Config.m_KrxDrawAimLinesLaser))
-				continue;
-			if(Weapon < WEAPON_GUN || Weapon > WEAPON_LASER)
-				continue;
-			vec2 Dir = direction(GameClient()->m_aClients[Id].m_Angle);
-			if(Id == Own)
-				Dir = normalize(GameClient()->m_Controls.m_aMousePos[g_Config.m_ClDummy]);
-			if(Dir == vec2(0, 0))
-				Dir = vec2(1, 0);
-			const vec2 Pos = GameClient()->m_aClients[Id].m_RenderPos;
-			std::vector<CPathSegment> Path;
-			if(Weapon == WEAPON_LASER || (Weapon == WEAPON_SHOTGUN && GameClient()->KrxGameWorld().m_WorldConfig.m_IsDDRace))
-				Path = LaserPath(GameClient()->KrxGameWorld(), Id, Weapon, Pos, Dir);
-			else
-				Path = ProjectilePath(GameClient()->KrxGameWorld(), Id, Weapon, Pos + Dir * 21.f, Dir);
-			ColorRGBA Color = Weapon == WEAPON_GUN ? ColorRGBA(.9f, .9f, .9f) : Weapon == WEAPON_GRENADE ? ColorRGBA(1, .3f, .6f) :
-										    Weapon == WEAPON_SHOTGUN         ? ColorRGBA(0, .8f, 0) :
-														       ColorRGBA(.3f, .7f, 1);
-			Color.a = g_Config.m_KrxDrawAimLinesAlpha / 100.f;
+			const ColorRGBA Beam = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClLaserRifleInnerColor)).WithAlpha(Alpha);
+			for(const auto &Segment : LaserPath(World, Id, WEAPON_LASER, Pos, Dir))
+				WorldLine(Segment.m_From, Segment.m_To, Beam);
+			return;
+		}
+		ColorRGBA Color = Weapon == WEAPON_GUN ? ColorRGBA(.9f, .9f, .9f) : Weapon == WEAPON_GRENADE ? ColorRGBA(1, .2f, .2f) : ColorRGBA(0, .8f, 0);
+		Color.a = GameClient()->IsOtherTeam(Id) ? GameClient()->m_Camera.ShowOthersAlpha() / 100.f : Alpha;
+		const vec2 Start = Pos + Dir * 21.f;
+		const int Spread = Weapon == WEAPON_SHOTGUN ? 2 : 0;
+		for(int Pellet = -Spread; Pellet <= Spread; ++Pellet)
+		{
+			vec2 Velocity = Dir;
+			if(Spread)
+			{
+				static constexpr float s_aOffsets[] = {-.185f, -.07f, 0.f, .07f, .185f};
+				const float Diff = World.GlobalTuning()->m_ShotgunSpeeddiff;
+				const float Speed = (1.f - std::abs(Pellet) / 2) * (1.f - Diff) + Diff;
+				Velocity = direction(angle(Dir) + s_aOffsets[Pellet + Spread]) * Speed;
+			}
+			const auto Path = ProjectilePath(World, Id, Weapon, Start, Velocity);
 			for(const auto &Segment : Path)
 				WorldLine(Segment.m_From, Segment.m_To, Color);
+			if(Weapon == WEAPON_GRENADE)
+			{
+				const vec2 Marker = Path.empty() ? Start : Path.back().m_From;
+				Graphics()->TextureSet(GameClient()->m_GameSkin.m_aSpriteWeaponProjectiles[WEAPON_GRENADE]);
+				Graphics()->QuadsBegin();
+				Graphics()->QuadsSetRotation(Client()->LocalTime() * 4 * pi);
+				Graphics()->SetColor(1, 1, 1, 1);
+				IGraphics::CQuadItem Quad(Marker.x, Marker.y, 32, 32);
+				Graphics()->QuadsDraw(&Quad, 1);
+				Graphics()->QuadsEnd();
+				Graphics()->QuadsSetRotation(0);
+			}
 		}
+	}
+
+	bool CMediumVisuals::WeaponTargetEnabled(int Weapon)
+	{
+		const int aWeaponEnabled[] = {g_Config.m_KrxAimbotWeaponHammer, g_Config.m_KrxAimbotWeaponGun, g_Config.m_KrxAimbotWeaponShotgun, g_Config.m_KrxAimbotWeaponGrenade, g_Config.m_KrxAimbotWeaponLaser};
+		return Weapon >= WEAPON_HAMMER && Weapon <= WEAPON_LASER && aWeaponEnabled[Weapon];
 	}
 
 	void CMediumVisuals::RenderTargetIndicators()
@@ -221,7 +257,7 @@ namespace OpenKrx
 		const bool Recording = GameClient()->m_Tas.Active();
 		if(g_Config.m_KrxAimbotDrawFov)
 		{
-			const vec2 Pos = Recording ? pLocal->Core()->m_Pos : GameClient()->m_LocalCharacterPos;
+			const vec2 Pos = GameClient()->m_LocalCharacterPos;
 			const float Base = angle(GameClient()->m_Controls.m_aMousePos[g_Config.m_ClDummy]);
 			for(int Sign : {-1, 1})
 			{
@@ -237,8 +273,7 @@ namespace OpenKrx
 			return;
 		const int HookTarget = GameClient()->m_Aimbot.HookTarget(), WeaponTarget = GameClient()->m_Aimbot.WeaponTarget();
 		const int Weapon = pLocal->GetActiveWeapon();
-		const int aWeaponEnabled[] = {g_Config.m_KrxAimbotWeaponHammer, g_Config.m_KrxAimbotWeaponGun, g_Config.m_KrxAimbotWeaponShotgun, g_Config.m_KrxAimbotWeaponGrenade, g_Config.m_KrxAimbotWeaponLaser};
-		const bool WeaponEnabled = Weapon >= WEAPON_HAMMER && Weapon <= WEAPON_LASER && aWeaponEnabled[Weapon];
+		const bool WeaponEnabled = WeaponTargetEnabled(Weapon);
 		for(int TargetIndex = 0; TargetIndex < 2; ++TargetIndex)
 		{
 			const int Target = TargetIndex == 0 ? HookTarget : WeaponTarget;
@@ -246,10 +281,11 @@ namespace OpenKrx
 				continue;
 			if(Target < 0 || Target >= MAX_CLIENTS)
 				continue;
-			const auto *pTarget = Recording ? World.GetCharacterById(Target) : nullptr;
-			if(Recording ? pTarget == nullptr : !GameClient()->m_aClients[Target].m_Active)
+			// During recording both boxes use the hook target's rendered position.
+			const int PositionId = Recording ? HookTarget : Target;
+			if(!in_range(PositionId, MAX_CLIENTS - 1) || (Recording ? !World.GetCharacterById(PositionId) : !GameClient()->m_aClients[Target].m_Active))
 				continue;
-			const vec2 Pos = pTarget ? pTarget->Core()->m_Pos : GameClient()->m_aClients[Target].m_RenderPos;
+			const vec2 Pos = GameClient()->m_aClients[PositionId].m_RenderPos;
 			if(Pos == vec2(0, 0))
 				continue;
 			const ColorRGBA Color = TargetIndex == 0 ? ColorRGBA(1, 0, 0, 1) : ColorRGBA(1, .65f, 0, 1);
@@ -262,53 +298,57 @@ namespace OpenKrx
 
 	void CMediumVisuals::GradientText(float x, float y, float Size, const char *pText, unsigned Start, unsigned End, bool Rainbow, bool Segmented, int Speed, float &Phase)
 	{
+		if(!pText[0])
+			return;
+		const auto OldColor = TextRender()->GetTextColor();
 		Phase += Speed * .000005f;
+		const float Cycle = std::fmod(Phase, 1.f);
 		const auto A = color_cast<ColorRGBA>(ColorHSLA(Start)), B = color_cast<ColorRGBA>(ColorHSLA(End));
-		const int Length = str_length(pText);
 		const auto At = [&](float Offset) {
-			float T = std::fmod(Phase + Offset, 1.f);
 			if(Rainbow)
 			{
-				const float h = std::fmod(Phase * .1f + T, 1.f) * 2 * pi;
-				return ColorRGBA(std::cos(h) * .5f + .5f, std::cos(h + 2.09439f) * .5f + .5f, std::cos(h + 4.18879f) * .5f + .5f, 1);
+				const float h = (Segmented ? std::fmod(Offset + Cycle + Phase * .05f, 1.f) : Cycle) * 6.28318f;
+				return ColorRGBA(std::sin(h) * .5f + .5f, std::sin(h + 2.09439f) * .5f + .5f, std::sin(h + 4.18879f) * .5f + .5f, 1);
 			}
-			if(!Segmented)
-				T = (std::sin(Phase) + 1.f) * .5f;
+			const float T = Segmented ? std::fmod(Offset + Cycle, 1.f) : (std::sin(Phase) + 1.f) * .5f;
 			return ColorRGBA(mix(A.r, B.r, T), mix(A.g, B.g, T), mix(A.b, B.b, T), 1);
 		};
-		if(!Segmented)
+		CTextCursor Cursor;
+		Cursor.SetPosition(vec2(x, y));
+		Cursor.m_FontSize = Size;
+		if(Segmented)
 		{
-			TextRender()->TextColor(At(0));
-			TextRender()->Text(x, y, Size, pText);
-		}
-		else
-		{
+			const int Length = str_length(pText);
 			size_t Bytes, Characters;
 			str_utf8_stats(pText, Length + 1, Length, &Bytes, &Characters);
-			for(int i = 0, Index = 0; i < Length; ++Index)
-			{
-				const int Next = str_utf8_forward(pText, i);
-				char aChar[8];
-				str_copy(aChar, pText + i, std::min(Next - i + 1, (int)sizeof(aChar)));
-				TextRender()->TextColor(At((float)Index / std::max<size_t>(1, Characters)));
-				TextRender()->Text(x, y, Size, aChar);
-				x += TextRender()->TextWidth(Size, aChar) * .71f;
-				i = Next;
-			}
+			Cursor.m_vColorSplits.reserve(Characters);
+			for(size_t Index = 0; Index < Characters; ++Index)
+				Cursor.m_vColorSplits.emplace_back((int)Index, 1, At((float)Index / Characters));
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
 		}
-		TextRender()->TextColor(TextRender()->DefaultTextColor());
+		else
+			TextRender()->TextColor(At(0));
+		TextRender()->TextEx(&Cursor, pText);
+		TextRender()->TextColor(OldColor);
 	}
 
 	void CMediumVisuals::RenderHud()
 	{
 		const float Width = 300.f * Graphics()->ScreenAspect();
 		Graphics()->MapScreen(CScreenRect(0, 0, Width, 300));
-		float y = 35;
+		float y = 80.f;
+		const float Size = g_Config.m_KrxFeaturesHudFontSize;
+		const auto DrawRow = [&](const char *pName) {
+			const float w = TextRender()->TextWidth(Size, pName);
+			CUIRect Rect{Width - w - 1, y - 1, w + 2, Size + 2};
+			Rect.Draw(ColorRGBA(0, 0, 0, g_Config.m_KrxFeaturesHudOpacity / 100.f), IGraphics::CORNER_L, 1);
+			GradientText(Width - w, y, Size, pName, g_Config.m_KrxFeaturesHudGradientStartColor, g_Config.m_KrxFeaturesHudGradientEndColor, g_Config.m_KrxFeaturesHudGradientRainbow, g_Config.m_KrxFeaturesHudSegmented, g_Config.m_KrxFeaturesHudGradientSpeed, m_HudPhase);
+		};
 		if(g_Config.m_KrxFeaturesHud)
 		{
 			std::vector<const char *> Enabled;
 			const auto Add = [&](int Value, const char *Name) {if(Value)Enabled.push_back(Name); };
-			// Recovered 13610 feature list2cbaa0; stable length sort below.
+			// Rank at a fixed size, then render with the configured font size.
 			Add(g_Config.m_KrxMassMentionSpam, "Mass Mention Spam");
 			Add(g_Config.m_KrxKillsay, "Killsay/Deathsay");
 			Add(g_Config.m_KrxFancyChatFont, "Fancy Chat Font");
@@ -344,15 +384,11 @@ namespace OpenKrx
 				Add(g_Config.m_KrxTileEditorEnable, "Tile Editor");
 				Add(g_Config.m_KrxFentSpectateScan, "Spectate fentbot");
 			}
-			const float Size = g_Config.m_KrxFeaturesHudFontSize;
-			std::stable_sort(Enabled.begin(), Enabled.end(), [&](const char *a, const char *b) { return TextRender()->TextWidth(Size, a) > TextRender()->TextWidth(Size, b); });
+			std::stable_sort(Enabled.begin(), Enabled.end(), [&](const char *a, const char *b) { return TextRender()->TextWidth(6.f, a) > TextRender()->TextWidth(6.f, b); });
 			for(const char *Name : Enabled)
 			{
-				const float w = TextRender()->TextWidth(Size, Name);
-				CUIRect Rect{Width - w - 6, y - 1, w + 2, Size + 2};
-				Rect.Draw(ColorRGBA(0, 0, 0, g_Config.m_KrxFeaturesHudOpacity / 100.f), IGraphics::CORNER_ALL, 1);
-				GradientText(Width - w - 5, y, Size, Name, g_Config.m_KrxFeaturesHudGradientStartColor, g_Config.m_KrxFeaturesHudGradientEndColor, g_Config.m_KrxFeaturesHudGradientRainbow, g_Config.m_KrxFeaturesHudSegmented, g_Config.m_KrxFeaturesHudGradientSpeed, m_HudPhase);
-				y += Size + 3;
+				DrawRow(Name);
+				y += 8.f;
 			}
 		}
 		const char *pDetection = GameClient()->m_KrxMiscPreTas.ModeratorDetected()                                   ? "Mod Detected" :
@@ -360,26 +396,78 @@ namespace OpenKrx
 															       nullptr;
 		if(g_Config.m_KrxModDetector && pDetection)
 		{
-			const float Size = g_Config.m_KrxFeaturesHudFontSize;
-			const float w = TextRender()->TextWidth(Size, pDetection);
-			CUIRect Rect{Width - w - 6, y - 1, w + 2, Size + 2};
-			Rect.Draw(ColorRGBA(0, 0, 0, g_Config.m_KrxFeaturesHudOpacity / 100.f), IGraphics::CORNER_ALL, 1);
-			GradientText(Width - w - 5, y, Size, pDetection, g_Config.m_KrxFeaturesHudGradientStartColor, g_Config.m_KrxFeaturesHudGradientEndColor, g_Config.m_KrxFeaturesHudGradientRainbow, g_Config.m_KrxFeaturesHudSegmented, g_Config.m_KrxFeaturesHudGradientSpeed, m_HudPhase);
+			y += 10.f;
+			DrawRow(pDetection);
 		}
-		if(g_Config.m_KrxWatermark)
+		GameClient()->m_PreTasVisuals.RenderFrozenHud();
+		if(!g_Config.m_KrxWatermark)
 		{
-			char aText[160];
-			const int Ping = GameClient()->m_Snap.m_pLocalInfo ? GameClient()->m_Snap.m_pLocalInfo->m_Latency : 0;
-			str_format(aText, sizeof(aText), "OpenKRX | %s | %d ms", g_Config.m_PlayerName, Ping);
-			CUIRect Rect{5, 5, TextRender()->TextWidth(6, aText) + 8, 11};
-			Rect.Draw(ColorRGBA(0, 0, 0, .5f), IGraphics::CORNER_ALL, 2.5f);
-			GradientText(9, 7, 6, aText, g_Config.m_KrxWatermarkGradientStartColor, g_Config.m_KrxWatermarkGradientEndColor, g_Config.m_KrxWatermarkGradientRainbow, g_Config.m_KrxWatermarkSegmented, g_Config.m_KrxWatermarkGradientSpeed, m_WatermarkPhase);
+			if(m_WatermarkStart)
+				m_WatermarkStart = time_get_impl();
+			return;
 		}
+
+		const int64_t Now = time_get_impl();
+		if(!m_WatermarkStart)
+			m_WatermarkStart = Now;
+		const float ElapsedMs = (Now - m_WatermarkStart) * 1000.f / time_freq();
+		const float Height = 5.f + 7.f * std::min(1.f, ElapsedMs / 200.f);
+		const char *pTitle = "OpenKRX";
+		const char *pName = g_Config.m_ClDummy ? g_Config.m_ClDummyName : g_Config.m_PlayerName;
+		const float SeparatorWidth = TextRender()->TextWidth(6, "|");
+		const float TitleWidth = TextRender()->TextWidth(6, pTitle) + SeparatorWidth + 24.f;
+		const float NameWidth = TextRender()->TextWidth(6, pName);
+		const float UserWidth = NameWidth + TextRender()->TextWidth(6, GAME_RELEASE_VERSION) + SeparatorWidth + 29.f;
+		const float Left = (Width + GameClient()->m_Hud.GameTimerWidth()) * .5f;
+		const float Right = Width - 10.f - TextRender()->TextWidth(12, "0000");
+		const float X = (Left + Right - TitleWidth - UserWidth) * .5f;
+		CUIRect Title{X, 4.f, TitleWidth, Height};
+		CUIRect User{X + TitleWidth + 4.f, 4.f, UserWidth, Height};
+		for(const auto &Rect : {Title, User})
+			Rect.Draw(ColorRGBA(0, 0, 0, .5f), IGraphics::CORNER_ALL, 2.5f);
+		if(ElapsedMs <= 200.f)
+			return;
+		const CUIRect Icon{X + 4.f, 4.f, 12.f, 12.f};
+		RenderTools()->RenderIcon(IMAGE_GUIICONS, SPRITE_GUIICON_FRIEND, &Icon);
+		const auto Label = [&](float Start, const char *pText, bool IsIcon = false) {
+			GradientText(Start, IsIcon ? 7.9f : 7.f, 6, pText, g_Config.m_KrxWatermarkGradientStartColor, g_Config.m_KrxWatermarkGradientEndColor, g_Config.m_KrxWatermarkGradientRainbow, !IsIcon && g_Config.m_KrxWatermarkSegmented, g_Config.m_KrxWatermarkGradientSpeed, m_WatermarkPhase);
+		};
+		const auto DrawIcon = [&](float Start, const char *pGlyph) {
+			const unsigned OldFlags = TextRender()->GetRenderFlags();
+			const auto OldOutline = TextRender()->GetTextOutlineColor();
+			TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+			TextRender()->SetRenderFlags(TEXT_RENDER_FLAG_NO_X_BEARING | TEXT_RENDER_FLAG_NO_Y_BEARING | TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH);
+			TextRender()->TextOutlineColor(TextRender()->DefaultTextOutlineColor());
+			Label(Start, pGlyph, true);
+			TextRender()->TextOutlineColor(OldOutline);
+			TextRender()->SetRenderFlags(OldFlags);
+			TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+		};
+		Label(X + 18.f, "|");
+		Label(X + 19.6f + SeparatorWidth, pTitle);
+		DrawIcon(User.x + 4.f, "\uf007");
+		Label(User.x + 12.f, pName);
+		const float SeparatorX = User.x + 14.f + NameWidth;
+		Label(SeparatorX, "|");
+		DrawIcon(SeparatorX + SeparatorWidth + 2.f, "\uf252");
+		Label(SeparatorX + SeparatorWidth + 10.f, GAME_RELEASE_VERSION);
+	}
+
+	void CMediumVisuals::CaptureLiveTrail(vec2 Pos, vec2 Velocity)
+	{
+		m_LiveTrailPos = Pos;
+		m_LiveTrailVelocity = Velocity;
 	}
 
 	void CMediumVisuals::RenderTrail()
 	{
-		if(!g_Config.m_KrxTrail || GameClient()->m_Snap.m_SpecInfo.m_Active)
+		if(!g_Config.m_KrxTrail || (Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK))
+			return;
+		const int Slot = g_Config.m_ClDummy;
+		const bool Recording = GameClient()->m_Tas.Active();
+		const bool UseTas = Recording && Client()->State() == IClient::STATE_ONLINE &&
+			(GameClient()->m_Controls.m_aInputData[Slot].m_PlayerFlags & PLAYERFLAG_PLAYING);
+		if(UseTas && !GameClient()->m_Tas.World()->GetCharacterById(GameClient()->m_aLocalIds[Slot]))
 			return;
 		if(g_Config.m_KrxTrailType == 4)
 		{
@@ -393,7 +481,7 @@ namespace OpenKrx
 		m_LastTrail = Now;
 		CParticle p;
 		p.SetDefault();
-		const vec2 Pos = GameClient()->m_LocalCharacterPos;
+		const vec2 Pos = Recording && !UseTas ? m_LiveTrailPos : GameClient()->m_LocalCharacterPos;
 		p.m_Color = g_Config.m_KrxTrailColorRainbow ? color_cast<ColorRGBA>(ColorHSLA(std::fmod(Client()->LocalTime() * .5f, 1.f), 1, .5f)) : color_cast<ColorRGBA>(ColorHSLA(g_Config.m_KrxTrailColor));
 		p.m_Pos = Pos;
 		p.m_Friction = .7f;
@@ -403,7 +491,10 @@ namespace OpenKrx
 		{
 		case 0:
 			p.m_Spr = SPRITE_PART_SMOKE;
-			p.m_Vel = GameClient()->m_PredictedChar.m_Vel + random_direction() * 50.f;
+			p.m_Vel = Recording ? m_LiveTrailVelocity : GameClient()->m_PredictedChar.m_Vel;
+			if(UseTas)
+				p.m_Vel = GameClient()->m_PredictedChar.m_Pos - GameClient()->m_PredictedPrevChar.m_Pos;
+			p.m_Vel += random_direction() * 50.f;
 			p.m_LifeSpan = random_float(.5f, 1.f);
 			p.m_StartSize = random_float(12.f, 20.f);
 			p.m_Gravity = random_float(-500.f);
@@ -513,7 +604,7 @@ namespace OpenKrx
 				}
 				float Alpha = g_Config.m_ClTeeTrailAlpha / 100.f;
 				if(GameClient()->IsOtherTeam(Id))
-					Alpha *= g_Config.m_ClShowOthersAlpha / 100.f;
+					Alpha *= GameClient()->m_Camera.ShowOthersAlpha() / 100.f;
 				Color.a = g_Config.m_ClTeeTrailFade ? Alpha * (1.f - Fraction) : Alpha;
 				const float Width = g_Config.m_ClTeeTrailTaper ? g_Config.m_ClTeeTrailWidth * (1.f - Fraction) : (float)g_Config.m_ClTeeTrailWidth;
 				const vec2 Pos = Point.m_Position;
@@ -634,6 +725,12 @@ namespace OpenKrx
 
 	void CMediumVisuals::UpdateIdentity()
 	{
+		ApplyIdentity();
+		GameClient()->m_Camera.UpdateKrxSuperDyncam(g_Config.m_KrxSuperDyncam != 0);
+	}
+
+	void CMediumVisuals::ApplyIdentity()
+	{
 		if(!g_Config.m_KrxIdStealer || Client()->State() != IClient::STATE_ONLINE || !(GameClient()->m_Controls.m_aInputData[g_Config.m_ClDummy].m_PlayerFlags & PLAYERFLAG_PLAYING))
 		{
 			m_LastIdentity = 0;
@@ -689,26 +786,22 @@ namespace OpenKrx
 
 	void CMediumVisuals::OnRender()
 	{
-		if(Client()->State() == IClient::STATE_ONLINE)
-		{
-			GameClient()->m_RescueBots.RenderUnfreeze(GameClient());
-			GameClient()->m_Avoid.Render(GameClient());
-		}
-		const CScreenRect Old = Graphics()->GetScreen();
-		if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
-		{
-			RenderNowPlaying();
-			Graphics()->MapScreen(Old);
-			return;
-		}
-		const auto &Cam = GameClient()->m_Camera;
-		const auto World = Graphics()->MapScreenToWorld(Cam.m_Center.x, Cam.m_Center.y, 100, 100, 100, 0, 0, Graphics()->ScreenAspect(), Cam.m_Zoom);
-		Graphics()->MapScreen(World);
-		RenderAimLines();
-		RenderTargetIndicators();
-		RenderTrail();
+		// The HUD precedes this component. Honour all its visibility rules,
+		// including the recorder override and missing game snapshots.
+		if(!m_NowPlayingRendered)
+			ResetNowPlaying();
+		m_NowPlayingRendered = false;
+	}
+
+	void CMediumVisuals::RenderOverlays()
+	{
+		const auto Old = Graphics()->GetScreen();
 		RenderHud();
+		GameClient()->m_Tas.RenderHud();
+		m_NowPlayingRendered = true;
 		RenderNowPlaying();
+		GameClient()->m_KrxMiscPreTas.RenderNotifications();
+		GameClient()->m_Tas.RenderTileEditorHud();
 		Graphics()->MapScreen(Old);
 	}
 }

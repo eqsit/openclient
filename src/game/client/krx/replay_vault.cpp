@@ -1,5 +1,7 @@
 #include "replay_vault.h"
 
+#include "replay.h"
+
 #include <zlib.h>
 
 #include <cstdint>
@@ -31,7 +33,9 @@ namespace OpenKrx
 		if(DirectoryEnd > End || Offset > DirectoryEnd)
 			return Fail("Invalid replay vault ZIP directory bounds.");
 		std::vector<CVaultFile> vDecoded;
+		bool HasReplay = false;
 		std::set<std::string> Names;
+		CVaultFile Marker;
 		size_t Total = 0;
 		for(unsigned I = 0; I < Count; ++I)
 		{
@@ -49,9 +53,22 @@ namespace OpenKrx
 			if(Name.find('\0') != std::string::npos || Name.find('\\') != std::string::npos || Name.find(':') != std::string::npos || Name.find("..") != std::string::npos)
 				return Fail("Invalid replay vault ZIP path.");
 			const size_t Prefix = Name.find("/replays/");
-			if(Prefix == std::string::npos || Name.size() < 4 || Name.substr(Name.size() - 4) != ".tas")
+			const bool IsMarker = Name.ends_with("/.replays_hash") && Name.find('/') == Name.size() - 14 && Name.front() != '/' && !Name.starts_with("./");
+			if(IsMarker)
+				Name = ".replays_hash";
+			else if(Name.ends_with("/README.md") && Name.find('/') == Name.size() - 10)
+				Name = "README.md";
+			else if(Name.starts_with("replays/"))
+				Name.erase(0, 8);
+			else if(Prefix != std::string::npos && Prefix == Name.find('/'))
+				Name.erase(0, Prefix + 9);
+			else
 				continue;
-			Name = Name.substr(Prefix + 9);
+			const size_t Slash = Name.find('/');
+			if(!IsMarker && Name != "README.md" && (Slash == std::string::npos || Slash + 1 == Name.size() || Name.find('/', Slash + 1) != std::string::npos))
+				continue;
+			if(Name.starts_with("./") || Name.ends_with("/.") || Name.size() > 240)
+				return Fail("Invalid replay vault ZIP path.");
 			if(Name.empty() || Name[0] == '/' || !Names.insert(Name).second || (Flags & 1) || (Method != 0 && Method != 8))
 				return Fail("Unsupported replay vault ZIP entry.");
 			if(Length > 128 * 1024 * 1024 || Compressed > 128 * 1024 * 1024 || Total + Length > 512 * 1024 * 1024)
@@ -66,15 +83,17 @@ namespace OpenKrx
 			{
 				if(Compressed != Length)
 					return Fail("Invalid stored replay vault entry length.");
-				std::memcpy(File.m_vData.data(), pData + Start, Length);
+				if(Length)
+					std::memcpy(File.m_vData.data(), pData + Start, Length);
 			}
 			else
 			{
 				z_stream Stream{};
 				Stream.next_in = const_cast<Bytef *>(pData + Start);
 				Stream.avail_in = Compressed;
-				Stream.next_out = File.m_vData.data();
-				Stream.avail_out = Length;
+				unsigned char Empty = 0;
+				Stream.next_out = Length ? File.m_vData.data() : &Empty;
+				Stream.avail_out = Length ? Length : 1;
 				if(inflateInit2(&Stream, -MAX_WBITS) != Z_OK)
 					return Fail("Couldn't initialize replay vault decompressor.");
 				const int Result = inflate(&Stream, Z_FINISH);
@@ -86,10 +105,22 @@ namespace OpenKrx
 			if(crc32(0, File.m_vData.data(), File.m_vData.size()) != Crc)
 				return Fail("Replay vault entry checksum mismatch.");
 			Total += Length;
-			vDecoded.push_back(std::move(File));
+			if(!HasReplay && Name.ends_with(".tas") && Length >= 5)
+			{
+				CReplay Replay;
+				std::string DecodeError;
+				HasReplay = DecodeReplay(File.m_vData, Replay, DecodeError);
+			}
+			if(Name == ".replays_hash")
+				Marker = std::move(File);
+			else
+				vDecoded.push_back(std::move(File));
 		}
-		if(vDecoded.empty())
+		if(!HasReplay)
 			return Fail("Replay vault ZIP has no TAS replays.");
+		// Only publish the archive marker after all payload files have succeeded.
+		if(!Marker.m_Name.empty())
+			vDecoded.push_back(std::move(Marker));
 		vFiles = std::move(vDecoded);
 		Error.clear();
 		return true;

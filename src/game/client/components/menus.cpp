@@ -1332,7 +1332,12 @@ void CMenus::RenderPopupFullscreen(CUIRect Screen)
 
 	CUIRect Box, Part;
 	Box = Screen;
-	if(m_Popup != POPUP_FIRST_LAUNCH)
+	if(m_Popup == POPUP_SAVE_KRX_REPLAY)
+	{
+		Box.VMargin(100.0f, &Box);
+		Box.HMargin(100.0f, &Box);
+	}
+	else if(m_Popup != POPUP_FIRST_LAUNCH)
 	{
 		Box.Margin(150.0f, &Box);
 	}
@@ -2082,15 +2087,26 @@ void CMenus::RenderPopupFullscreen(CUIRect Screen)
 		Buttons.VSplitMid(&Quit, &Save);
 		Quit.VMargin(20, &Quit);
 		Save.VMargin(20, &Save);
-		static CButtonContainer s_QuitReplay, s_SaveReplay;
-		if(DoButton_Menu(&s_SaveReplay, Localize("Save"), 0, &Save) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER))
+		auto &Tas = GameClient()->m_Tas;
+		const bool Overwrite = Tas.OverwritePending(s_aReplayFilename);
+		if(!Overwrite)
+			Tas.CancelOverwrite();
+		static CButtonContainer s_QuitReplay, s_SaveReplay, s_OverwriteReplay;
+		const bool Enter = Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER);
+		const bool Confirm = Overwrite ?
+			DoButton_Menu(&s_OverwriteReplay, Localize("Overwrite"), 0, &Save) :
+			DoButton_Menu(&s_SaveReplay, Localize("Save"), 0, &Save) || Enter;
+		if(Confirm)
 		{
-			GameClient()->m_Tas.SaveReplay(s_aReplayFilename, false, true);
-			m_Popup = POPUP_NONE;
-			s_ReplayFilename.Set("my_tas");
+			if(Tas.SaveReplay(s_aReplayFilename, false, Overwrite))
+			{
+				m_Popup = POPUP_NONE;
+				s_ReplayFilename.Set("my_tas");
+			}
 		}
 		if(DoButton_Menu(&s_QuitReplay, Localize("Quit"), 0, &Quit) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
 		{
+			GameClient()->m_Tas.CancelOverwrite();
 			m_Popup = POPUP_NONE;
 			s_ReplayFilename.Set("my_tas");
 		}
@@ -2116,6 +2132,17 @@ void CMenus::RenderPopupFullscreen(CUIRect Screen)
 		Ui()->DoLabel(&Label, Localize("Filename"), 16, TEXTALIGN_ML);
 		s_ReplayFilename.SetEmptyText(Localize("Enter replay filename"));
 		Ui()->DoEditBox(&s_ReplayFilename, &Edit, 12);
+
+		// Console and HUD notifications may both be hidden while this dialog is open.
+		if(m_Popup == POPUP_SAVE_KRX_REPLAY && Tas.OverwritePending(s_aReplayFilename))
+		{
+			char aPath[IO_MAX_PATH_LENGTH];
+			Storage()->GetCompletePath(IStorage::TYPE_SAVE, Tas.PendingOverwritePath(), aPath, sizeof(aPath));
+			Box.VMargin(20.0f, &Box);
+			Box.HSplitTop(24.0f, &Label, &Box);
+			Ui()->DoLabel(&Label, Localize("Overwrite existing replay?"), 16.0f, TEXTALIGN_MC);
+			Ui()->DoLabel(&Box, aPath, 12.0f, TEXTALIGN_TC, {.m_MaxWidth = Box.w});
+		}
 	}
 
 	else if(m_Popup == POPUP_SAVE_SKIN)

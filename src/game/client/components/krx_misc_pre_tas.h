@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+class IHttpRequest;
+
 class CKrxMiscPreTas : public CComponent
 {
 	struct CNotification
@@ -27,14 +29,13 @@ class CKrxMiscPreTas : public CComponent
 	};
 	int m_RepeatAfterTick = 0;
 	int m_MentionAfterTick = 0;
-	bool m_AutoVoted = false;
-	std::string m_AutoVoteDescription;
-	int m_AutoVoteLastSeconds = -1;
-	int m_InvalidKickTarget = -2;
 	OpenKrx::CPredictionBenchmark m_PredictionBenchmark;
 	bool m_NearFinish = false;
 	bool m_Verified = false;
 	int m_VerifyFailures = 0;
+	std::shared_ptr<IHttpRequest> m_pVerifyRequest;
+	int64_t m_VerifyStarted = 0;
+	void CancelVerify();
 	bool m_RestoreKillMessages = false;
 	std::set<std::string> m_SeenMods, m_SeenSuspects;
 	std::array<bool, 128> m_aMods{}, m_aSuspects{};
@@ -60,7 +61,8 @@ public:
 	void OnShutdown() override;
 	void AfterComponentsUpdate();
 	bool PredictionBenchmarkRunning() const { return m_PredictionBenchmark.Running(); }
-	void OnRender() override;
+	void RenderNotifications();
+	void RestoreKillMessages();
 	void OnMessage(int MsgType, void *pRawMsg) override;
 	// Called inside the original input pipeline; this has no frame timer gate.
 	void BeforeInput();

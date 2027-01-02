@@ -66,6 +66,8 @@ namespace OpenKrx
 			// Load and playback end with the main track. Edits must still
 			// preserve every recorded position, including the dummy tail.
 			const bool Playback = Scope == EValidationScope::PLAYBACK;
+			if(Playback && !World.GetCharacterById(aIds[0]))
+				return false;
 			const size_t End = Playback ? Replay.m_aFrames[0].size() : std::max(Replay.m_aFrames[0].size(), Replay.m_aFrames[1].size());
 			const int Tracks = Playback && !World.GetCharacterById(aIds[1]) ? 1 : 2;
 			for(size_t I = Begin; I < End; ++I)
@@ -92,7 +94,7 @@ namespace OpenKrx
 
 	bool RemoveReplayUselessMoves(CReplay &Replay, const CGameWorld &Initial, const std::array<int, 2> &aIds, IEngine *pEngine)
 	{
-		if(Replay.m_aFrames[0].empty() || !ValidateSuffix(Replay, Initial, aIds, 0))
+		if(Replay.m_aFrames[0].empty())
 			return false;
 
 		CReplay Edited = Replay;
@@ -101,6 +103,8 @@ namespace OpenKrx
 			CGameWorld World;
 			World.CopyWorldIsolated(&Initial);
 			World.m_WorldConfig.m_KrxPrediction = true;
+			if(!World.GetCharacterById(aIds[0]))
+				return false;
 			const size_t End = std::max(Edited.m_aFrames[0].size(), Edited.m_aFrames[1].size());
 			for(size_t Frame = 0; Frame < End; ++Frame)
 			{
@@ -149,7 +153,6 @@ namespace OpenKrx
 				Tick(World, aIds, Edited, Frame);
 			}
 		}
-		ResetReplayFakeAim(Edited);
 		Replay = std::move(Edited);
 		return true;
 	}
@@ -166,77 +169,80 @@ namespace OpenKrx
 	{
 		if(Replay.m_aFrames[0].empty())
 			return false;
-		if(!ValidateSuffix(Replay, Initial, aIds, 0))
-			return false;
-		// The native port retains atomic commit and isolated initial snapshots.
-		CReplay Modified = Replay;
-		CGameWorld World;
-		World.CopyWorldIsolated(&Initial);
-		World.m_WorldConfig.m_KrxPrediction = true;
-		Tick(World, aIds, Modified, 0);
-		std::unique_ptr<CCollision> pOtherCollision;
-		// 3556e0 / 34fc40: Robot first collapses each safe aim change to the
-		// previous frame's aim. A per-frame marker survives later mode changes.
-		for(size_t I = 1; !Modified.m_AimPrepared && I < Modified.m_aFrames[0].size(); ++I)
+		if(!Replay.m_AimPrepared)
 		{
-			CFrameEdits aEdits;
-			for(int Slot = 0; Slot < 2; ++Slot)
+			CReplay Modified = Replay;
+			CGameWorld World;
+			World.CopyWorldIsolated(&Initial);
+			World.m_WorldConfig.m_KrxPrediction = true;
+			if(!World.GetCharacterById(aIds[0]))
+				return false;
+			Tick(World, aIds, Modified, 0);
+			std::unique_ptr<CCollision> pOtherCollision;
+			// 3556e0 / 34fc40: Robot first collapses each safe aim change to the
+			// previous frame's aim. A per-frame marker survives later mode changes.
+			for(size_t I = 1; I < Modified.m_aFrames[0].size(); ++I)
 			{
-				if(I >= Modified.m_aFrames[Slot].size())
-					continue;
-				auto *pCharacter = World.GetCharacterById(aIds[Slot]);
-				if(!pCharacter)
-					return false;
-				auto &Frame = Modified.m_aFrames[Slot][I];
-				const auto &Previous = Modified.m_aFrames[Slot][I - 1].m_Input;
-				if((Previous.m_Hook == 0 && Frame.m_Input.m_Hook == 1) || WillFire(*pCharacter, Frame.m_Input))
+				CFrameEdits aEdits;
+				for(int Slot = 0; Slot < 2; ++Slot)
 				{
-					Frame.m_AimEditable = false;
-					continue;
-				}
-				if(Frame.m_Input.m_TargetX == Previous.m_TargetX && Frame.m_Input.m_TargetY == Previous.m_TargetY)
-					continue;
-				aEdits[Slot] = Frame.m_Input;
-				aEdits[Slot]->m_TargetX = Previous.m_TargetX;
-				aEdits[Slot]->m_TargetY = Previous.m_TargetY;
-			}
-			if(aEdits[0] && aEdits[1])
-			{
-				// Both slots read the same replay. An independent result may
-				// change when composed with the other slot, so check the pair.
-				bool FirstOk = false;
-				const auto First = [&] { FirstOk = ValidateSuffix(Modified, World, aIds, I, {aEdits[0], std::nullopt}, pOtherCollision.get()); };
-				std::future<void> FirstJob;
-				if(pEngine && pEngine->JobThreadCount() > 1)
-				{
-					if(!pOtherCollision)
-						pOtherCollision = World.Collision()->CreateIsolatedCopy();
-					FirstJob = CWorkerTask::Submit(pEngine, First);
-				}
-				else
-					First();
-				const bool SecondOk = ValidateSuffix(Modified, World, aIds, I, {std::nullopt, aEdits[1]});
-				if(FirstJob.valid())
-					FirstJob.get();
-				if(!FirstOk)
-					aEdits[0].reset();
-				if(!SecondOk || (FirstOk && !ValidateSuffix(Modified, World, aIds, I, aEdits)))
-					aEdits[1].reset();
-			}
-			else if((aEdits[0] || aEdits[1]) && !ValidateSuffix(Modified, World, aIds, I, aEdits))
-				aEdits = {};
-			for(int Slot = 0; Slot < 2; ++Slot)
-				if(aEdits[Slot])
-				{
+					if(I >= Modified.m_aFrames[Slot].size())
+						continue;
+					auto *pCharacter = World.GetCharacterById(aIds[Slot]);
+					if(!pCharacter)
+						return false;
 					auto &Frame = Modified.m_aFrames[Slot][I];
-					Frame.m_Input = *aEdits[Slot];
-					Frame.m_AimEditable = true;
+					const auto &Previous = Modified.m_aFrames[Slot][I - 1].m_Input;
+					if((Previous.m_Hook == 0 && Frame.m_Input.m_Hook == 1) || WillFire(*pCharacter, Frame.m_Input))
+					{
+						Frame.m_AimEditable = false;
+						continue;
+					}
+					if(Frame.m_Input.m_TargetX == Previous.m_TargetX && Frame.m_Input.m_TargetY == Previous.m_TargetY)
+						continue;
+					aEdits[Slot] = Frame.m_Input;
+					aEdits[Slot]->m_TargetX = Previous.m_TargetX;
+					aEdits[Slot]->m_TargetY = Previous.m_TargetY;
 				}
-			Tick(World, aIds, Modified, I);
+				if(aEdits[0] && aEdits[1])
+				{
+					// Both slots read the same replay. An independent result may
+					// change when composed with the other slot, so check the pair.
+					bool FirstOk = false;
+					const auto First = [&] { FirstOk = ValidateSuffix(Modified, World, aIds, I, {aEdits[0], std::nullopt}, pOtherCollision.get()); };
+					std::future<void> FirstJob;
+					if(pEngine && pEngine->JobThreadCount() > 1)
+					{
+						if(!pOtherCollision)
+							pOtherCollision = World.Collision()->CreateIsolatedCopy();
+						FirstJob = CWorkerTask::Submit(pEngine, First);
+					}
+					else
+						First();
+					const bool SecondOk = ValidateSuffix(Modified, World, aIds, I, {std::nullopt, aEdits[1]});
+					if(FirstJob.valid())
+						FirstJob.get();
+					if(!FirstOk)
+						aEdits[0].reset();
+					if(!SecondOk || (FirstOk && !ValidateSuffix(Modified, World, aIds, I, aEdits)))
+						aEdits[1].reset();
+				}
+				else if((aEdits[0] || aEdits[1]) && !ValidateSuffix(Modified, World, aIds, I, aEdits))
+					aEdits = {};
+				for(int Slot = 0; Slot < 2; ++Slot)
+					if(aEdits[Slot])
+					{
+						auto &Frame = Modified.m_aFrames[Slot][I];
+						Frame.m_Input = *aEdits[Slot];
+						Frame.m_AimEditable = true;
+					}
+				Tick(World, aIds, Modified, I);
+			}
+			Modified.m_AimPrepared = true;
+			Replay = std::move(Modified);
 		}
-		Modified.m_AimPrepared = true;
 		static float s_SpinAngle = 0;
-		for(auto &vFrames : Modified.m_aFrames)
+		for(auto &vFrames : Replay.m_aFrames)
 		{
 			if(Mode == 1 || Mode == 2)
 			{
@@ -291,9 +297,6 @@ namespace OpenKrx
 				}
 			}
 		}
-		if(!ValidateSuffix(Modified, Initial, aIds, 0))
-			return false;
-		Replay = std::move(Modified);
-		return true;
+		return ValidateReplayPositions(Replay, Initial, aIds);
 	}
 }

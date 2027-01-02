@@ -5,6 +5,7 @@
 
 #include <engine/discord.h>
 
+#include <charconv>
 #include <string>
 #if defined(CONF_DISCORD)
 #include <discord_game_sdk.h>
@@ -21,10 +22,28 @@ class CDiscord : public IDiscord
 	IDiscordActivityManager *m_pActivityManager = nullptr;
 	bool m_Enabled = false;
 	bool m_Initialized = false;
+	int64_t m_ApplicationId = 0;
 	bool m_Online = false;
 	std::string m_Map;
 
+	static int64_t ApplicationIdValue(int ApplicationId, const char *pCustomId)
+	{
+		static constexpr int64_t aIds[] = {0x1267790b24401065LL, 0x0a703aca7c800033LL, 0x1264a1386802001fLL};
+		if(ApplicationId >= 0 && ApplicationId < 3)
+			return aIds[ApplicationId];
+		if(ApplicationId != 3 || !pCustomId)
+			return 0;
+		const char *pEnd = pCustomId + str_length(pCustomId);
+		int64_t Id = 0;
+		const auto Result = std::from_chars(pCustomId, pEnd, Id);
+		return Result.ec == std::errc{} && Result.ptr == pEnd && Id > 0 ? Id : 0;
+	}
+
 public:
+	bool NeedsRestart(int ApplicationId, const char *pCustomId) const override
+	{
+		return m_ApplicationId != ApplicationIdValue(ApplicationId, pCustomId);
+	}
 	~CDiscord() override
 	{
 		if(m_pCore)
@@ -36,11 +55,15 @@ public:
 			return;
 		m_Initialized = true;
 		m_Enabled = Enabled;
-		static constexpr int64_t aIds[] = {0x1267790b24401065LL, 0x0a703aca7c800033LL, 0x1264a1386802001fLL};
-		const int64_t Id = ApplicationId == 3 ? std::stoll(pCustomId) : aIds[ApplicationId];
+		m_ApplicationId = ApplicationIdValue(ApplicationId, pCustomId);
+		if(m_ApplicationId == 0)
+		{
+			dbg_msg("discord", "Invalid application ID. Discord activity disabled.");
+			return;
+		}
 		DiscordCreateParams Params;
 		DiscordCreateParamsSetDefault(&Params);
-		Params.client_id = Id;
+		Params.client_id = m_ApplicationId;
 		Params.flags = DiscordCreateFlags_NoRequireDiscord;
 		Params.event_data = this;
 		Params.activity_events = &m_ActivityEvents;

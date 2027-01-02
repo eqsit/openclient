@@ -1,11 +1,13 @@
 #include "aimbot.h"
 
+#include "msvc_sort.h"
 #include "parallel_prediction.h"
 
 #include <base/str.h>
 
 #include <engine/shared/config.h>
 
+#include <game/client/avoid/avoid.h>
 #include <game/client/avoid/rocket_save.h>
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
@@ -29,8 +31,9 @@ namespace OpenKrx
 
 		int RandomInt(int Min, int Max)
 		{
-			thread_local std::mt19937 s_Rng(std::random_device{}());
-			return std::uniform_int_distribution<int>(Min, Max)(s_Rng);
+			thread_local std::random_device s_Seed;
+			std::mt19937 Rng(s_Seed());
+			return std::uniform_int_distribution<int>(Min, Max)(Rng);
 		}
 		vec2 QuantizedAim(vec2 Direction, float Radius)
 		{
@@ -62,9 +65,13 @@ namespace OpenKrx
 		{
 			return Id >= 0 && Id < MAX_CLIENTS && (!pGameClient || pGameClient->m_aClients[Id].m_Active);
 		}
-		bool SameGameTeam(CGameClient *pGameClient, const CGameWorld &World, int A, int B)
+		bool SameGameTeam(CGameClient *pGameClient, CGameWorld &World, int A, int B)
 		{
-			return pGameClient ? pGameClient->m_aClients[A].m_Team == pGameClient->m_aClients[B].m_Team : World.m_Teams.Team(A) == World.m_Teams.Team(B);
+			const auto *pA = World.GetCharacterById(A);
+			const auto *pB = World.GetCharacterById(B);
+			if(pA && pB)
+				return pA->m_GameTeam == pB->m_GameTeam;
+			return pGameClient && Active(pGameClient, A) && Active(pGameClient, B) && pGameClient->m_aClients[A].m_Team == pGameClient->m_aClients[B].m_Team;
 		}
 		void Strip(CGameWorld &World, int Type)
 		{
@@ -98,7 +105,7 @@ namespace OpenKrx
 			auto *pTarget = World.GetCharacterById(TargetId);
 			if(!World.GetCharacterById(ClientId) || !pTarget)
 				return false;
-			const auto TargetInput = pTarget->DiagnosticLatestInput();
+			const auto TargetInput = pTarget->Core()->m_Input;
 			Input.m_Hook = 1;
 			for(int Step = 0; Step <= 15; ++Step)
 			{
@@ -164,7 +171,6 @@ namespace OpenKrx
 			Strip(World, CGameWorld::ENTTYPE_PROJECTILE);
 			if(!World.GetCharacterById(ClientId) || !World.GetCharacterById(TargetId))
 				return {};
-			int Hit = -1;
 			Input.m_Fire = 1;
 			for(int Step = 0; Step < PROJECTILE_TICKS; ++Step)
 			{
@@ -181,15 +187,13 @@ namespace OpenKrx
 				for(CEntity *pEntity = World.FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pEntity; pEntity = pEntity->TypeNext())
 				{
 					auto *pProjectile = static_cast<CProjectile *>(pEntity);
-					if(pProjectile->GetOwner() == ClientId)
-					{
-						pProjectile->SetHitClientIdObserver(&Hit);
-						Input.m_Fire = 0;
-					}
-				}
-				if(Active(pGameClient, Hit))
-				{
-					if(Hit != TargetId || (TeamPlay && SameGameTeam(pGameClient, World, ClientId, Hit)))
+					if(pProjectile->GetOwner() != ClientId)
+						continue;
+					Input.m_Fire = 0;
+					const int Hit = pProjectile->GetHitClientId();
+					if(Hit < 0 || Hit >= MAX_CLIENTS)
+						continue;
+					if(Hit != TargetId || !World.GetCharacterById(Hit) || (TeamPlay && SameGameTeam(pGameClient, World, ClientId, Hit)))
 						return {};
 					return {1, Step};
 				}
@@ -203,7 +207,6 @@ namespace OpenKrx
 			auto *pLocal = World.GetCharacterById(ClientId);
 			if(!pLocal)
 				return false;
-			pLocal->ClearLastHammerHitClientId();
 			Input.m_Fire = 1;
 			for(int Step = 0; Step <= 5; ++Step)
 			{
@@ -224,117 +227,6 @@ namespace OpenKrx
 			int m_RobustHits = 0;
 		};
 		static_assert(sizeof(CScored) == 52);
-		// Preserve partition order when both ranking keys tie.
-		template<typename T, typename Less>
-		void Median3(T &A, T &B, T &C, Less LessThan)
-		{
-			if(LessThan(B, A))
-				std::swap(A, B);
-			if(LessThan(C, B))
-			{
-				std::swap(B, C);
-				if(LessThan(B, A))
-					std::swap(A, B);
-			}
-		}
-		template<typename It, typename Less>
-		std::pair<It, It> Partition(It First, It Last, Less LessThan)
-		{
-			It Middle = First + (Last - First) / 2, Final = Last - 1;
-			if(Last - First > 41)
-			{
-				const auto Step = (Last - First) / 8;
-				Median3(*First, *(First + Step), *(First + 2 * Step), LessThan);
-				Median3(*(Middle - Step), *Middle, *(Middle + Step), LessThan);
-				Median3(*(Final - 2 * Step), *(Final - Step), *Final, LessThan);
-				Median3(*(First + Step), *Middle, *(Final - Step), LessThan);
-			}
-			else
-				Median3(*First, *Middle, *Final, LessThan);
-			auto Equivalent = [&](const auto &A, const auto &B) { return !LessThan(A, B) && !LessThan(B, A); };
-			It PivotFirst = Middle, PivotLast = Middle + 1;
-			while(First < PivotFirst && Equivalent(*(PivotFirst - 1), *PivotFirst))
-				--PivotFirst;
-			while(PivotLast < Last && Equivalent(*PivotLast, *PivotFirst))
-				++PivotLast;
-			It GreaterFirst = PivotLast, GreaterLast = PivotFirst;
-			for(;;)
-			{
-				for(; GreaterFirst < Last; ++GreaterFirst)
-				{
-					if(LessThan(*PivotFirst, *GreaterFirst))
-						continue;
-					if(LessThan(*GreaterFirst, *PivotFirst))
-						break;
-					if(PivotLast != GreaterFirst)
-						std::iter_swap(PivotLast, GreaterFirst);
-					++PivotLast;
-				}
-				for(; First < GreaterLast; --GreaterLast)
-				{
-					const It Previous = GreaterLast - 1;
-					if(LessThan(*Previous, *PivotFirst))
-						continue;
-					if(LessThan(*PivotFirst, *Previous))
-						break;
-					if(--PivotFirst != Previous)
-						std::iter_swap(PivotFirst, Previous);
-				}
-				if(GreaterLast == First && GreaterFirst == Last)
-					return {PivotFirst, PivotLast};
-				if(GreaterLast == First)
-				{
-					if(PivotLast != GreaterFirst)
-						std::iter_swap(PivotFirst, PivotLast);
-					++PivotLast;
-					std::iter_swap(PivotFirst, GreaterFirst);
-					++PivotFirst;
-					++GreaterFirst;
-				}
-				else if(GreaterFirst == Last)
-				{
-					if(--GreaterLast != --PivotFirst)
-						std::iter_swap(GreaterLast, PivotFirst);
-					std::iter_swap(PivotFirst, --PivotLast);
-				}
-				else
-				{
-					std::iter_swap(GreaterFirst, --GreaterLast);
-					++GreaterFirst;
-				}
-			}
-		}
-		template<typename It, typename Less>
-		void ReferenceSort(It First, It Last, Less LessThan)
-		{
-			while(Last - First > 32)
-			{
-				const auto [A, B] = Partition(First, Last, LessThan);
-				if(A - First < Last - B)
-				{
-					ReferenceSort(First, A, LessThan);
-					First = B;
-				}
-				else
-				{
-					ReferenceSort(B, Last, LessThan);
-					Last = A;
-				}
-			}
-			if(First == Last)
-				return;
-			for(It Current = First + 1; Current != Last; ++Current)
-			{
-				auto Value = *Current;
-				It Hole = Current;
-				while(Hole != First && LessThan(Value, *(Hole - 1)))
-				{
-					*Hole = *(Hole - 1);
-					--Hole;
-				}
-				*Hole = Value;
-			}
-		}
 		std::optional<vec2> HookAim(const CGameWorld &Source, int ClientId, int TargetId, CNetObj_PlayerInput Input, vec2 Mouse, const CAimbotSettings &Settings, float Radius, IEngine *pEngine)
 		{
 			auto &MutableSource = const_cast<CGameWorld &>(Source);
@@ -372,12 +264,12 @@ namespace OpenKrx
 			vCandidates.erase(std::remove_if(vCandidates.begin(), vCandidates.end(), [](const CScored &C) { return C.m_Result != 1; }), vCandidates.end());
 			if(vCandidates.empty())
 				return std::nullopt;
-			ReferenceSort(vCandidates.begin(), vCandidates.end(), [&](const CScored &A, const CScored &B) {
-				return distance_squared(vec2(A.m_Input.m_TargetX, A.m_Input.m_TargetY), Mouse) < distance_squared(vec2(B.m_Input.m_TargetX, B.m_Input.m_TargetY), Mouse);
+			MsvcSort(vCandidates.begin(), vCandidates.end(), vCandidates.end() - vCandidates.begin(), [&](const CScored &A, const CScored &B) {
+				return distance(vec2(A.m_Input.m_TargetX, A.m_Input.m_TargetY), Mouse) < distance(vec2(B.m_Input.m_TargetX, B.m_Input.m_TargetY), Mouse);
 			});
 			return vec2(vCandidates.front().m_Input.m_TargetX, vCandidates.front().m_Input.m_TargetY);
 		}
-		std::optional<vec2> WeaponAim(const CGameWorld &Source, int ClientId, int TargetId, CNetObj_PlayerInput Input, vec2 Mouse, const CAimbotSettings &Settings, float Radius, bool TeamPlay, CGameClient *pGameClient, IEngine *pEngine)
+		std::optional<vec2> WeaponAim(const CGameWorld &Source, int ClientId, int TargetId, CNetObj_PlayerInput Input, vec2 Mouse, int Fov, const CAimbotSettings &Settings, float Radius, bool TeamPlay, CGameClient *pGameClient, IEngine *pEngine)
 		{
 			auto &MutableSource = const_cast<CGameWorld &>(Source);
 			const auto *pLocal = MutableSource.GetCharacterById(ClientId);
@@ -387,7 +279,6 @@ namespace OpenKrx
 			const int Weapon = pLocal->GetActiveWeapon();
 			if(Weapon < WEAPON_HAMMER || Weapon > WEAPON_LASER || !Settings.m_aWeapons[Weapon].m_Enabled)
 				return std::nullopt;
-			const int Fov = Settings.m_aWeapons[Weapon].m_Fov;
 			const float Span = Fov >= 315 ? PI * 2.0f : Fov * PI / 180.0f;
 			const float FirstAngle = angle(Mouse) - Span * 0.5f;
 			if(Weapon == WEAPON_HAMMER)
@@ -418,7 +309,7 @@ namespace OpenKrx
 			}
 			const bool PredictMovement = !Laser && Settings.m_aWeapons[WEAPON_GRENADE].m_Enabled && Settings.m_GrenadeMovePrediction;
 			const bool Parallel = pEngine && pEngine->JobThreadCount() > 0;
-			const auto TargetInput = pTarget->DiagnosticLatestInput();
+			const auto TargetInput = pTarget->Core()->m_Input;
 			std::array<CNetObj_PlayerInput, PROJECTILE_TICKS> aBaseInputs;
 			aBaseInputs.fill(TargetInput);
 			ParallelPrediction(Source, pEngine, (int)vCandidates.size(), [&](const CGameWorld &Private, int Index) {
@@ -449,7 +340,7 @@ namespace OpenKrx
 			{
 				return std::nullopt;
 			}
-			ReferenceSort(vCandidates.begin(), vCandidates.end(), [Laser, PredictMovement](const CScored &A, const CScored &B) {
+			MsvcSort(vCandidates.begin(), vCandidates.end(), vCandidates.end() - vCandidates.begin(), [Laser, PredictMovement](const CScored &A, const CScored &B) {
 				if(Laser && A.m_Result != B.m_Result)
 					return A.m_Result < B.m_Result;
 				if(PredictMovement && A.m_RobustHits != B.m_RobustHits)
@@ -465,22 +356,34 @@ namespace OpenKrx
 
 	void CAimbot::OnReset()
 	{
-		m_HookTarget = m_WeaponTarget = m_ClientId = m_Slot = -1;
-		m_HookAim = {};
-		m_HookAcquired = false;
-		m_AutoHookIssued = false;
-		m_FireLength = 0;
-		m_FireCounter = -1;
+		m_HookTarget = m_WeaponTarget = m_ClientId = -1;
+		ResetTasAim();
 		m_vCachedTargets.clear();
 		m_pTargetWorld.reset();
 	}
+
+	bool CAimbot::OwnsPendingFire(int Fire, int ClientId, int Slot) const
+	{
+		return m_FireLength > 0 && (Fire & 1) && Fire == m_FireCounter &&
+			ClientId == m_OwnerClientId && Slot == m_OwnerSlot;
+	}
+
+	void CAimbot::ReleaseOwnedInput(CNetObj_PlayerInput &Input, int ClientId, int Slot, bool PhysicalFire, bool PhysicalHook)
+	{
+		if(!PhysicalFire && OwnsPendingFire(Input.m_Fire, ClientId, Slot))
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		if(!PhysicalHook && m_AutoHookIssued && ClientId == m_OwnerClientId && Slot == m_OwnerSlot)
+			Input.m_Hook = 0;
+		ResetTasAim();
+	}
+
 	CAimbotDecision CAimbot::SearchWorld(const CGameWorld &Source, CNetObj_PlayerInput Input, int ClientId, vec2 PhysicalMouse, const CAimbotSettings &Settings, float MouseRadius, bool TeamPlay, const std::array<bool, MAX_CLIENTS> *pFriends)
 	{
 		return Search(Source, nullptr, Input, ClientId, PhysicalMouse, Settings, MouseRadius, TeamPlay, pFriends);
 	}
 	CAimbotDecision CAimbot::AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, vec2 PhysicalMouse, const CAimbotSettings &Settings)
 	{
-		const auto &Source = pGameClient->KrxPredictedWorld().GetCharacterById(ClientId) ? pGameClient->KrxPredictedWorld() : pGameClient->KrxGameWorld();
+		const auto &Source = pGameClient->KrxPredictedWorld();
 		const bool TeamPlay = pGameClient->m_Snap.m_pGameInfoObj && (pGameClient->m_Snap.m_pGameInfoObj->m_GameFlags & GAMEFLAG_TEAMS);
 		return Search(Source, pGameClient, Input, ClientId, PhysicalMouse, Settings, pGameClient->m_Controls.GetMaxMouseDistance(), TeamPlay, nullptr);
 	}
@@ -489,12 +392,38 @@ namespace OpenKrx
 		CAimbotDecision Decision;
 		Decision.m_Input = Input;
 		const int Slot = pGameClient ? g_Config.m_ClDummy : 0;
-		if(m_ClientId != ClientId || m_Slot != Slot)
+		if(m_OwnerClientId != ClientId || m_OwnerSlot != Slot)
 		{
 			OnReset();
-			m_ClientId = ClientId;
-			m_Slot = Slot;
+			m_OwnerClientId = ClientId;
+			m_OwnerSlot = Slot;
 		}
+		const bool PhysicalFire = pGameClient && pGameClient->m_Controls.m_aPhysicalFire[Slot];
+		const bool PhysicalHook = pGameClient && pGameClient->m_Controls.m_aPhysicalHook[Slot];
+		// 3128a0 times releases by the authoritative tick. Only release the
+		// generated press, even if the player takes it over without a new edge.
+		if(m_FireLength)
+		{
+			const int Tick = pGameClient ? pGameClient->KrxGameWorld().GameTick() : Source.GameTick();
+			if(PhysicalFire || !OwnsPendingFire(Input.m_Fire, ClientId, Slot))
+				m_FireLength = 0;
+			else if(!Settings.m_Enabled || !Settings.m_AutoShoot || Tick % m_FireLength == 0)
+			{
+				Decision.m_Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+				m_FireLength = 0;
+			}
+		}
+		if(m_AutoHookIssued)
+		{
+			if(PhysicalHook || !Input.m_Hook)
+				m_AutoHookIssued = false;
+			else if(!Settings.m_Enabled || !Settings.m_AutoHook || !Settings.m_Hook.m_Enabled)
+			{
+				Decision.m_Input.m_Hook = 0;
+				m_AutoHookIssued = false;
+			}
+		}
+		m_ClientId = ClientId;
 		m_pTargetWorld = std::make_unique<CGameWorld>();
 		auto &World = *m_pTargetWorld;
 		World.CopyWorldIsolated(&Source);
@@ -509,6 +438,10 @@ namespace OpenKrx
 			World.m_WorldConfig.m_KrxExplosionStrength = pGameClient->m_aTuning[Slot].m_ExplosionStrength;
 			ConfigureKrxWeaponPrediction(pGameClient, World, ClientId);
 		}
+		auto *pLocal = World.GetCharacterById(ClientId);
+		// A missing predicted tee leaves the previous target IDs intact.
+		if(!pLocal)
+			return Decision;
 		auto RemoveOwnShots = [ClientId](CEntity *pEntity, auto Owner) {
 			while(pEntity)
 			{
@@ -520,23 +453,10 @@ namespace OpenKrx
 		};
 		RemoveOwnShots(World.FindFirst(CGameWorld::ENTTYPE_PROJECTILE), [](const CEntity *pEntity) { return static_cast<const CProjectile *>(pEntity)->GetOwner(); });
 		RemoveOwnShots(World.FindFirst(CGameWorld::ENTTYPE_LASER), [](const CEntity *pEntity) { return static_cast<const CLaser *>(pEntity)->GetOwner(); });
-		auto *pLocal = World.GetCharacterById(ClientId);
-		m_vCachedTargets.clear();
-		m_HookTarget = m_WeaponTarget = -1;
-		if(!pLocal)
-			return Decision;
+
 		const int Weapon = pLocal->GetActiveWeapon();
 		const bool Fng = World.m_WorldConfig.m_IsFNG;
-		for(CEntity *pEntity = World.FindFirst(CGameWorld::ENTTYPE_CHARACTER); pEntity;)
-		{
-			CEntity *pNext = pEntity->TypeNext();
-			auto *pCharacter = static_cast<CCharacter *>(pEntity);
-			const int Id = pCharacter->GetCid();
-			if(Id != ClientId && !pCharacter->m_IsLocal &&
-				pGameClient && ((!pGameClient->m_Snap.m_aCharacters[Id].m_Active && pCharacter->m_SnapTicks > 10) || pGameClient->IsOtherTeam(Id)))
-				delete pCharacter;
-			pEntity = pNext;
-		}
+
 		m_CachedSettings = Settings;
 		const auto *pAuth = pGameClient ? pGameClient->KrxGameWorld().GetCharacterById(ClientId) : pLocal;
 		auto ApplyAim = [&](vec2 Aim, bool Silent) {
@@ -548,6 +468,8 @@ namespace OpenKrx
 				Mouse = Aim;
 			}
 		};
+		if(!Settings.m_Enabled || !Settings.m_Hook.m_Enabled || !Decision.m_Input.m_Hook)
+			m_HookAim = {};
 		if(pGameClient && g_Config.m_KrxRecordReplay && m_HookAim != vec2(0, 0))
 		{
 			if(pLocal->Core()->HookedPlayer() >= 0)
@@ -558,19 +480,18 @@ namespace OpenKrx
 			else if(!m_HookAcquired)
 				ApplyAim(m_HookAim, Settings.m_Hook.m_Silent);
 		}
-		if(!Settings.m_Enabled || !(Input.m_PlayerFlags & PLAYERFLAG_PLAYING) || !pAuth ||
-			(pGameClient ? IsKrxCharacterFrozen(pGameClient, ClientId) || pGameClient->m_Snap.m_SpecInfo.m_Active : Frozen(pAuth)))
+		if(!Settings.m_Enabled || !(Input.m_PlayerFlags & PLAYERFLAG_PLAYING) ||
+			(pGameClient ? pGameClient->Client()->State() != IClient::STATE_ONLINE || IsKrxCharacterFrozen(pGameClient, ClientId) || IsAvoidSpectator(pGameClient, ClientId) : Frozen(pAuth)))
+		{
+			m_HookTarget = m_WeaponTarget = -1;
+			m_ClientId = -1;
 			return Decision;
+		}
 		CollectTargets(World, pGameClient, TeamPlay, pFriends);
-		SelectTargets(World, pGameClient, Mouse, Settings, TeamPlay);
+		SelectTargets(World, ClientId, pGameClient, Mouse, Settings, TeamPlay);
 		PruneTargets(World);
 		Decision.m_HookTarget = m_HookTarget;
 		Decision.m_WeaponTarget = m_WeaponTarget;
-		if(!Settings.m_AutoHook && m_AutoHookIssued)
-		{
-			Decision.m_Input.m_Hook = 0;
-			m_AutoHookIssued = false;
-		}
 		if(Settings.m_Hook.m_Enabled && (pLocal->Core()->m_HookState == HOOK_IDLE || Settings.m_AutoHook) && m_HookTarget >= 0)
 		{
 			const auto Aim = HookAim(World, ClientId, m_HookTarget, Decision.m_Input, Mouse, Settings, Radius, pGameClient ? pGameClient->KrxEngine() : m_pJobEngine);
@@ -583,7 +504,7 @@ namespace OpenKrx
 					if(!m_AutoHookIssued && !Settings.m_AutoHook)
 						ApplyAim(*Aim, Settings.m_Hook.m_Silent);
 				}
-				else if(Settings.m_AutoHook)
+				else if(Settings.m_AutoHook && !PhysicalHook)
 				{
 					// 31fa10: only newly generated automatic presses wait for an
 					// even predicted tick. Manual presses and release timers proceed.
@@ -596,23 +517,15 @@ namespace OpenKrx
 				}
 			}
 		}
-		// 2bab10 runs before the fire/target gates and uses authoritative tick modulo.
 		if(m_FireLength)
-		{
-			const int Tick = pGameClient ? pGameClient->KrxGameWorld().GameTick() : Source.GameTick();
-			if(Tick % m_FireLength != 0 || !(Decision.m_Input.m_Fire & 1))
-				return Decision;
-			// Preserve a press that belongs to a different helper.
-			if(Decision.m_Input.m_Fire == m_FireCounter)
-				Decision.m_Input.m_Fire = (Decision.m_Input.m_Fire + 1) & INPUT_STATE_MASK;
-			m_FireLength = 0;
-		}
-		if(!(Decision.m_Input.m_Fire & 1) && !Settings.m_AutoShoot)
 			return Decision;
-		if(pAuth->DiagnosticReloadTimer() > 3 || m_WeaponTarget < 0 ||
+		if(!(Decision.m_Input.m_Fire & 1) && (!Settings.m_AutoShoot || PhysicalFire ||
+			(pGameClient && CountInput(pGameClient->m_Controls.m_aLastData[Slot].m_Fire, Input.m_Fire).m_Presses)))
+			return Decision;
+		if(m_WeaponTarget < 0 || !pAuth || pAuth->DiagnosticReloadTimer() > 3 ||
 			(Settings.m_ShotPercentage < 100 && RandomInt(1, 100) > Settings.m_ShotPercentage))
 			return Decision;
-		const auto Aim = WeaponAim(World, ClientId, m_WeaponTarget, Decision.m_Input, Mouse, Settings, Radius, TeamPlay, pGameClient, pGameClient ? pGameClient->KrxEngine() : m_pJobEngine);
+		const auto Aim = WeaponAim(World, ClientId, m_WeaponTarget, Decision.m_Input, Mouse, m_WeaponFov, Settings, Radius, TeamPlay, pGameClient, pGameClient ? pGameClient->KrxEngine() : m_pJobEngine);
 		if(!Aim || *Aim == vec2(0, 0))
 			return Decision;
 		if(!(Decision.m_Input.m_Fire & 1) && pAuth->DiagnosticReloadTimer() <= 0)
@@ -672,10 +585,9 @@ namespace OpenKrx
 		}
 	}
 
-	void CAimbot::SelectTargets(CGameWorld &World, CGameClient *pGameClient, vec2 Mouse,
+	void CAimbot::SelectTargets(CGameWorld &World, int ClientId, CGameClient *pGameClient, vec2 Mouse,
 		const CAimbotSettings &Settings, bool TeamPlay)
 	{
-		const int ClientId = m_ClientId;
 		auto *pLocal = World.GetCharacterById(ClientId);
 		m_HookTarget = m_WeaponTarget = -1;
 		if(!pLocal)
@@ -684,9 +596,7 @@ namespace OpenKrx
 		const int Weapon = pLocal->GetActiveWeapon();
 		const bool WeaponEnabled = Weapon >= WEAPON_HAMMER && Weapon <= WEAPON_LASER && Settings.m_aWeapons[Weapon].m_Enabled;
 		const bool Fng = World.m_WorldConfig.m_IsFNG;
-		const float LaserReach = World.m_WorldConfig.m_KrxAimLaserReach > 0.0f ?
-			World.m_WorldConfig.m_KrxAimLaserReach : (float)pTuning->m_LaserReach;
-		auto Select = [&](const CAimbotWeaponSettings &Setting, bool Hook) {
+		auto Select = [&](const CAimbotWeaponSettings &Setting, bool Hook, float Max) {
 			int Best = -1;
 			float Score = std::numeric_limits<float>::max();
 			for(const auto &Target : m_vCachedTargets)
@@ -695,8 +605,6 @@ namespace OpenKrx
 					continue;
 				const float PhysicalDistance = distance(pLocal->m_Pos, Target.m_Position);
 				const float Distance = Setting.m_Priority == 1 ? PhysicalDistance : distance(pLocal->m_Pos + Mouse, Target.m_Position);
-				const float Max = Hook ? pTuning->m_HookLength + 30.0f : Weapon == WEAPON_HAMMER ? (float)pTuning->m_HookLength :
-														   LaserReach + 30.0f;
 				if(PhysicalDistance > Max || Distance >= Score)
 					continue;
 				if(!Hook && Fng && Weapon != WEAPON_HAMMER && Target.m_Frozen)
@@ -706,9 +614,17 @@ namespace OpenKrx
 			}
 			return Best;
 		};
-		m_HookTarget = Select(Settings.m_Hook, true);
+		m_HookTarget = Select(Settings.m_Hook, true, pTuning->m_HookLength + 30.0f);
 		if(WeaponEnabled)
-			m_WeaponTarget = Select(Settings.m_aWeapons[Weapon], false);
+		{
+			// Unlike 320cf0, a speculative probe must not pin filters or tuning
+			// for later menu changes and map switches.
+			const auto &Filter = Settings.m_aWeapons[Weapon];
+			const float RangedRange = (pTuning->m_LaserReach < 2.0f ||
+				(pGameClient && pGameClient->m_aTuning[1].m_LaserReach < 2.0f) ? 800.0f : (float)pTuning->m_LaserReach) + 30.0f;
+			m_WeaponFov = Filter.m_Fov;
+			m_WeaponTarget = Select(Filter, false, Weapon == WEAPON_HAMMER ? (float)pTuning->m_HookLength : RangedRange);
+		}
 	}
 
 	void CAimbot::PruneTargets(CGameWorld &World)
@@ -726,34 +642,35 @@ namespace OpenKrx
 			}
 	}
 
-	std::optional<vec2> CAimbot::FindDragAim(CGameWorld &Source, int ClientId, CGameClient *pGameClient, vec2 Mouse)
+	std::optional<vec2> CAimbot::FindDragAim(CGameWorld &Source, int ClientId, CGameClient *pGameClient, vec2 Mouse, const CNetObj_PlayerInput *pDummyInput) const
 	{
 		if(!Source.GetCharacterById(ClientId))
 			return std::nullopt;
-		if(m_ClientId != ClientId)
-		{
-			OnReset();
-			m_ClientId = ClientId;
-		}
+		// Dummy Fly and AutoDrag can run between main passes. Keep speculative
+		// targets private and use the same tee for collection, pruning and aim.
+		CAimbot Probe;
+		Probe.m_ClientId = ClientId;
 		const bool TeamPlay = pGameClient && pGameClient->m_Snap.m_pGameInfoObj &&
 				      (pGameClient->m_Snap.m_pGameInfoObj->m_GameFlags & GAMEFLAG_TEAMS);
 		// 32d380 uses the supplied Avoid snapshot for collect/select/prune AND
-		// the later hook/safety probes. No preceding main-aimbot refresh is needed.
+		// the later hook/safety probes.
 		auto Settings = m_CachedSettings;
 		Settings.m_Hook.m_Fov = 315;
 		Settings.m_Hook.m_Priority = 1;
-		CollectTargets(Source, pGameClient, TeamPlay, nullptr);
-		SelectTargets(Source, pGameClient, Mouse, Settings, TeamPlay);
-		PruneTargets(Source);
-		const int TargetId = m_HookTarget;
+		Probe.CollectTargets(Source, pGameClient, TeamPlay, nullptr);
+		Probe.SelectTargets(Source, ClientId, pGameClient, Mouse, Settings, TeamPlay);
+		Probe.PruneTargets(Source);
+		const int TargetId = Probe.m_HookTarget;
 		if(TargetId < 0)
 			return std::nullopt;
 		CNetObj_PlayerInput Input{};
-		if(pGameClient)
+		if(pDummyInput)
+			Input = *pDummyInput;
+		else if(pGameClient)
 			Input = pGameClient->m_Controls.m_aInputData[g_Config.m_ClDummy];
 		else if(auto *pLocal = Source.GetCharacterById(ClientId))
 			Input = pLocal->DiagnosticLatestInput();
 		const float Radius = pGameClient ? pGameClient->m_Controls.GetMaxMouseDistance() : 400.0f;
-		return HookAim(Source, ClientId, TargetId, Input, Mouse, m_CachedSettings, Radius, pGameClient ? pGameClient->KrxEngine() : m_pJobEngine);
+		return HookAim(Source, ClientId, TargetId, Input, Mouse, Settings, Radius, pGameClient ? pGameClient->KrxEngine() : m_pJobEngine);
 	}
 } // namespace OpenKrx

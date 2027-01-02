@@ -117,8 +117,6 @@ void CCamera::ResetAutoSpecCamera()
 
 void CCamera::UpdateCamera()
 {
-	UpdateKrxSuperDyncam((OpenKrx::KrxProfileActive() && g_Config.m_KrxSuperDyncam) &&
-			     (Client()->State() == IClient::STATE_ONLINE || Client()->State() == IClient::STATE_DEMOPLAYBACK));
 	// use hardcoded smooth camera for spectating unless player explicitly turn it off
 	bool CanUseCameraInfo = !GameClient()->m_MultiViewActivated;
 	if(Client()->State() == IClient::STATE_DEMOPLAYBACK)
@@ -219,9 +217,9 @@ void CCamera::UpdateCamera()
 	}
 
 	vec2 TargetPos = CanUseCameraInfo ? GameClient()->m_CursorInfo.Target() : GameClient()->m_Controls.m_aMousePos[g_Config.m_ClDummy];
-	int Smoothness = CanUseCameraInfo ? 50 : g_Config.m_ClDyncamSmoothness;
+	int Smoothness = CanUseCameraInfo ? 50 : DyncamSmoothness();
 	int Stabilizing = CanUseCameraInfo ? 50 : g_Config.m_ClDyncamStabilizing;
-	bool IsDyncam = CanUseCameraInfo ? true : (g_Config.m_ClDyncam || (OpenKrx::KrxProfileActive() && g_Config.m_KrxSuperDyncam));
+	bool IsDyncam = CanUseCameraInfo || DyncamEnabled();
 
 	float DeltaTime = Client()->RenderFrameTime();
 
@@ -294,8 +292,6 @@ void CCamera::UpdateCamera()
 
 void CCamera::OnRender()
 {
-	UpdateKrxSuperDyncam((OpenKrx::KrxProfileActive() && g_Config.m_KrxSuperDyncam) &&
-			     (Client()->State() == IClient::STATE_ONLINE || Client()->State() == IClient::STATE_DEMOPLAYBACK));
 	if(m_CameraSmoothing)
 	{
 		if(!GameClient()->m_Snap.m_SpecInfo.m_Active)
@@ -426,6 +422,11 @@ void CCamera::OnRender()
 		m_KrxSmoothPosition += (GameClient()->m_LocalCharacterPos - m_KrxSmoothPosition) * std::min(Speed * FrameTime, 1.0f);
 		m_Center = m_KrxSmoothPosition;
 	}
+	if(GameClient()->m_Tas.Active() && (!GameClient()->m_Snap.m_SpecInfo.m_Active || GameClient()->m_Snap.m_SpecInfo.m_UsePosition))
+		m_Center = GameClient()->m_LocalCharacterPos;
+
+	// Freeview chooses its center above. Apply the scan before map layers render.
+	GameClient()->m_Fent.UpdateScanCamera();
 }
 
 void CCamera::OnConsoleInit()
@@ -452,28 +453,28 @@ void CCamera::OnReset()
 
 void CCamera::UpdateKrxSuperDyncam(bool Enable)
 {
-	// KRX 0x1402362c0 temporarily forces these settings. The server's show
-	// others request and every rendering consumer must see the same values.
-	int *apSettings[] = {&g_Config.m_ClDyncam, &g_Config.m_ClDyncamDeadzone,
-		&g_Config.m_ClShowOthers, &g_Config.m_ClShowOthersAlpha};
-	const int aForced[] = {1, 0, 1, 100};
-	for(int Index = 0; Index < 4; ++Index)
-	{
-		int &Value = *apSettings[Index];
-		if(Enable)
-		{
-			// Remember edits made through the console/settings while enabled,
-			// so disabling the override restores the user's latest choice.
-			if(!m_KrxSuperDyncamActive || Value != aForced[Index])
-				m_aKrxCameraSettings[Index] = Value;
-			Value = aForced[Index];
-		}
-		else if(m_KrxSuperDyncamActive && Value == aForced[Index])
-		{
-			Value = m_aKrxCameraSettings[Index];
-		}
-	}
+	// Keep the overlay out of saved settings, including edits made while active.
 	m_KrxSuperDyncamActive = Enable;
+}
+
+bool CCamera::DyncamEnabled() const
+{
+	return m_KrxSuperDyncamActive || g_Config.m_ClDyncam;
+}
+
+int CCamera::DyncamSmoothness() const
+{
+	return m_KrxSuperDyncamActive ? 0 : g_Config.m_ClDyncamSmoothness;
+}
+
+int CCamera::ShowOthers() const
+{
+	return m_KrxSuperDyncamActive ? SHOW_OTHERS_ON : g_Config.m_ClShowOthers;
+}
+
+int CCamera::ShowOthersAlpha() const
+{
+	return m_KrxSuperDyncamActive ? 100 : g_Config.m_ClShowOthersAlpha;
 }
 
 void CCamera::OnStateChange(int NewState, int /*OldState*/)
@@ -680,16 +681,12 @@ bool CCamera::ZoomAllowed() const
 
 int CCamera::Deadzone() const
 {
-	// KRX's Super DynCam forces dynamic camera and zero deadzone. Keep these
-	// as effective values so toggling it does not overwrite the saved camera.
-	if((OpenKrx::KrxProfileActive() && g_Config.m_KrxSuperDyncam))
-		return 0;
-	return g_Config.m_ClDyncam ? g_Config.m_ClDyncamDeadzone : g_Config.m_ClMouseDeadzone;
+	return DyncamEnabled() ? g_Config.m_ClDyncamDeadzone : g_Config.m_ClMouseDeadzone;
 }
 
 int CCamera::FollowFactor() const
 {
-	return (g_Config.m_ClDyncam || (OpenKrx::KrxProfileActive() && g_Config.m_KrxSuperDyncam)) ? g_Config.m_ClDyncamFollowFactor : g_Config.m_ClMouseFollowfactor;
+	return DyncamEnabled() ? g_Config.m_ClDyncamFollowFactor : g_Config.m_ClMouseFollowfactor;
 }
 
 bool CCamera::CanUseAutoSpecCamera() const

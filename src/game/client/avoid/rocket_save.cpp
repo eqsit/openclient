@@ -9,6 +9,7 @@
 #include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 
+#include <game/client/avoid/avoid.h>
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
 #include <game/client/prediction/entities/projectile.h>
@@ -18,15 +19,30 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <random>
 #include <vector>
 
 namespace OpenKrx
 {
+	int RandomReleaseModulo()
+	{
+		thread_local std::random_device s_Seed;
+		std::mt19937 Generator(s_Seed());
+		// Multiply-high bounded draw. For five buckets the rejection threshold is one.
+		uint64_t Product;
+		do
+			Product = static_cast<uint64_t>(Generator()) * 5;
+		while(static_cast<uint32_t>(Product) == 0);
+		return 1 + static_cast<int>(Product >> 32);
+	}
+
 	bool IsKrxFng(CGameClient *pGameClient)
 	{
-		return pGameClient->KrxGameWorld().m_WorldConfig.m_IsFNG ||
-		       str_find_nocase(pGameClient->Client()->ServerInfo().m_aGameType, "fng") != nullptr;
+		if(!pGameClient->m_Snap.m_pLocalInfo)
+			return false;
+		return pGameClient->m_GameWorld.m_WorldConfig.m_IsFNG ||
+		       str_find(pGameClient->Client()->ServerInfo().m_aGameType, "fng") != nullptr;
 	}
 
 	void ConfigureKrxWeaponPrediction(CGameClient *pGameClient, CGameWorld &World, int ClientId)
@@ -441,7 +457,7 @@ namespace OpenKrx
 			return false;
 		// 2b43a0 reads game type; 2b4310 reads the adjacent server *name*.
 		// Their different fields are significant on FNG and non-DDNet servers.
-		const bool NamedDDNet = str_find_nocase(pGameClient->Client()->ServerInfo().m_aName, "DDNet") != nullptr;
+		const bool NamedDDNet = str_find(pGameClient->Client()->ServerInfo().m_aName, "DDNet") != nullptr;
 		return CRocketSave::FrozenGate(IsKrxFng(pGameClient), NamedDDNet, pCharacter->m_FreezeTime,
 			pCharacter->Core()->m_DeepFrozen, pCharacter->Core()->m_IsInFreeze,
 			pGameClient->m_Snap.m_aCharacters[ClientId].m_Cur.m_Weapon);
@@ -537,14 +553,7 @@ namespace OpenKrx
 				return WithJump;
 			}
 			auto Fallback = Search(Probe, Input, MouseRadius);
-			if(!Fallback.m_Fired && WithJump.m_Triggered)
-			{
-				// Selecting a grenade can take another input tick. Prepare that
-				// switch without firing or jumping early; a held manual jump is
-				// reconsidered from the real state on the next tick.
-				Fallback.m_Input.m_WantedWeapon = WEAPON_GRENADE + 1;
-				Fallback.m_ManualJumpLife = WithJump.m_ManualJumpLife;
-			}
+			Fallback.m_ManualJumpLife = WithJump.m_ManualJumpLife;
 			return Fallback;
 		}
 		return Search(Probe, Input, MouseRadius);
@@ -587,7 +596,14 @@ namespace OpenKrx
 			return Result;
 		}
 		auto Decision = SearchWithManualJump(Probe, Input, MouseRadius, ManualJump);
-		if(Decision.m_Fired && pImmediateSwitch)
+		if(ManualJump && !Decision.m_KeptManualJump && !pImmediateSwitch && !NrxProfileActive())
+		{
+			// The ordinary fallback must evaluate the same input as a non-jump save.
+			const int ManualLife = Decision.m_ManualJumpLife;
+			Decision = Search(CWorldRocketProbe(World, ClientId), Input, MouseRadius);
+			Decision.m_ManualJumpLife = ManualLife;
+		}
+		else if(Decision.m_Fired && pImmediateSwitch)
 			pImmediateSwitch->Apply(Decision.m_Input);
 		return Decision;
 	}
@@ -602,8 +618,12 @@ namespace OpenKrx
 		return CWorldRocketProbe(World, ClientId).NoShotLife(Input) == 9999;
 	}
 
-	CNetObj_PlayerInput CRocketSave::AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, bool ManualJump, bool *pDefensiveIntent)
+	CNetObj_PlayerInput CRocketSave::AdjustInput(CGameClient *pGameClient, CNetObj_PlayerInput Input, int ClientId, bool ManualJump, bool *pDefensiveIntent, int *pReturnWeapon)
 	{
+		if(pReturnWeapon)
+			*pReturnWeapon = 0;
+		if(pDefensiveIntent)
+			*pDefensiveIntent = false;
 		if(NullProfileActive())
 		{
 			if(m_GeneratedFire >= 0 && Input.m_Fire == m_GeneratedFire && (Input.m_Fire & 1))
@@ -617,7 +637,7 @@ namespace OpenKrx
 				   pGameClient->Client()->State() == IClient::STATE_ONLINE &&
 				   !pGameClient->m_Snap.m_SpecInfo.m_Active && pGameClient->m_Snap.m_pLocalCharacter;
 		if(!Valid || m_RestoreClientId != ClientId || m_RestoreSlot != g_Config.m_ClDummy)
-			CancelWeaponRestore();
+			ResetRestoreState();
 		int AttackTick = -1;
 		if(Valid)
 		{
@@ -629,12 +649,21 @@ namespace OpenKrx
 			{
 				m_ConfirmedGrenadeTick = AttackTick;
 			}
-			m_WeaponRestore.ObserveKrx(pCharacter->GetActiveWeapon(), Confirmed);
+			// Before the first return packet reaches the server the original
+			// weapon may still be visible in a pre-preparation snapshot.
+			if(Authoritative.GameTick() >= m_ReturnInputTick || Confirmed)
+				m_WeaponRestore.ObserveKrx(pCharacter->GetActiveWeapon(), Confirmed);
 			if(m_WeaponRestore.Weapon() < 0)
 				CancelWeaponRestore();
 			m_RestoreClientId = ClientId;
 			m_RestoreSlot = g_Config.m_ClDummy;
 		}
+		const int Slot = g_Config.m_ClDummy;
+		// NRX helpers can advance a pending odd counter while refining a shot.
+		// Leave that pulse to AdjustInputCore unless physical Fire took over.
+		const bool NrxPulse = NrxProfileActive() && ClientId == m_GeneratedClientId && Slot == m_GeneratedSlot && (Input.m_Fire & 1);
+		if(m_ReleaseModulo != 0 && ((!NrxPulse && !OwnsPendingFire(Input.m_Fire, ClientId, Slot)) || pGameClient->m_Controls.m_aPhysicalFire[Slot]))
+			ClearPulse();
 		bool DefensiveIntent = m_ReleaseModulo != 0;
 		const auto Output = AdjustInputCore(pGameClient, Input, ClientId, ManualJump, DefensiveIntent);
 		if(pDefensiveIntent)
@@ -650,14 +679,13 @@ namespace OpenKrx
 			// Persistent WantedWeapon=4 on later ticks must never replace this slot.
 			if(Immediate || (Output.m_WantedWeapon == WEAPON_GRENADE + 1 && Input.m_WantedWeapon != WEAPON_GRENADE + 1))
 			{
-				int Previous = !Immediate && Input.m_WantedWeapon ? Input.m_WantedWeapon - 1 : pCharacter->GetActiveWeapon();
-				if(Previous == WEAPON_GRENADE)
-					Previous = pCharacter->GetActiveWeapon();
-				if(Previous >= 0 && Previous < WEAPON_NINJA && pCharacter->Core()->m_aWeapons[Previous].m_Got)
+				const int Previous = pCharacter->GetActiveWeapon();
+				if(Previous != WEAPON_GRENADE && Previous >= 0 && Previous < WEAPON_NINJA && pCharacter->Core()->m_aWeapons[Previous].m_Got)
 					m_WeaponRestore.Prepare(Previous);
 			}
 			if(Issued && m_WeaponRestore.Weapon() >= 0)
 			{
+				m_ReturnInputTick = -1;
 				m_WeaponRestore.OnKrxIssued(AttackTick);
 				m_ShotInputTick = pGameClient->m_Tas.Active() ? Authoritative.GameTick() + 1 : pGameClient->Client()->PredGameTick(g_Config.m_ClDummy);
 			}
@@ -675,7 +703,9 @@ namespace OpenKrx
 				PrepareRocketWorld(pGameClient, Snapshot);
 				auto ReturnInput = Output;
 				ReturnInput.m_WantedWeapon = m_WeaponRestore.Weapon() + 1;
-				Safe = SafeWithoutShot(Snapshot, ClientId, ReturnInput, ManualJump && g_Config.m_RocketPreserveJump);
+				Safe = SafeWithoutShot(Snapshot, ClientId, ReturnInput, false);
+				if(Safe && ManualJump && !ReturnInput.m_Jump)
+					Safe = SafeWithoutShot(Snapshot, ClientId, ReturnInput, true);
 				if(Safe && m_WeaponRestore.NeedsSafeExit())
 				{
 					m_WeaponRestore.OnSafeWithoutShot();
@@ -686,7 +716,11 @@ namespace OpenKrx
 			{
 				// A queued return can beat a later reselect of the already-active
 				// grenade. Only ask to return on a safe, idle input.
+				if(m_ReturnInputTick < 0)
+					m_ReturnInputTick = pGameClient->m_Tas.Active() ? Authoritative.GameTick() + 1 : pGameClient->Client()->PredGameTick(Slot);
 				Restored.m_WantedWeapon = Wanted;
+				if(pReturnWeapon)
+					*pReturnWeapon = Wanted;
 			}
 		}
 		return Restored;
@@ -699,47 +733,30 @@ namespace OpenKrx
 		const auto Pending = m_Sequence;
 		m_Sequence = {};
 		const auto *pAuthoritative = pGameClient->KrxGameWorld().GetCharacterById(ClientId);
-		// Reference fire pulses; the requested manual-jump extension is applied below.
-		bool CanFire = true;
-		// 0x1402ba150 releases a generated shot on a randomly selected tick
-		// divisor (1..5), not after a fixed elapsed duration. Release happens even
-		// if the feature has since been disabled.
+		const int PrepareTick = m_PrepareTick;
+		m_PrepareTick = -1;
+		// Release the owned press even after death or disabling the helper.
 		if(m_ReleaseModulo != 0)
 		{
-			const int Slot = g_Config.m_ClDummy;
-			const bool NrxPulse = NrxProfileActive() && ClientId == m_GeneratedClientId && Slot == m_GeneratedSlot;
-			if(NrxPulse && pGameClient->m_Controls.m_aPhysicalFire[Slot])
-				ClearPulse();
-			else if(NrxPulse && (Input.m_Fire & 1) && Input.m_Fire != m_GeneratedFire)
-			{
-				// A helper may have advanced the counter since we generated the
-				// pulse. Release it without dropping physical Fire.
-				Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
-				ClearPulse();
-			}
-			else if(!OwnsPendingFire(Input.m_Fire, ClientId, Slot))
-				ClearPulse();
-			else if(!ShouldReleaseFire(pGameClient->KrxGameWorld().GameTick(), m_ReleaseModulo, Input.m_Fire))
-				CanFire = false;
-			else
+			if(Input.m_Fire != m_GeneratedFire || ReleasesPendingFireNow(pGameClient->KrxGameWorld().GameTick(), Input.m_Fire))
 			{
 				Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 				ClearPulse();
 			}
+			else if(!NrxProfileActive())
+				return Input;
+			// NRX may still preserve a manual jump using a grenade in flight.
 		}
 		if(!g_Config.m_KrxGrenadeSaver || ClientId < 0 || pGameClient->Client()->State() != IClient::STATE_ONLINE ||
-			pGameClient->m_Snap.m_SpecInfo.m_Active || !pGameClient->m_Snap.m_pLocalCharacter)
+			IsAvoidSpectator(pGameClient, ClientId) || !pGameClient->m_Snap.m_pLocalCharacter)
 			return Input;
 		if(!pAuthoritative || IsKrxCharacterFrozen(pGameClient, ClientId))
 			return Input;
 		ManualJump = ManualJump && g_Config.m_RocketPreserveJump && Input.m_Jump == 0;
-		CanFire = CanFire && !(Input.m_Fire & 1) && pAuthoritative->Core()->m_aWeapons[WEAPON_GRENADE].m_Got;
-		if(CanFire && !pGameClient->m_Tas.Active())
-		{
-			const int Slot = g_Config.m_ClDummy;
-			CanFire = !pGameClient->m_Controls.m_aPhysicalFire[Slot] &&
-				CountInput(pGameClient->m_Controls.m_aLastData[Slot].m_Fire, Input.m_Fire).m_Presses == 0;
-		}
+		const int Slot = g_Config.m_ClDummy;
+		const bool CanFire = !(Input.m_Fire & 1) && pAuthoritative->Core()->m_aWeapons[WEAPON_GRENADE].m_Got &&
+			!pGameClient->m_Controls.m_aPhysicalFire[Slot] &&
+			CountInput(pGameClient->m_Controls.m_aLastData[Slot].m_Fire, Input.m_Fire).m_Presses == 0;
 		if(!CanFire && !ManualJump)
 			return Input;
 		CGameWorld &Source = pGameClient->KrxPredictedWorld();
@@ -747,10 +764,16 @@ namespace OpenKrx
 			return Input;
 		CGameWorld Snapshot;
 		PrepareRocketWorld(pGameClient, Snapshot);
-		thread_local std::mt19937 Generator(std::random_device{}());
-		const bool TimedPulse = ManualJump || NrxProfileActive();
-		const auto ImmediateSwitch = CanFire ? ImmediateWeaponSwitch(*pGameClient, ClientId, Input, WEAPON_GRENADE) : std::nullopt;
-		int ReleaseModulo = ImmediateSwitch ? 1 : std::uniform_int_distribution<int>(1, 5)(Generator);
+		// A first automatic Wanted request may still be reading the gun's old
+		// selection on direct input. Retry only our own preparation, once, and
+		// only if both worlds still pass all the relative-switch checks.
+		auto SwitchInput = Input;
+		if(PrepareTick >= 0 && Source.GameTick() == PrepareTick + 1 && m_PrepareClientId == ClientId && m_PrepareSlot == Slot &&
+			Input.m_WantedWeapon == WEAPON_GRENADE + 1 && pGameClient->m_Controls.m_aLastData[Slot].m_WantedWeapon == Input.m_WantedWeapon)
+			SwitchInput.m_WantedWeapon = 0;
+		const auto ImmediateSwitch = CanFire ? ImmediateWeaponSwitch(*pGameClient, ClientId, SwitchInput, WEAPON_GRENADE) : std::nullopt;
+		// NRX also needs the pulse duration for its split rescue and boost probes.
+		int ReleaseModulo = ImmediateSwitch ? 1 : ((ManualJump || NrxProfileActive()) && CanFire ? RandomReleaseModulo() : 0);
 		const int ReleaseClock = pGameClient->KrxGameWorld().GameTick();
 		auto Decision = SearchWorld(Snapshot, ClientId, Input, pGameClient->m_Controls.GetMaxMouseDistance(),
 			ManualJump, CanFire, ReleaseModulo, ReleaseClock, ImmediateSwitch ? &*ImmediateSwitch : nullptr);
@@ -788,15 +811,23 @@ namespace OpenKrx
 				ReleaseModulo = 1;
 			}
 		}
-		if(Decision.m_Fired && !ImmediateSwitch && !pGameClient->m_Tas.Active())
+		if(Decision.m_Fired && !ImmediateSwitch)
 		{
-			const auto *pSnap = pGameClient->m_Snap.m_pLocalCharacter;
-			// Do not veto a held shot on reload alone. Keep the weapon check:
-			// direct input can still fire the pistol before WantedWeapon applies.
-			const bool Ready = (!TimedPulse || (pSnap->m_Weapon == WEAPON_GRENADE && RocketShotReady(Source.GetCharacterById(ClientId), pAuthoritative))) &&
+			// Selection alone does not guarantee a shot now. Holding Fire through
+			// reload would let a later packet supply an unrelated direction.
+			const bool Ready = (pGameClient->m_Tas.Active() || pGameClient->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_GRENADE) &&
+				RocketShotReady(Source.GetCharacterById(ClientId), pAuthoritative) &&
 				WeaponOnDirectInput(Source, ClientId, Decision.m_Input) == WEAPON_GRENADE &&
 				WeaponOnDirectInput(pGameClient->KrxGameWorld(), ClientId, Decision.m_Input) == WEAPON_GRENADE;
 			Decision = RequireReadyShot(Decision, Input, Ready);
+		}
+		if(!Decision.m_Fired && Decision.m_Input.m_WantedWeapon == WEAPON_GRENADE + 1 &&
+			Input.m_WantedWeapon != Decision.m_Input.m_WantedWeapon &&
+			(!Input.m_WantedWeapon || Input.m_WantedWeapon == pAuthoritative->GetActiveWeapon() + 1))
+		{
+			m_PrepareTick = Source.GameTick();
+			m_PrepareClientId = ClientId;
+			m_PrepareSlot = Slot;
 		}
 		bool SplitShot = false;
 		if(Decision.m_Fired && ManualHook && !Last.m_Hook && HookState == HOOK_IDLE && !Decision.m_KeptManualJump &&
@@ -846,7 +877,7 @@ namespace OpenKrx
 			m_GeneratedFire = Decision.m_Input.m_Fire;
 			m_GeneratedClientId = ClientId;
 			m_GeneratedSlot = g_Config.m_ClDummy;
-			m_ReleaseModulo = ReleaseModulo;
+			m_ReleaseModulo = ReleaseModulo ? ReleaseModulo : RandomReleaseModulo();
 		}
 		return Decision.m_Input;
 	}

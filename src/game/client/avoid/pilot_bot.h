@@ -40,12 +40,12 @@ public:
 	};
 	static uint32_t Uniform(std::mt19937 &Random, uint32_t Count);
 	static float Unit(std::mt19937 &Random);
+	static bool UpdateCommands(CNetObj_PlayerInput &Cached, const CNetObj_PlayerInput &Input);
 	static std::vector<CNetObj_PlayerInput> GenerateEdge(std::mt19937 &Random, const CNetObj_PlayerInput &Base, vec2 Position, vec2 Velocity, vec2 Target, int Depth);
 	static std::vector<CNetObj_PlayerInput> GeneratePilot(std::mt19937 &Random, const CNetObj_PlayerInput &Base, const CContext &Context, vec2 Position, vec2 Velocity, int Depth, bool Guided);
 	static bool Validate(const CContext &Context, const std::vector<CNetObj_PlayerInput> &vInputs);
 	static float Score(const CContext &Context, const std::vector<CNetObj_PlayerInput> &vInputs);
-	// Same validity and score as the two independent reference passes; one
-	// isolated trajectory avoids repeating every accepted candidate's physics.
+	static const CCandidate *RecheckTopK(const CContext &Context, const std::vector<CCandidate> &vCandidates, int TopK);
 	static float Evaluate(const CContext &Context, const std::vector<CNetObj_PlayerInput> &vInputs);
 	static std::vector<CCandidate> Search(const CContext &Context, const CNetObj_PlayerInput &Base, int Population, int Depth, IEngine *pEngine);
 	static void PrepareWorld(CGameClient *pGameClient, CGameWorld &World, int Id);
@@ -53,8 +53,9 @@ public:
 
 class CPilotBot
 {
-	int m_ClientId = -1;
-	int m_Slot = -1;
+	int m_OwnerSlot = -1;
+	int m_OwnerClientId = -1;
+	bool m_OwnerTas = false;
 	int m_Mode = -1;
 	int m_FollowState = 0;
 	int m_StationaryTicks = 0;

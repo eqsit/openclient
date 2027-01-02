@@ -118,6 +118,40 @@ void CHud::OnInit()
 	Graphics()->QuadContainerUpload(m_HudQuadContainerIndex);
 }
 
+int CHud::GameTimerSeconds()
+{
+	int Time = 0;
+	if(GameClient()->m_Snap.m_pGameInfoObj->m_TimeLimit && (GameClient()->m_Snap.m_pGameInfoObj->m_WarmupTimer <= 0))
+	{
+		Time = GameClient()->m_Snap.m_pGameInfoObj->m_TimeLimit * 60 - ((Client()->GameTick(g_Config.m_ClDummy) - GameClient()->m_Snap.m_pGameInfoObj->m_RoundStartTick) / Client()->GameTickSpeed());
+
+		if(GameClient()->m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER)
+			Time = 0;
+	}
+	else if(GameClient()->m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_RACETIME)
+	{
+		// The Warmup timer is negative in this case to make sure that incompatible clients will not see a warmup timer
+		Time = (Client()->GameTick(g_Config.m_ClDummy) + GameClient()->m_Snap.m_pGameInfoObj->m_WarmupTimer) / Client()->GameTickSpeed();
+	}
+	else
+	{
+		Time = (Client()->GameTick(g_Config.m_ClDummy) - GameClient()->m_Snap.m_pGameInfoObj->m_RoundStartTick) / Client()->GameTickSpeed();
+	}
+	return Time;
+}
+
+float CHud::GameTimerWidth()
+{
+	const int Time = GameTimerSeconds();
+	float FontSize = 10.0f;
+	static float s_TextWidthM = TextRender()->TextWidth(FontSize, "00:00", -1, -1.0f);
+	static float s_TextWidthH = TextRender()->TextWidth(FontSize, "00:00:00", -1, -1.0f);
+	static float s_TextWidth0D = TextRender()->TextWidth(FontSize, "0d 00:00:00", -1, -1.0f);
+	static float s_TextWidth00D = TextRender()->TextWidth(FontSize, "00d 00:00:00", -1, -1.0f);
+	static float s_TextWidth000D = TextRender()->TextWidth(FontSize, "000d 00:00:00", -1, -1.0f);
+	return Time >= 3600 * 24 * 100 ? s_TextWidth000D : (Time >= 3600 * 24 * 10 ? s_TextWidth00D : (Time >= 3600 * 24 ? s_TextWidth0D : (Time >= 3600 ? s_TextWidthH : s_TextWidthM)));
+}
+
 void CHud::RenderGameTimer()
 {
 	float Half = m_Width / 2.0f;
@@ -125,32 +159,10 @@ void CHud::RenderGameTimer()
 	if(!(GameClient()->m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_SUDDENDEATH))
 	{
 		char aBuf[32];
-		int Time = 0;
-		if(GameClient()->m_Snap.m_pGameInfoObj->m_TimeLimit && (GameClient()->m_Snap.m_pGameInfoObj->m_WarmupTimer <= 0))
-		{
-			Time = GameClient()->m_Snap.m_pGameInfoObj->m_TimeLimit * 60 - ((Client()->GameTick(g_Config.m_ClDummy) - GameClient()->m_Snap.m_pGameInfoObj->m_RoundStartTick) / Client()->GameTickSpeed());
-
-			if(GameClient()->m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER)
-				Time = 0;
-		}
-		else if(GameClient()->m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_RACETIME)
-		{
-			// The Warmup timer is negative in this case to make sure that incompatible clients will not see a warmup timer
-			Time = (Client()->GameTick(g_Config.m_ClDummy) + GameClient()->m_Snap.m_pGameInfoObj->m_WarmupTimer) / Client()->GameTickSpeed();
-		}
-		else
-		{
-			Time = (Client()->GameTick(g_Config.m_ClDummy) - GameClient()->m_Snap.m_pGameInfoObj->m_RoundStartTick) / Client()->GameTickSpeed();
-		}
-
+		const int Time = GameTimerSeconds();
 		str_time((int64_t)Time * 100, ETimeFormat::DAYS, aBuf, sizeof(aBuf));
-		float FontSize = 10.0f;
-		static float s_TextWidthM = TextRender()->TextWidth(FontSize, "00:00", -1, -1.0f);
-		static float s_TextWidthH = TextRender()->TextWidth(FontSize, "00:00:00", -1, -1.0f);
-		static float s_TextWidth0D = TextRender()->TextWidth(FontSize, "0d 00:00:00", -1, -1.0f);
-		static float s_TextWidth00D = TextRender()->TextWidth(FontSize, "00d 00:00:00", -1, -1.0f);
-		static float s_TextWidth000D = TextRender()->TextWidth(FontSize, "000d 00:00:00", -1, -1.0f);
-		float w = Time >= 3600 * 24 * 100 ? s_TextWidth000D : (Time >= 3600 * 24 * 10 ? s_TextWidth00D : (Time >= 3600 * 24 ? s_TextWidth0D : (Time >= 3600 ? s_TextWidthH : s_TextWidthM)));
+		const float FontSize = 10.0f;
+		const float w = GameTimerWidth();
 		// last 60 sec red, last 10 sec blink
 		if(GameClient()->m_Snap.m_pGameInfoObj->m_TimeLimit && Time <= 60 && (GameClient()->m_Snap.m_pGameInfoObj->m_WarmupTimer <= 0))
 		{
@@ -1446,6 +1458,32 @@ CHud::CMovementInformation CHud::GetMovementInformation(int ClientId, int Conn) 
 	{
 		Out.m_Pos = GameClient()->m_aClients[ClientId].m_SpecChar / 32.0f;
 	}
+	else if(GameClient()->m_Tas.Active())
+	{
+		auto &Tas = GameClient()->m_Tas;
+		auto *pCur = Tas.World()->GetCharacterById(ClientId);
+		auto *pPrev = Tas.PreviousRenderWorld()->GetCharacterById(ClientId);
+		if(!pCur || !pPrev)
+			return {};
+
+		const float Intra = Tas.RenderIntra();
+		Out.m_Pos = mix(pCur->m_PrevPos, pCur->m_Pos, Intra) / 32.0f;
+		// TAS velocities are in world units per tick, not snapshot fixed point.
+		const vec2 Vel = mix(pPrev->Core()->m_Vel, pCur->Core()->m_Vel, Intra);
+		const auto &Tuning = GameClient()->m_aTuning[Conn];
+		const float Ramp = VelocityRamp(length(Vel) * 50.0f, Tuning.m_VelrampStart, Tuning.m_VelrampRange, Tuning.m_VelrampCurvature);
+		Out.m_Speed.x = std::abs(Vel.x) <= 1.0f ? 0.0f : Ramp * (Vel.x * 50.0f) / 32.0f;
+		Out.m_Speed.y = std::abs(Vel.y) <= 0.5f ? 0.0f : Vel.y * 50.0f / 32.0f;
+
+		float PrevAngle = pPrev->Core()->m_Angle / 256.0f;
+		float CurAngle = pCur->Core()->m_Angle / 256.0f;
+		if(std::abs(PrevAngle - CurAngle) > pi)
+			(PrevAngle < CurAngle ? PrevAngle : CurAngle) += 2.0f * pi;
+		float Angle = mix(PrevAngle, CurAngle, Intra);
+		if(Angle < 0.0f)
+			Angle += 2.0f * pi;
+		Out.m_Angle = Angle * 180.0f / pi;
+	}
 	else
 	{
 		const CNetObj_Character *pPrevChar = &GameClient()->m_Snap.m_aCharacters[ClientId].m_Prev;
@@ -1747,8 +1785,11 @@ void CHud::OnRender()
 		GameClient()->m_Voting.Render();
 		if(g_Config.m_ClShowRecord)
 			RenderRecord();
+		if(OpenKrx::KrxProfileActive())
+			GameClient()->m_MediumVisuals.RenderOverlays();
 	}
-	RenderCursor();
+	if(!OpenKrx::KrxProfileActive() || !g_Config.m_KrxTileEditorEnable)
+		RenderCursor();
 }
 
 void CHud::OnMessage(int MsgType, void *pRawMsg)

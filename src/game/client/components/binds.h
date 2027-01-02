@@ -8,6 +8,7 @@
 
 #include <game/client/component.h>
 
+#include <string>
 #include <vector>
 
 class IConfigManager;
@@ -58,6 +59,7 @@ public:
 	};
 
 	bool m_HandlingNewBind;
+	int m_ExecutingKey = KEY_UNKNOWN;
 
 	CBindsSpecial m_SpecialBinds;
 
@@ -81,6 +83,10 @@ public:
 
 private:
 	char *m_aapKeyBindings[KeyModifier::COMBINATION_COUNT][KEY_LAST];
-	std::vector<CBindSlot> m_vActiveBinds;
+	struct CActiveBind : CBindSlot
+	{
+		std::string m_Command;
+	};
+	std::vector<CActiveBind> m_vActiveBinds;
 };
 #endif

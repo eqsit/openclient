@@ -188,6 +188,8 @@ void CCharacterCore::Reset()
 	m_HasTelegunGun = false;
 	m_HasTelegunGrenade = false;
 	m_HasTelegunLaser = false;
+	m_KrxFngFreezeStart = 0;
+	m_KrxFngFreezeEnd = 0;
 	m_FreezeStart = 0;
 	m_FreezeEnd = 0;
 	m_IsInFreeze = false;
@@ -199,10 +201,25 @@ void CCharacterCore::Reset()
 	m_Input.m_TargetY = -1;
 }
 
+int CWorldCore::PredictionProfile() const
+{
+	return m_Background.m_Active ? m_Background.m_Profile : g_Config.m_OpenKrxAvoidProvider;
+}
+
+bool CWorldCore::PredictMoveRestrictions() const
+{
+	return !m_IsClientPrediction || m_IsNullPrediction || PredictionProfile() == OpenKrx::PROFILE_NULL ||
+	       (m_Background.m_Active ? m_Background.m_MoveRestrictions : g_Config.m_KrxPredictionMoveRestriction != 0);
+}
+
+bool CWorldCore::PredictPlayerCollision() const
+{
+	return !m_IsClientPrediction || (m_Background.m_Active ? m_Background.m_PlayerCollision : g_Config.m_KrxPredictionPlayers != 0);
+}
+
 void CCharacterCore::Tick(bool UseInput, bool DoDeferredTick)
 {
-	m_MoveRestrictions = !m_pWorld || !m_pWorld->m_IsClientPrediction || m_pWorld->m_IsNullPrediction ||
-			     !OpenKrx::KrxProfileActive() || g_Config.m_KrxPredictionMoveRestriction ?
+	m_MoveRestrictions = !m_pWorld || m_pWorld->PredictMoveRestrictions() ?
 				     m_pCollision->GetMoveRestrictions(UseInput ? IsSwitchActiveCb : nullptr, this, m_Pos) :
 				     0;
 	m_TriggeredEvents = 0;
@@ -475,7 +492,7 @@ void CCharacterCore::Tick(bool UseInput, bool DoDeferredTick)
 void CCharacterCore::TickDeferred()
 {
 	// 242c60 gates the deferred player loop, not hook/player intersection.
-	if(m_pWorld && (!m_pWorld->m_IsClientPrediction || g_Config.m_KrxPredictionPlayers))
+	if(m_pWorld && m_pWorld->PredictPlayerCollision())
 	{
 		// In an isolated world without super players, a tee with no
 		// body collisions can only influence its current hook target.
@@ -592,7 +609,7 @@ void CCharacterCore::Move()
 
 	m_Vel.x = m_Vel.x * (1.0f / RampValue);
 
-	if(m_pWorld && (!m_pWorld->m_IsClientPrediction || g_Config.m_KrxPredictionPlayers) && (m_Super || (m_Tuning.m_PlayerCollision && !m_CollisionDisabled && !m_Solo)))
+	if(m_pWorld && m_pWorld->PredictPlayerCollision() && (m_Super || (m_Tuning.m_PlayerCollision && !m_CollisionDisabled && !m_Solo)))
 	{
 		// check player collision
 		float Distance = distance(m_Pos, NewPos);
@@ -683,7 +700,7 @@ void CCharacterCore::Read(const CNetObj_CharacterCore *pObjCore)
 	m_Angle = pObjCore->m_Angle;
 }
 
-void CCharacterCore::ReadDDNet(const CNetObj_DDNetCharacter *pObjDDNet)
+void CCharacterCore::ReadDDNet(const CNetObj_DDNetCharacter *pObjDDNet, bool KrxFng)
 {
 	// Collision
 	m_Solo = pObjDDNet->m_Flags & CHARACTERFLAG_SOLO;
@@ -702,7 +719,11 @@ void CCharacterCore::ReadDDNet(const CNetObj_DDNetCharacter *pObjDDNet)
 	m_EndlessJump = pObjDDNet->m_Flags & CHARACTERFLAG_ENDLESS_JUMP;
 
 	// Freeze
-	m_FreezeEnd = pObjDDNet->m_FreezeEnd;
+	// FNG sends a freeze signal independent of the local countdown.
+	if(KrxFng)
+		m_KrxFngFreezeEnd = pObjDDNet->m_FreezeEnd;
+	else
+		m_FreezeEnd = pObjDDNet->m_FreezeEnd;
 	m_DeepFrozen = pObjDDNet->m_FreezeEnd == -1;
 	m_LiveFrozen = (pObjDDNet->m_Flags & CHARACTERFLAG_MOVEMENTS_DISABLED) != 0;
 
@@ -732,7 +753,9 @@ void CCharacterCore::ReadDDNet(const CNetObj_DDNetCharacter *pObjDDNet)
 	{
 		m_Ninja.m_ActivationTick = pObjDDNet->m_NinjaActivationTick;
 	}
-	if(pObjDDNet->m_FreezeStart != -1)
+	if(KrxFng && pObjDDNet->m_FreezeStart != -1)
+		m_KrxFngFreezeStart = pObjDDNet->m_FreezeStart;
+	else if(!KrxFng && pObjDDNet->m_FreezeStart != -1)
 	{
 		m_FreezeStart = pObjDDNet->m_FreezeStart;
 		m_IsInFreeze = pObjDDNet->m_Flags & CHARACTERFLAG_IN_FREEZE;

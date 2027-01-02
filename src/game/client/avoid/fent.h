@@ -84,11 +84,10 @@ namespace OpenKrx
 		int m_Slot = -1;
 		int m_PausedScanSlot = -1;
 		vec2 m_ScanPosition = vec2(0, 0);
-		int m_ScanAimSlot = -1;
-		vec2 m_OriginalScanAim;
 		bool m_Failed = false;
+		bool m_WaitingForField = false;
+		bool PrepareSearch(int Slot, int GateId);
 		void ToggleScanPause(int Slot);
-		void RestoreScanAim();
 		void Search(CSettings Settings, CFlowField Field);
 	};
 }

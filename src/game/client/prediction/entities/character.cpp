@@ -19,7 +19,7 @@
 static bool UsesKrxPhysics(const CGameWorld *pWorld)
 {
 	return pWorld->m_WorldConfig.m_KrxPrediction && !pWorld->m_WorldConfig.m_NullPrediction &&
-		g_Config.m_OpenKrxAvoidProvider == OpenKrx::PROFILE_KRX;
+		pWorld->m_Core.PredictionProfile() == OpenKrx::PROFILE_KRX;
 }
 
 void CCharacter::SetWeapon(int Weapon)
@@ -262,6 +262,8 @@ void CCharacter::HandleWeaponSwitch()
 
 void CCharacter::FireWeapon()
 {
+	if(UsesKrxPhysics(GameWorld()))
+		ClearLastHammerHitClientId();
 	if(m_NumInputs < 2)
 		return;
 
@@ -569,7 +571,7 @@ void CCharacter::OnPredictedInput(const CNetObj_PlayerInput *pNewInput)
 	mem_copy(&m_Input, pNewInput, sizeof(m_Input));
 
 	// reset target due to spectator mode input not being in aim space
-	if(pNewInput->m_PlayerFlags & PLAYERFLAG_SPEC_CAM)
+	if(!UsesKrxPhysics(GameWorld()) && (pNewInput->m_PlayerFlags & PLAYERFLAG_SPEC_CAM))
 	{
 		m_Input.m_TargetX = PrevTargetX;
 		m_Input.m_TargetY = PrevTargetY;
@@ -599,7 +601,7 @@ void CCharacter::OnDirectInput(const CNetObj_PlayerInput *pNewInput)
 	mem_copy(&m_LatestInput, pNewInput, sizeof(m_LatestInput));
 
 	// reset target due to spectator mode input not being in aim space
-	if(pNewInput->m_PlayerFlags & PLAYERFLAG_SPEC_CAM)
+	if(!UsesKrxPhysics(GameWorld()) && (pNewInput->m_PlayerFlags & PLAYERFLAG_SPEC_CAM))
 	{
 		m_LatestInput.m_TargetX = m_LatestPrevInput.m_TargetX;
 		m_LatestInput.m_TargetY = m_LatestPrevInput.m_TargetY;
@@ -671,7 +673,7 @@ void CCharacter::Tick()
 	if(IsInterfering())
 	{
 		// Disable dynamic interaction based antiping when player moved or hooked a wall
-		if((!m_FreezeTime || g_Config.m_ClAntiPingPlayers != 3) &&
+		if((!m_FreezeTime || (GameWorld()->m_Core.m_Background.m_Active ? !GameWorld()->m_Core.m_Background.m_AntiPingFrozen : g_Config.m_ClAntiPingPlayers != 3)) &&
 			(m_Input.m_Direction != m_PrevInput.m_Direction || m_Input.m_Jump != m_PrevInput.m_Jump || m_Core.m_TriggeredEvents & COREEVENT_HOOK_ATTACH_GROUND))
 		{
 			m_Interfering = false;
@@ -721,11 +723,13 @@ void CCharacter::HandleSkippableTiles(int Index)
 	// New KRX2736f0 writes character+321 = DeepFrozen and timer99999.
 	// Tile12/13 and FireWeapon259be0 independently identify that byte;
 	// IsInFreeze is the preceding byte320 and is not written by this branch.
-	const bool AvoidDeath = OpenKrx::KrxAvoidAgentsActive() && !GameWorld()->m_WorldConfig.m_KrxCapturedAvoid && g_Config.m_AvoidFreeze &&
+	const bool AvoidDeath = !GameWorld()->m_WorldConfig.m_KrxCapturedAvoid && OpenKrx::KrxAvoidAgentsActive() && g_Config.m_AvoidFreeze &&
 		(g_Config.m_AvoidAgentType == 2 ? g_Config.m_AvoidBlatantDeath : g_Config.m_AvoidLegitDeath);
-	if(!GameWorld()->m_WorldConfig.m_NullPrediction && OpenKrx::KrxProfileActive() &&
-		(g_Config.m_KrxPredictionDeathTile || (g_Config.m_KrxAutoEdge && g_Config.m_KrxAutoEdgeDetectDeath) ||
-		   g_Config.m_KrxRecordReplay || AvoidDeath ||
+	const auto &Options = GameWorld()->m_Core.m_Background;
+	const bool PredictDeath = Options.m_Active ? Options.m_DeathTiles :
+		g_Config.m_KrxPredictionDeathTile || (g_Config.m_KrxAutoEdge && g_Config.m_KrxAutoEdgeDetectDeath);
+	if(GameWorld()->KrxOptionsActive() && (PredictDeath ||
+		   (GameWorld()->m_WorldConfig.m_KrxCapturedAvoid ? GameWorld()->m_WorldConfig.m_KrxCapturedRecording : g_Config.m_KrxRecordReplay) || AvoidDeath ||
 		   (GameWorld()->m_WorldConfig.m_KrxPrediction && GameWorld()->m_WorldConfig.m_KrxAvoidDeath)) &&
 		!m_Core.m_Super)
 	{
@@ -738,6 +742,7 @@ void CCharacter::HandleSkippableTiles(int Index)
 			if(Collision()->GetTileIndex(TileIndex) == TILE_DEATH || Collision()->GetFrontTileIndex(TileIndex) == TILE_DEATH)
 			{
 				m_Core.m_DeepFrozen = true;
+				m_KrxFngCountdown = false;
 				m_FreezeTime = 99999;
 				return;
 			}
@@ -753,7 +758,7 @@ void CCharacter::HandleSkippableTiles(int Index)
 		int Force, Type, MaxSpeed = 0;
 		Collision()->GetSpeedup(Index, &Direction, &Force, &MaxSpeed, &Type);
 
-		if(Type == TILE_SPEED_BOOST_OLD)
+		if(Type == TILE_SPEED_BOOST_OLD || KrxTileRules())
 		{
 			float TeeAngle, SpeederAngle, DiffAngle, SpeedLeft, TeeSpeed;
 			if(Force == 255 && MaxSpeed)
@@ -778,7 +783,11 @@ void CCharacter::HandleSkippableTiles(int Index)
 					if(SpeederAngle < 0)
 						SpeederAngle = 4.0f * std::asin(1.0f) + SpeederAngle;
 
-					if(TempVel.x > 0.0000001f)
+					// At rest the projection is zero for any angle. Avoid atan(0/0)
+					// and the subsequent conversion of NaN to an integer.
+					if(TempVel.x == 0.0f && TempVel.y == 0.0f)
+						TeeAngle = 0.0f;
+					else if(TempVel.x > 0.0000001f)
 						TeeAngle = -std::atan(TempVel.y / TempVel.x);
 					else if(TempVel.x < 0.0000001f)
 						TeeAngle = std::atan(TempVel.y / TempVel.x) + 2.0f * std::asin(1.0f);
@@ -839,7 +848,8 @@ bool CCharacter::IsSwitchActiveCb(unsigned char Number, void *pUser)
 
 void CCharacter::HandleTiles(int Index)
 {
-	if(GameWorld()->m_WorldConfig.m_KrxPrediction && Index < 0)
+	const bool KrxOrder = GameWorld()->m_WorldConfig.m_KrxPrediction || KrxTileRules();
+	if(KrxOrder && Index < 0)
 	{
 		m_LastRefillJumps = false;
 		return;
@@ -847,13 +857,15 @@ void CCharacter::HandleTiles(int Index)
 	int MapIndex = Index;
 	m_TileIndex = Collision()->GetTileIndex(MapIndex);
 	m_TileFIndex = Collision()->GetFrontTileIndex(MapIndex);
-	m_MoveRestrictions = (GameWorld()->m_WorldConfig.m_NullPrediction || (!GameWorld()->m_WorldConfig.m_NullPrediction && OpenKrx::KrxProfileActive() && g_Config.m_KrxPredictionMoveRestriction) ||
-				     (GameWorld()->m_WorldConfig.m_KrxPrediction && (!GameWorld()->m_WorldConfig.m_NullPrediction && OpenKrx::KrxProfileActive() && g_Config.m_KrxRecordReplay))) ?
-				     Collision()->GetMoveRestrictions(IsSwitchActiveCb, this, m_Pos, 18.0f, MapIndex) :
+	const bool Restrictions = GameWorld()->m_WorldConfig.m_NullPrediction ||
+		(GameWorld()->KrxOptionsActive() && (GameWorld()->m_Core.PredictMoveRestrictions() ||
+			(KrxOrder && (GameWorld()->m_WorldConfig.m_KrxCapturedAvoid ? GameWorld()->m_WorldConfig.m_KrxCapturedRecording : g_Config.m_KrxRecordReplay))));
+	m_MoveRestrictions = Restrictions ?
+				     Collision()->GetMoveRestrictions(IsSwitchActiveCb, this, m_Pos, 18.0f, KrxOrder ? -1 : MapIndex) :
 				     0;
 
 	// 238420 clamps before its PredictTiles gate and processes switch first.
-	if(GameWorld()->m_WorldConfig.m_KrxPrediction)
+	if(KrxOrder)
 		ClampTileVelocity();
 
 	if(!GameWorld()->m_WorldConfig.m_PredictTiles)
@@ -869,11 +881,11 @@ void CCharacter::HandleTiles(int Index)
 	if(TeleCheckpoint)
 		m_TeleCheckpoint = TeleCheckpoint;
 
-	if(GameWorld()->m_WorldConfig.m_KrxPrediction)
+	if(KrxOrder)
 		HandleSwitchTiles(MapIndex);
 
 	// freeze
-	if(((m_TileIndex == TILE_FREEZE) || (m_TileFIndex == TILE_FREEZE)) && !m_Core.m_Super && (!m_Core.m_Invincible || UsesKrxPhysics(GameWorld())) && !m_Core.m_DeepFrozen)
+	if(((m_TileIndex == TILE_FREEZE) || (m_TileFIndex == TILE_FREEZE)) && !m_Core.m_Super && (!m_Core.m_Invincible || KrxTileRules()) && !m_Core.m_DeepFrozen)
 	{
 		Freeze();
 	}
@@ -883,21 +895,21 @@ void CCharacter::HandleTiles(int Index)
 	}
 
 	// deep freeze
-	if(((m_TileIndex == TILE_DFREEZE) || (m_TileFIndex == TILE_DFREEZE)) && !m_Core.m_Super && (!m_Core.m_Invincible || UsesKrxPhysics(GameWorld())) && !m_Core.m_DeepFrozen)
+	if(((m_TileIndex == TILE_DFREEZE) || (m_TileFIndex == TILE_DFREEZE)) && !m_Core.m_Super && (!m_Core.m_Invincible || KrxTileRules()) && !m_Core.m_DeepFrozen)
 	{
 		m_Core.m_DeepFrozen = true;
 	}
-	else if(((m_TileIndex == TILE_DUNFREEZE) || (m_TileFIndex == TILE_DUNFREEZE)) && !m_Core.m_Super && (!m_Core.m_Invincible || UsesKrxPhysics(GameWorld())) && m_Core.m_DeepFrozen)
+	else if(((m_TileIndex == TILE_DUNFREEZE) || (m_TileFIndex == TILE_DUNFREEZE)) && !m_Core.m_Super && (!m_Core.m_Invincible || KrxTileRules()) && m_Core.m_DeepFrozen)
 	{
 		m_Core.m_DeepFrozen = false;
 	}
 
 	// live freeze
-	if(((m_TileIndex == TILE_LFREEZE) || (m_TileFIndex == TILE_LFREEZE)) && !m_Core.m_Super && (!m_Core.m_Invincible || UsesKrxPhysics(GameWorld())))
+	if(((m_TileIndex == TILE_LFREEZE) || (m_TileFIndex == TILE_LFREEZE)) && !m_Core.m_Super && (!m_Core.m_Invincible || KrxTileRules()))
 	{
 		m_Core.m_LiveFrozen = true;
 	}
-	else if(((m_TileIndex == TILE_LUNFREEZE) || (m_TileFIndex == TILE_LUNFREEZE)) && !m_Core.m_Super && (!m_Core.m_Invincible || UsesKrxPhysics(GameWorld())))
+	else if(((m_TileIndex == TILE_LUNFREEZE) || (m_TileFIndex == TILE_LUNFREEZE)) && !m_Core.m_Super && (!m_Core.m_Invincible || KrxTileRules()))
 	{
 		m_Core.m_LiveFrozen = false;
 	}
@@ -1029,10 +1041,10 @@ void CCharacter::HandleTiles(int Index)
 		m_Core.m_HasTelegunLaser = false;
 	}
 
-	if(!GameWorld()->m_WorldConfig.m_KrxPrediction)
+	if(!KrxOrder)
 		ClampTileVelocity();
 
-	if(!GameWorld()->m_WorldConfig.m_KrxPrediction)
+	if(!KrxOrder)
 		HandleSwitchTiles(MapIndex);
 	// 238420 applies the global teleport option to every prediction world.
 	// The Avoid-specific Teles policy additionally marks tele-ins as hazards.
@@ -1043,15 +1055,17 @@ void CCharacter::HandleTiles(int Index)
 		const int EvilTele = Collision()->IsEvilTeleport(MapIndex);
 		const bool CheckEvil = Collision()->IsCheckEvilTeleport(MapIndex);
 		const bool Check = Collision()->IsCheckTeleport(MapIndex);
-		const bool AvoidTeles = OpenKrx::KrxAvoidAgentsActive() && !GameWorld()->m_WorldConfig.m_KrxCapturedAvoid && g_Config.m_AvoidFreeze &&
+		const bool AvoidTeles = !GameWorld()->m_WorldConfig.m_KrxCapturedAvoid && OpenKrx::KrxAvoidAgentsActive() && g_Config.m_AvoidFreeze &&
 			(g_Config.m_AvoidAgentType == 2 ? g_Config.m_AvoidBlatantTeles : g_Config.m_AvoidLegitTeles);
-		if(!GameWorld()->m_WorldConfig.m_NullPrediction && OpenKrx::KrxProfileActive() &&
-			(!g_Config.m_KrxPredictionTeleports || GameWorld()->m_WorldConfig.m_KrxAvoidTeles || AvoidTeles ||
-				(g_Config.m_KrxAutoEdge && g_Config.m_KrxAutoEdgeDetectTele)))
+		const auto &Options = GameWorld()->m_Core.m_Background;
+		const bool SkipTeleports = Options.m_Active ? Options.m_SkipTeleports :
+			!g_Config.m_KrxPredictionTeleports || (g_Config.m_KrxAutoEdge && g_Config.m_KrxAutoEdgeDetectTele);
+		if(GameWorld()->KrxOptionsActive() && (SkipTeleports || GameWorld()->m_WorldConfig.m_KrxAvoidTeles || AvoidTeles))
 		{
 			if(Tele || EvilTele || CheckEvil || Check)
 			{
 				m_Core.m_IsInFreeze = m_Core.m_DeepFrozen = true;
+				m_KrxFngCountdown = false;
 				m_FreezeTime = 1000;
 			}
 			return;
@@ -1154,31 +1168,31 @@ void CCharacter::HandleSwitchTiles(int MapIndex)
 		GameWorld()->Switchers()[SwitchNumber].m_aType[Team()] = TILE_SWITCHCLOSE;
 		GameWorld()->Switchers()[SwitchNumber].m_aLastUpdateTick[Team()] = GameWorld()->GameTick();
 	}
-	else if(SwitchType == TILE_FREEZE && Team() != TeamsCore()->TeamSuper() && (!m_Core.m_Invincible || UsesKrxPhysics(GameWorld())))
+	else if(SwitchType == TILE_FREEZE && Team() != TeamsCore()->TeamSuper() && (!m_Core.m_Invincible || KrxTileRules()))
 	{
 		if(SwitchNumber == 0 || Switchers()[SwitchNumber].m_aStatus[Team()])
 		{
 			Freeze(SwitchDelay);
 		}
 	}
-	else if(SwitchType == TILE_DFREEZE && Team() != TeamsCore()->TeamSuper() && (!m_Core.m_Invincible || UsesKrxPhysics(GameWorld())))
+	else if(SwitchType == TILE_DFREEZE && Team() != TeamsCore()->TeamSuper() && (!m_Core.m_Invincible || KrxTileRules()))
 	{
 		if(SwitchNumber == 0 || Switchers()[SwitchNumber].m_aStatus[Team()])
 			m_Core.m_DeepFrozen = true;
 	}
-	else if(SwitchType == TILE_DUNFREEZE && Team() != TeamsCore()->TeamSuper() && (!m_Core.m_Invincible || UsesKrxPhysics(GameWorld())))
+	else if(SwitchType == TILE_DUNFREEZE && Team() != TeamsCore()->TeamSuper() && (!m_Core.m_Invincible || KrxTileRules()))
 	{
 		if(SwitchNumber == 0 || Switchers()[SwitchNumber].m_aStatus[Team()])
 			m_Core.m_DeepFrozen = false;
 	}
-	else if(SwitchType == TILE_LFREEZE && Team() != TeamsCore()->TeamSuper() && (!m_Core.m_Invincible || UsesKrxPhysics(GameWorld())))
+	else if(SwitchType == TILE_LFREEZE && Team() != TeamsCore()->TeamSuper() && (!m_Core.m_Invincible || KrxTileRules()))
 	{
 		if(SwitchNumber == 0 || Switchers()[SwitchNumber].m_aStatus[Team()])
 		{
 			m_Core.m_LiveFrozen = true;
 		}
 	}
-	else if(SwitchType == TILE_LUNFREEZE && Team() != TeamsCore()->TeamSuper() && (!m_Core.m_Invincible || UsesKrxPhysics(GameWorld())))
+	else if(SwitchType == TILE_LUNFREEZE && Team() != TeamsCore()->TeamSuper() && (!m_Core.m_Invincible || KrxTileRules()))
 	{
 		if(SwitchNumber == 0 || Switchers()[SwitchNumber].m_aStatus[Team()])
 		{
@@ -1238,9 +1252,13 @@ void CCharacter::HandleTuneLayer()
 	if(GameWorld()->m_WorldConfig.m_KrxPrediction && m_IsLocal)
 	{
 		// The last local tee updates the active world tuning slot.
-		GameWorld()->m_WorldConfig.m_KrxExplosionStrengthValid = true;
-		GameWorld()->m_WorldConfig.m_KrxExplosionStrength = UsesKrxPhysics(GameWorld()) ?
-			m_Core.m_Tuning.m_ExplosionStrength : GetTuning(m_TuneZone)->m_ExplosionStrength;
+		auto &Config = GameWorld()->m_WorldConfig;
+		const int Slot = Config.m_KrxCapturedSlot >= 0 ? Config.m_KrxCapturedSlot : g_Config.m_ClDummy;
+		auto &LocalTuning = Config.m_aKrxLocalTuning[Slot];
+		LocalTuning = m_Core.m_Tuning;
+		Config.m_KrxExplosionStrengthValid = true;
+		Config.m_KrxExplosionStrength = UsesKrxPhysics(GameWorld()) ?
+			LocalTuning.m_ExplosionStrength : GetTuning(m_TuneZone)->m_ExplosionStrength;
 	}
 }
 
@@ -1248,7 +1266,7 @@ void CCharacter::DDRaceTick()
 {
 	mem_copy(&m_Input, &m_SavedInput, sizeof(m_Input));
 	if(m_Core.m_LiveFrozen && !m_CanMoveInFreeze && !m_Core.m_Super &&
-		(!m_Core.m_Invincible || (UsesKrxPhysics(GameWorld()) && !GameWorld()->m_WorldConfig.m_NoWeakHookAndBounce && !g_Config.m_KrxRecordReplay)))
+		(!m_Core.m_Invincible || KrxTileRules()))
 	{
 		m_Input.m_Direction = 0;
 		m_Input.m_Jump = 0;
@@ -1275,7 +1293,7 @@ void CCharacter::DDRaceTick()
 		Collision()->GetTileIndex(Index),
 		Collision()->GetFrontTileIndex(Index),
 		Collision()->GetSwitchType(Index)};
-	const bool DeathContact = (!GameWorld()->m_WorldConfig.m_NullPrediction && OpenKrx::KrxProfileActive() && g_Config.m_KrxRecordReplay) ||
+	const bool DeathContact = (GameWorld()->KrxOptionsActive() && (GameWorld()->m_WorldConfig.m_KrxCapturedAvoid ? GameWorld()->m_WorldConfig.m_KrxCapturedRecording : g_Config.m_KrxRecordReplay)) ||
 		(GameWorld()->m_WorldConfig.m_NoWeakHookAndBounce && UsesKrxPhysics(GameWorld()));
 	m_Core.m_IsInFreeze = false;
 	for(const int Tile : aTiles)
@@ -1360,7 +1378,7 @@ void CCharacter::DDRacePostCoreTick()
 	}
 	// 2397c0/216ee0 consume projectile teleport after tile handling, before
 	// TickDeferred's Move/Quantize. Blue permissions preserve velocity.
-	if(GameWorld()->m_WorldConfig.m_KrxPrediction && m_KrxTeleGunTeleport)
+	if(m_KrxTeleGunTeleport && (GameWorld()->m_WorldConfig.m_KrxPrediction || KrxTileRules()))
 	{
 		m_Core.m_Pos = m_KrxTeleGunPos;
 		if(!m_KrxBlueTeleGunTeleport)
@@ -1378,12 +1396,23 @@ bool CCharacter::Freeze(int Seconds)
 		return false;
 	if(m_Core.m_FreezeStart < GameWorld()->GameTick() - GameWorld()->GameTickSpeed())
 	{
+		m_KrxFngCountdown = false;
 		m_FreezeTime = Seconds * GameWorld()->GameTickSpeed();
 		m_Core.m_FreezeStart = GameWorld()->GameTick();
 		m_Core.m_FreezeEnd = m_Core.m_DeepFrozen ? -1 : (m_FreezeTime == 0 ? 0 : GameWorld()->GameTick() + m_FreezeTime);
 		return true;
 	}
 	return false;
+}
+
+bool CCharacter::FreezeKrxFng()
+{
+	if(!Freeze(10))
+		return false;
+	m_KrxFngCountdown = true;
+	m_KrxFngSawFreezeEnd = m_Core.m_KrxFngFreezeEnd != 0;
+	m_Core.m_FreezeEnd = m_Core.m_FreezeStart + m_FreezeTime;
+	return true;
 }
 
 bool CCharacter::Freeze()
@@ -1397,6 +1426,7 @@ bool CCharacter::Unfreeze()
 	{
 		if(m_Core.m_ActiveWeapon >= 0 && !m_Core.m_aWeapons[m_Core.m_ActiveWeapon].m_Got)
 			m_Core.m_ActiveWeapon = WEAPON_GUN;
+		m_KrxFngCountdown = false;
 		m_FreezeTime = 0;
 		m_Core.m_FreezeStart = 0;
 		m_Core.m_FreezeEnd = m_Core.m_DeepFrozen ? -1 : 0;
@@ -1524,7 +1554,7 @@ void CCharacter::AntiPingInterference(int ClientId, bool DisallowReset, bool Has
 	if(!AllowEnablePrediction && !DisallowReset)
 	{
 		// disable antiping on players if a non-predicted player interacts with them, but not player bounces here
-		if(!pChar->m_FreezeTime || g_Config.m_ClAntiPingPlayers != 3)
+		if(!pChar->m_FreezeTime || (GameWorld()->m_Core.m_Background.m_Active ? !GameWorld()->m_Core.m_Background.m_AntiPingFrozen : g_Config.m_ClAntiPingPlayers != 3))
 		{
 			pChar->m_Interfering = false;
 		}
@@ -1552,6 +1582,9 @@ void CCharacter::ResetPrediction()
 	m_Core.m_HookHitDisabled = false;
 	m_Core.m_CollisionDisabled = false;
 	m_NumInputs = 0;
+	m_KrxFngCountdown = false;
+	m_Core.m_KrxFngFreezeStart = 0;
+	m_Core.m_KrxFngFreezeEnd = 0;
 	m_FreezeTime = 0;
 	m_Core.m_FreezeStart = 0;
 	m_Core.m_IsInFreeze = false;
@@ -1577,6 +1610,8 @@ void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtende
 {
 	m_Core.Read((const CNetObj_CharacterCore *)pChar);
 	m_IsLocal = IsLocal;
+	if(!GameWorld()->m_WorldConfig.m_KrxFngSnapshot)
+		m_KrxFngCountdown = false;
 
 	if(pExtended)
 	{
@@ -1595,7 +1630,7 @@ void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtende
 
 		if(GameWorld()->m_WorldConfig.m_PredictFreeze && pExtended->m_FreezeEnd != 0)
 		{
-			if(pExtended->m_FreezeEnd > 0)
+			if(!GameWorld()->m_WorldConfig.m_KrxFngSnapshot && pExtended->m_FreezeEnd > 0)
 			{
 				if(m_FreezeTime == 0)
 					Freeze();
@@ -1614,12 +1649,23 @@ void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtende
 				m_Interfering = true;
 			}
 		}
-		else
+		else if(!GameWorld()->m_WorldConfig.m_KrxFngSnapshot)
 		{
 			Unfreeze();
 		}
 
-		m_Core.ReadDDNet(pExtended);
+		m_Core.ReadDDNet(pExtended, GameWorld()->m_WorldConfig.m_KrxFngSnapshot);
+
+		// Only retire the synthetic countdown after an observed server signal clears.
+		// Ninja, live freeze or tile contact can outlast the extended timer.
+		if(m_KrxFngCountdown)
+		{
+			if(m_Core.m_KrxFngFreezeEnd != 0)
+				m_KrxFngSawFreezeEnd = true;
+			else if(m_KrxFngSawFreezeEnd && pChar->m_Weapon != WEAPON_NINJA && !m_Core.m_LiveFrozen &&
+				!m_Core.m_IsInFreeze && !(pExtended->m_Flags & CHARACTERFLAG_IN_FREEZE))
+				Unfreeze();
+		}
 
 		if(!GameWorld()->m_WorldConfig.m_PredictFreeze)
 		{

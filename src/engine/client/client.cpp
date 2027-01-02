@@ -67,6 +67,7 @@
 #include <generated/protocolglue.h>
 
 #include <game/client/null/identity.h>
+#include <game/client/components/krx_misc_pre_tas.h>
 #include <game/localization.h>
 #include <game/version.h>
 
@@ -415,7 +416,7 @@ void CClient::SendInput()
 			// ugly workaround for dummy. we need to send input with dummy to prevent
 			// prediction time resets. but if we do it too often, then it's
 			// impossible to use grenade with frozen dummy that gets hammered...
-			if(g_Config.m_ClDummyCopyMoves || m_aCurrentInput[i] % 2)
+			if(g_Config.m_ClDummyCopyMoves || (OpenKrx::KrxProfileActive() && g_Config.m_KrxLoadReplay) || m_aCurrentInput[i] % 2)
 				Force = true;
 		}
 	}
@@ -3167,6 +3168,7 @@ void CClient::Update()
 	// update the server browser
 	m_ServerBrowser.Update();
 
+	Discord()->SetEnabled(OpenKrx::KrxProfileActive() && g_Config.m_KrxDiscordRpc);
 	Discord()->Update();
 	Steam()->Update();
 	if(Steam()->GetConnectAddress())
@@ -3248,6 +3250,7 @@ void CClient::Run()
 	unsigned int Seed;
 	secure_random_fill(&Seed, sizeof(Seed));
 	srand(Seed);
+	CKrxMiscPreTas::ReferenceSrand(Seed);
 
 	if(g_Config.m_Debug)
 	{

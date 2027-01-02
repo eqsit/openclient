@@ -13,6 +13,7 @@
 #include "entities/projectile.h"
 #include "entity.h"
 
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 
 #include <game/client/laser_data.h>
@@ -740,6 +741,7 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom)
 	m_pCollision = pFrom->m_pCollision;
 	m_WorldConfig = pFrom->m_WorldConfig;
 	m_Core.m_IsNullPrediction = m_WorldConfig.m_NullPrediction;
+	m_Core.m_Background = pFrom->m_Core.m_Background;
 	m_pTuningList = pFrom->m_pTuningList;
 	m_pMapBugs = pFrom->m_pMapBugs;
 	m_Teams = pFrom->m_Teams;
@@ -826,6 +828,7 @@ void CGameWorld::CopyWorldIsolated(const CGameWorld *pFrom, bool NullSimulation)
 	m_pCollision = pTrialMap ? pTrialMap : pSource->m_pCollision;
 	m_WorldConfig = pSource->m_WorldConfig;
 	m_Core.m_IsNullPrediction = m_WorldConfig.m_NullPrediction;
+	m_Core.m_Background = pSource->m_Core.m_Background;
 	m_pTuningList = pSource->m_pTuningList;
 	m_pMapBugs = pSource->m_pMapBugs;
 	m_Teams = pSource->m_Teams;
@@ -1013,9 +1016,38 @@ bool CGameWorld::EmulateBug(int Bug) const
 	return m_pMapBugs->Contains(Bug);
 }
 
+bool CGameWorld::KrxOptionsActive() const
+{
+	return !m_WorldConfig.m_NullPrediction && m_Core.PredictionProfile() != OpenKrx::PROFILE_NULL;
+}
+
+// Capture on the main thread before handing a private world to a worker.
+// The caller supplies isolated collision/tuning and may override Avoid policy.
+void CGameWorld::CapturePredictionSettings(int Slot)
+{
+	if(!m_WorldConfig.m_KrxCapturedAvoid && OpenKrx::KrxAvoidAgentsActive() && g_Config.m_AvoidFreeze)
+	{
+		const bool Blatant = g_Config.m_AvoidAgentType == 2;
+		m_WorldConfig.m_KrxAvoidDeath |= Blatant ? g_Config.m_AvoidBlatantDeath : g_Config.m_AvoidLegitDeath;
+		m_WorldConfig.m_KrxAvoidTeles |= Blatant ? g_Config.m_AvoidBlatantTeles : g_Config.m_AvoidLegitTeles;
+	}
+	m_WorldConfig.m_KrxCapturedAvoid = true;
+	m_WorldConfig.m_KrxCapturedRecording = g_Config.m_KrxRecordReplay != 0;
+	m_WorldConfig.m_KrxCapturedSlot = Slot;
+	auto &Options = m_Core.m_Background;
+	Options.m_Active = true;
+	Options.m_Profile = g_Config.m_OpenKrxAvoidProvider;
+	Options.m_MoveRestrictions = g_Config.m_KrxPredictionMoveRestriction != 0;
+	Options.m_PlayerCollision = g_Config.m_KrxPredictionPlayers != 0;
+	Options.m_DeathTiles = g_Config.m_KrxPredictionDeathTile || (g_Config.m_KrxAutoEdge && g_Config.m_KrxAutoEdgeDetectDeath);
+	Options.m_SkipTeleports = !g_Config.m_KrxPredictionTeleports || (g_Config.m_KrxAutoEdge && g_Config.m_KrxAutoEdgeDetectTele);
+	Options.m_Heart = g_Config.m_KrxPredictionHeart != 0;
+	Options.m_AntiPingFrozen = g_Config.m_ClAntiPingPlayers == 3;
+}
+
 void CGameWorld::CreatePredictedEvent(const CPredictedEvent &NewEvent)
 {
-	if(!g_Config.m_ClPredictEvents || !m_WorldConfig.m_PredictEvents)
+	if(m_Core.m_Background.m_Active || !g_Config.m_ClPredictEvents || !m_WorldConfig.m_PredictEvents)
 		return;
 
 	// prediction is ran multiple times per tick, check if event already exists
@@ -1057,7 +1089,7 @@ bool CGameWorld::CheckPredictedEventHandled(const CPredictedEvent &CheckEvent)
 
 void CGameWorld::CreatePredictedSound(vec2 Pos, int SoundId, int Id)
 {
-	if(!g_Config.m_SndEnable)
+	if(m_Core.m_Background.m_Active || !g_Config.m_SndEnable)
 		return;
 
 	CPredictedEvent Event(NETEVENTTYPE_SOUNDWORLD, Pos, Id, GameTick(), SoundId);

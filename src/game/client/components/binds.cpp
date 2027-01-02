@@ -10,6 +10,7 @@
 #include <engine/client/keyboard.h>
 #include <engine/config.h>
 #include <engine/console.h>
+#include <engine/shared/client_profile.h>
 #include <engine/shared/config.h>
 
 #include <game/client/components/chat.h>
@@ -126,6 +127,13 @@ bool CBinds::OnInput(const IInput::CEvent &Event)
 	const int ModifierMask = Event.m_ModifierMask & ~KeyModifierMask;
 
 	bool Handled = false;
+	// There is at most one active bind per primary key, even with modifiers.
+	const auto ExecuteBind = [&](int Key, int Stroke, const char *pCommand) {
+		const int PreviousKey = m_ExecutingKey;
+		m_ExecutingKey = Key;
+		Console()->ExecuteLineStroked(Stroke, pCommand, IConsole::CLIENT_ID_UNSPECIFIED);
+		m_ExecutingKey = PreviousKey;
+	};
 
 	if(Event.m_Flags & IInput::FLAG_PRESS)
 	{
@@ -134,10 +142,13 @@ bool CBinds::OnInput(const IInput::CEvent &Event)
 		});
 		if(ActiveBind == m_vActiveBinds.end())
 		{
-			m_HandlingNewBind = true;
 			const auto &&OnKeyPress = [&](int Mask) {
-				Console()->ExecuteLineStroked(1, m_aapKeyBindings[Mask][Event.m_Key], IConsole::CLIENT_ID_UNSPECIFIED);
-				m_vActiveBinds.emplace_back(Event.m_Key, Mask);
+				// A command can rebind its own key. Keep the original stroke
+				// alive for this call and its matching release.
+				CActiveBind Bind{{Event.m_Key, Mask}, m_aapKeyBindings[Mask][Event.m_Key]};
+				m_HandlingNewBind = OpenKrx::NullProfileActive() || Bind.m_Command == "+fire" || Bind.m_Command == "+hook";
+				ExecuteBind(Event.m_Key, 1, Bind.m_Command.c_str());
+				m_vActiveBinds.push_back(std::move(Bind));
 			};
 
 			if(m_aapKeyBindings[ModifierMask][Event.m_Key])
@@ -158,23 +169,20 @@ bool CBinds::OnInput(const IInput::CEvent &Event)
 		{
 			// A toggle is an edge, not a repeating action like scrolling.
 			const char *pCommand = m_aapKeyBindings[ActiveBind->m_ModifierMask][ActiveBind->m_Key];
-			if(pCommand && !str_startswith_nocase(str_skip_whitespaces_const(pCommand), "toggle "))
-				Console()->ExecuteLineStroked(1, pCommand, IConsole::CLIENT_ID_UNSPECIFIED);
+			if(pCommand && ActiveBind->m_Command == pCommand && !str_startswith_nocase(str_skip_whitespaces_const(pCommand), "toggle "))
+				ExecuteBind(Event.m_Key, 1, ActiveBind->m_Command.c_str());
 			Handled = true;
 		}
 	}
 
 	if(Event.m_Flags & IInput::FLAG_RELEASE)
 	{
-		const auto &&OnKeyRelease = [&](const CBindSlot &Bind) {
+		const auto &&OnKeyRelease = [&](const CActiveBind &Bind) {
 			// Only previously activated binds get here. Finish their +commands
 			// even if a menu, chat or the console took focus after keydown.
-			// Have to check for nullptr again because the previous execute can unbind itself
-			if(!m_aapKeyBindings[Bind.m_ModifierMask][Bind.m_Key])
-			{
-				return;
-			}
-			Console()->ExecuteLineStroked(0, m_aapKeyBindings[Bind.m_ModifierMask][Bind.m_Key], IConsole::CLIENT_ID_UNSPECIFIED);
+			// The key can have been rebound or unbound while held.
+			GameClient()->m_Controls.ReleaseJumpKey(Bind.m_Key);
+			ExecuteBind(Bind.m_Key, 0, Bind.m_Command.c_str());
 		};
 
 		// Release active bind that uses this primary key

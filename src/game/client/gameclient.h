@@ -267,6 +267,7 @@ public:
 	CKrxMovementPreTas m_KrxMovementPreTas;
 	CKrxAutoEdgeNew m_KrxAutoEdgeNew;
 	CKrxMiscPreTas m_KrxMiscPreTas;
+	int m_KrxJoinedTick = 0;
 	OpenKrx::CPreTasVisuals m_PreTasVisuals;
 	OpenKrx::CKrxTas m_Tas;
 	OpenKrx::CFent m_Fent;

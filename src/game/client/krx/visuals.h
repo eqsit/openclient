@@ -23,8 +23,11 @@ namespace OpenKrx
 	class CMediumVisuals : public CComponent
 	{
 		float m_HudPhase = 0, m_WatermarkPhase = 0;
+		int64_t m_WatermarkStart = 0;
+		vec2 m_LiveTrailPos{}, m_LiveTrailVelocity{};
 		float m_NowPlayingPhase = 0;
 		CNowPlaying m_NowPlaying;
+		bool m_NowPlayingRendered = false;
 		std::string m_NowPlayingText;
 		std::shared_ptr<const std::vector<uint8_t>> m_pNowPlayingArt;
 		IGraphics::CTextureHandle m_NowPlayingArt;
@@ -38,11 +41,10 @@ namespace OpenKrx
 		int64_t m_LastTrail = 0, m_LastIdentity = 0;
 		void WorldLine(vec2 From, vec2 To, ColorRGBA Color, float Width = 2.0f);
 		void GradientText(float x, float y, float Size, const char *pText, unsigned Start, unsigned End, bool Rainbow, bool Segmented, int Speed, float &Phase);
-		void RenderAimLines();
-		void RenderTargetIndicators();
+		void ApplyIdentity();
 		void RenderHud();
-		void RenderTrail();
 		void RenderTeeTrail();
+		void ResetNowPlaying();
 		void RenderNowPlaying();
 
 	public:
@@ -51,6 +53,12 @@ namespace OpenKrx
 		void OnReset() override;
 		void OnShutdown() override;
 		void UpdateIdentity();
+		void RenderAimLines(int Id, float Angle, vec2 Pos);
+		void RenderTargetIndicators();
+		static bool WeaponTargetEnabled(int Weapon);
+		void CaptureLiveTrail(vec2 Pos, vec2 Velocity);
+		void RenderTrail();
+		void RenderOverlays();
 		void RenderBulletLines(const CProjectileData &Projectile, float Curvature, float Speed, float Age);
 		static std::vector<CPathSegment> ProjectilePath(const CGameWorld &Source, int Owner, int Type, vec2 Position, vec2 Direction, float Age = 0, bool StopOnPlayers = true);
 		static std::vector<CPathSegment> LaserPath(const CGameWorld &Source, int Owner, int Type, vec2 Position, vec2 Direction);

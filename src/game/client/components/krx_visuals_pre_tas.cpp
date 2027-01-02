@@ -222,7 +222,7 @@ namespace OpenKrx
 	void CPreTasVisuals::RenderTileOutlines()
 	{
 		// Original 0x140308db0 only uses the game tile layer and tele layer.
-		if(!g_Config.m_ClOutline || !Playing(GameClient()) ||
+		if(!g_Config.m_ClOutline ||
 			(g_Config.m_ClOutlineInEntities && g_Config.m_ClOverlayEntities == 0))
 			return;
 		const auto *pLayer = Layers()->GameLayer();
@@ -438,7 +438,7 @@ namespace OpenKrx
 	{
 		// Original 0x140277060 (the unrelated status messages at its start belong
 		// to their own features). Team membership uses snapshot player-info slots.
-		if(!g_Config.m_ClShowhud || !GameClient()->m_GameInfo.m_HudDDRace ||
+		if(!GameClient()->m_GameInfo.m_HudDDRace ||
 			(!g_Config.m_ClFrozenTeesHud && !g_Config.m_ClFrozenTeesText && !g_Config.m_ClLastNotify))
 			return;
 		int ViewId = GameClient()->m_Snap.m_LocalClientId;
@@ -537,13 +537,9 @@ namespace OpenKrx
 		const auto &Camera = GameClient()->m_Camera;
 		Graphics()->MapScreen(Graphics()->MapScreenToWorld(Camera.m_Center.x, Camera.m_Center.y, 100, 100, 100, 0, 0, Graphics()->ScreenAspect(), Camera.m_Zoom));
 		if(KrxVisuals)
-		{
 			RenderTileOutlines();
-			RenderTrajectory();
-		}
-		RenderPlayerIndicator();
-		if(KrxVisuals)
-			RenderFrozenHud();
+		else
+			RenderPlayerIndicator();
 		Graphics()->MapScreen(Old);
 	}
 }

@@ -492,8 +492,43 @@ void CMenus::RenderSettingsOther(CUIRect MainView)
 namespace
 {
 constexpr const char *PROFILES_FILE = "tclient_profiles.cfg";
-constexpr const char *PROFILES_TEMP = "tclient_profiles.cfg.tmp";
-constexpr size_t MAX_PROFILES_BYTES = 1024 * 1024;
+constexpr size_t MAX_PROFILES_BYTES = 1024ULL * 1024 * 1024;
+
+bool ValidProfileSelection(int Flag, int Emote)
+{
+	// -2 omits the flag, -1 omits the emote. Country 1000 renders as the default.
+	return in_range(Flag, -2, 1000) && in_range(Emote, -1, 5);
+}
+
+void LimitProfileFields(std::string &Skin, std::string &Name, std::string &Clan)
+{
+	char aField[24];
+	str_copy(aField, Skin.c_str(), sizeof(aField));
+	Skin = aField;
+	str_copy(aField, Name.c_str(), 16);
+	Name = aField;
+	str_copy(aField, Clan.c_str(), 12);
+	Clan = aField;
+}
+
+// Parse only profile data. Never execute commands from this file.
+bool ReadProfileField(std::istream &Row, std::string &Field)
+{
+	Row >> std::ws;
+	if(Row.peek() != '"')
+		return bool(Row >> Field);
+	Row.get();
+	char Ch;
+	while(Row.get(Ch))
+	{
+		if(Ch == '"')
+			return true;
+		if(Ch == '\\' && (Row.peek() == '"' || Row.peek() == '\\'))
+			Row.get(Ch);
+		Field += Ch;
+	}
+	return false;
+}
 }
 
 void CMenus::OnConsoleInit()
@@ -507,9 +542,15 @@ void CMenus::OnConsoleInit()
 			Profile.m_Feet = pResult->GetInteger(1);
 			Profile.m_Flag = pResult->GetInteger(2);
 			Profile.m_Emote = pResult->GetInteger(3);
+			if(!ValidProfileSelection(Profile.m_Flag, Profile.m_Emote))
+			{
+				pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "add_profile", "Invalid country or emote");
+				return;
+			}
 			Profile.m_Skin = pResult->GetString(4);
 			Profile.m_Name = pResult->GetString(5);
 			Profile.m_Clan = pResult->GetString(6);
+			LimitProfileFields(Profile.m_Skin, Profile.m_Name, Profile.m_Clan);
 			pSelf->m_vTeeProfiles.push_back(std::move(Profile));
 		},
 		this, "Add a profile");
@@ -522,7 +563,14 @@ void CMenus::LoadTeeProfiles()
 	m_TeeProfilesLoaded = true;
 	IOHANDLE File = Storage()->OpenFile(PROFILES_FILE, IOFLAG_READ, IStorage::TYPE_SAVE);
 	if(!File)
+	{
+		if(Storage()->FileExists(PROFILES_FILE, IStorage::TYPE_SAVE))
+		{
+			m_TeeProfilesWritable = false;
+			m_pTeeProfileStatus = "Could not read the profiles file";
+		}
 		return;
+	}
 	const auto Size = io_length(File);
 	if(Size < 0 || static_cast<size_t>(Size) > MAX_PROFILES_BYTES)
 	{
@@ -540,7 +588,12 @@ void CMenus::LoadTeeProfiles()
 		m_pTeeProfileStatus = "Could not read the profiles file";
 		return;
 	}
-	std::istringstream Input(Text);
+	m_TeeProfilesFilePresent = true;
+	m_TeeProfilesFileDigest = sha256(Text.data(), Text.size());
+	const bool HasBom = Text.compare(0, 3, "\xef\xbb\xbf") == 0;
+	std::istringstream Input(std::move(Text));
+	if(HasBom)
+		Input.ignore(3);
 	std::string Line;
 	while(std::getline(Input, Line))
 	{
@@ -550,14 +603,16 @@ void CMenus::LoadTeeProfiles()
 		if(Command.empty() || Command.front() == '#')
 			continue;
 		CTeeProfile Profile;
-		if(Command != "add_profile" || !(Row >> Profile.m_Body >> Profile.m_Feet >> Profile.m_Flag >> Profile.m_Emote >>
-			std::quoted(Profile.m_Skin) >> std::quoted(Profile.m_Name) >> std::quoted(Profile.m_Clan)) ||
-			(Row >> std::ws).peek() != std::char_traits<char>::eof())
+		if(Command != "add_profile" || !(Row >> Profile.m_Body >> Profile.m_Feet >> Profile.m_Flag >> Profile.m_Emote) ||
+			!ValidProfileSelection(Profile.m_Flag, Profile.m_Emote) ||
+			!ReadProfileField(Row, Profile.m_Skin) || !ReadProfileField(Row, Profile.m_Name) || !ReadProfileField(Row, Profile.m_Clan) ||
+			((Row >> std::ws).peek() != std::char_traits<char>::eof() && Row.peek() != '#'))
 		{
 			m_TeeProfilesWritable = false;
 			m_pTeeProfileStatus = "The profiles file contains an invalid entry";
 			continue;
 		}
+		LimitProfileFields(Profile.m_Skin, Profile.m_Name, Profile.m_Clan);
 		m_vTeeProfiles.push_back(std::move(Profile));
 	}
 }
@@ -585,18 +640,34 @@ bool CMenus::SaveTeeProfiles(std::vector<CTeeProfile> vProfiles)
 		m_pTeeProfileStatus = "The profiles file is full";
 		return false;
 	}
-	IOHANDLE File = Storage()->OpenFile(PROFILES_TEMP, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+	char aTemp[IO_MAX_PATH_LENGTH];
+	IStorage::FormatTmpPath(aTemp, sizeof(aTemp), PROFILES_FILE);
+	IOHANDLE File = Storage()->OpenFile(aTemp, IOFLAG_WRITE, IStorage::TYPE_SAVE);
 	if(File)
 	{
 		const bool Written = io_write(File, Text.data(), Text.size()) == Text.size();
 		const bool Closed = io_close(File) == 0;
-		if(Written && Closed && Storage()->RenameFile(PROFILES_TEMP, PROFILES_FILE, IStorage::TYPE_SAVE))
+		// The profile editor caches the list. A second client or an external editor
+		// may have created, removed, or replaced the original since we read it.
+		SHA256_DIGEST Digest;
+		const bool Unchanged = m_TeeProfilesFilePresent ?
+			Storage()->CalculateHashes(PROFILES_FILE, IStorage::TYPE_SAVE, &Digest) && Digest == m_TeeProfilesFileDigest :
+			!Storage()->FileExists(PROFILES_FILE, IStorage::TYPE_SAVE);
+		if(!Unchanged)
 		{
-			m_vTeeProfiles = std::move(vProfiles);
+			Storage()->RemoveFile(aTemp, IStorage::TYPE_SAVE);
+			m_pTeeProfileStatus = "Profiles changed on disk. Restart before saving.";
+			return false;
+		}
+		if(Written && Closed && Storage()->RenameFile(aTemp, PROFILES_FILE, IStorage::TYPE_SAVE))
+		{
+			m_TeeProfilesFileDigest = sha256(Text.data(), Text.size());
+			m_TeeProfilesFilePresent = true;
 			m_pTeeProfileStatus = nullptr;
+			m_vTeeProfiles = std::move(vProfiles);
 			return true;
 		}
-		Storage()->RemoveFile(PROFILES_TEMP, IStorage::TYPE_SAVE);
+		Storage()->RemoveFile(aTemp, IStorage::TYPE_SAVE);
 	}
 	m_pTeeProfileStatus = "Could not save the profiles file";
 	return false;
@@ -641,18 +712,6 @@ void CMenus::RenderSettingsProfiles(CUIRect MainView)
 		SetNeedSendInfo();
 	}
 
-	const auto Filter = [&](int &Value, const char *pLabel) {
-		Options.HSplitTop(22.0f, &Row, &Options);
-		if(DoButton_CheckBox(&Value, pLabel, Value, &Row))
-			Value ^= 1;
-	};
-	Filter(g_Config.m_ClProfileSkin, "Save/Load Skin");
-	Filter(g_Config.m_ClProfileColors, "Save/Load Colors");
-	Filter(g_Config.m_ClProfileEmote, "Save/Load Emote");
-	Filter(g_Config.m_ClProfileName, "Save/Load Name");
-	Filter(g_Config.m_ClProfileClan, "Save/Load Clan");
-	Filter(g_Config.m_ClProfileFlag, "Save/Load Flag");
-
 	// The color switch belongs to the tee. A profile stores the palette independently.
 	const CTeeProfile Current{(int)Body, (int)Feet, Flag, Emote, Skin, Name, Clan};
 	const bool Selected = m_SelectedTeeProfile >= 0 && m_SelectedTeeProfile < (int)m_vTeeProfiles.size();
@@ -668,8 +727,8 @@ void CMenus::RenderSettingsProfiles(CUIRect MainView)
 			After.m_Clan = Profile.m_Clan;
 		if(g_Config.m_ClProfileFlag && Profile.m_Flag != -2)
 			After.m_Flag = Profile.m_Flag;
-		if(g_Config.m_ClProfileEmote && Profile.m_Emote >= 0)
-			After.m_Emote = std::min(Profile.m_Emote, (int)EMOTE_BLINK);
+		if(g_Config.m_ClProfileEmote && Profile.m_Emote != -1)
+			After.m_Emote = Profile.m_Emote;
 		if(g_Config.m_ClProfileColors && Profile.m_Body != -1 && Profile.m_Feet != -1)
 		{
 			After.m_Body = Profile.m_Body;
@@ -684,7 +743,7 @@ void CMenus::RenderSettingsProfiles(CUIRect MainView)
 		Info.m_Size = 50.0f;
 		vec2 Offset;
 		CRenderTools::GetRenderTeeOffsetToRenderedTee(CAnimState::GetIdle(), &Info, Offset);
-		RenderTools()->RenderTee(CAnimState::GetIdle(), &Info, std::clamp(Profile.m_Emote, 0, (int)EMOTE_BLINK), vec2(1, 0), Pos + Offset);
+		RenderTools()->RenderTee(CAnimState::GetIdle(), &Info, Profile.m_Emote == -1 ? Emote : Profile.m_Emote, vec2(1, 0), Pos + Offset);
 	};
 	const auto DrawFlag = [&](const CTeeProfile &Profile, float X, float Y) {
 		if(Profile.m_Flag != -2)
@@ -712,18 +771,33 @@ void CMenus::RenderSettingsProfiles(CUIRect MainView)
 		DrawPreview(After, "After Load");
 	}
 
+	const auto Filter = [&](int &Value, const char *pLabel) {
+		Options.HSplitTop(22.0f, &Row, &Options);
+		if(DoButton_CheckBox(&Value, pLabel, Value, &Row))
+			Value ^= 1;
+	};
+	Filter(g_Config.m_ClProfileSkin, "Save/Load Skin");
+	Filter(g_Config.m_ClProfileColors, "Save/Load Colors");
+	Filter(g_Config.m_ClProfileEmote, "Save/Load Emote");
+	Filter(g_Config.m_ClProfileName, "Save/Load Name");
+	Filter(g_Config.m_ClProfileClan, "Save/Load Clan");
+	Filter(g_Config.m_ClProfileFlag, "Save/Load Flag");
+
 	static CButtonContainer s_Load, s_Save, s_Delete, s_Override, s_File;
 	Actions.HSplitTop(30.0f, &Row, &Actions);
-	if(DoButton_Menu(&s_Load, Localize("Load"), 0, &Row) && Selected)
+	if(DoButton_Menu(&s_Load, Localize("Load"), 0, &Row))
 	{
-		str_copy(Skin, After.m_Skin.c_str());
-		str_copy(Name, After.m_Name.c_str());
-		str_copy(Clan, After.m_Clan.c_str());
-		Flag = After.m_Flag;
-		Emote = After.m_Emote;
-		Body = After.m_Body;
-		Feet = After.m_Feet;
-		m_SkinListScrollToSelected = true;
+		if(Selected)
+		{
+			str_copy(Skin, After.m_Skin.c_str());
+			str_copy(Name, After.m_Name.c_str());
+			str_copy(Clan, After.m_Clan.c_str());
+			Flag = After.m_Flag;
+			Emote = After.m_Emote;
+			Body = After.m_Body;
+			Feet = After.m_Feet;
+			m_SkinListScrollToSelected = true;
+		}
 		SetNeedSendInfo();
 	}
 	Actions.HSplitTop(5.0f, nullptr, &Actions);
@@ -758,8 +832,7 @@ void CMenus::RenderSettingsProfiles(CUIRect MainView)
 			else
 				vProfiles[m_SelectedTeeProfile] = std::move(Entry);
 		}
-		if(SaveTeeProfiles(std::move(vProfiles)) && m_SelectedTeeProfile >= (int)m_vTeeProfiles.size())
-			m_SelectedTeeProfile = -1;
+		SaveTeeProfiles(std::move(vProfiles));
 	}
 
 	static CListBox s_Profiles;
@@ -769,13 +842,32 @@ void CMenus::RenderSettingsProfiles(CUIRect MainView)
 		const auto Item = s_Profiles.DoNextItem(&Profile);
 		if(!Item.m_Visible)
 			continue;
+		const bool ShowPalette = UseColor != 0 && Profile.m_Body != -1 && Profile.m_Feet != -1;
 		CUIRect Text = Item.m_Rect;
-		DrawTee(Profile, vec2(Text.x + 30, Text.y + 25), UseColor != 0 && Profile.m_Body != -1 && Profile.m_Feet != -1);
-		Text.VSplitLeft(55.0f, nullptr, &Text);
+		DrawTee(Profile, vec2(Text.x + 30, Text.y + Text.h * 0.5f), ShowPalette);
+		Text.VSplitLeft(60.0f, nullptr, &Text);
+		if(ShowPalette)
+		{
+			CUIRect BodySample, FeetSample;
+			BodySample = {Text.x - 11.0f, Text.y + Text.h * 0.25f, 10.0f, Text.h * 0.25f};
+			FeetSample = {BodySample.x, BodySample.y + BodySample.h, BodySample.w, BodySample.h};
+			BodySample.Draw(color_cast<ColorRGBA>(ColorHSLA(Profile.m_Body).UnclampLighting(ColorHSLA::DARKEST_LGT)), 0, 0.0f);
+			FeetSample.Draw(color_cast<ColorRGBA>(ColorHSLA(Profile.m_Feet).UnclampLighting(ColorHSLA::DARKEST_LGT)), 0, 0.0f);
+		}
 		if(Profile.m_Flag != -2)
 		{
-			DrawFlag(Profile, Text.x + (Text.w - 40) / 2, Text.y + 27);
-			Text.h = 27.0f;
+			if(Text.w >= 90.0f)
+			{
+				CUIRect FlagArea;
+				Text.VSplitRight(60.0f, &Text, &FlagArea);
+				FlagArea.HMargin(10.0f, &FlagArea);
+				GameClient()->m_CountryFlags.Render(Profile.m_Flag, ColorRGBA(1, 1, 1, 1), FlagArea.x, FlagArea.y, FlagArea.w, FlagArea.h);
+			}
+			else
+			{
+				DrawFlag(Profile, Text.x + (Text.w - 40) / 2, Text.y + 27);
+				Text.h = 27.0f;
+			}
 		}
 		if(Profile.m_Name.empty() && Profile.m_Clan.empty())
 			Ui()->DoLabel(&Text, Profile.m_Skin.c_str(), 12.0f, TEXTALIGN_MC);
@@ -789,8 +881,7 @@ void CMenus::RenderSettingsProfiles(CUIRect MainView)
 	}
 	m_SelectedTeeProfile = s_Profiles.DoEnd();
 	Footer.VSplitLeft(130.0f, &Row, &Footer);
-	if(DoButton_Menu(&s_File, Localize("Profiles file"), 0, &Row) &&
-		(Storage()->FileExists(PROFILES_FILE, IStorage::TYPE_SAVE) || SaveTeeProfiles(m_vTeeProfiles)))
+	if(DoButton_Menu(&s_File, Localize("Profiles file"), 0, &Row))
 	{
 		char aPath[IO_MAX_PATH_LENGTH];
 		Storage()->GetCompletePath(IStorage::TYPE_SAVE, PROFILES_FILE, aPath, sizeof(aPath));

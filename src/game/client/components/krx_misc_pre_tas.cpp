@@ -29,7 +29,7 @@ namespace
 {
 #include "krx_name_data.h"
 	// MSVC's rand state and algorithm (Original 3f35fc); using libc rand on Linux changes
-	// the generator and its 15-bit range. The original stream starts with seed1.
+	// the generator and its 15-bit range. Only unseeded threads start at 1.
 	thread_local uint32_t s_ReferenceRand = 1;
 	const char *const s_apDdnetMods[] = {
 		"deen",
@@ -433,11 +433,9 @@ void CKrxMiscPreTas::OnInit()
 
 void CKrxMiscPreTas::OnReset()
 {
+	CancelVerify();
 	m_RepeatAfterTick = m_MentionAfterTick = 0;
 	m_NearFinish = false;
-	m_AutoVoted = false;
-	m_AutoVoteLastSeconds = -1;
-	m_AutoVoteDescription.clear();
 	m_aMods.fill(false);
 	m_aSuspects.fill(false);
 	// AutoVerify's completion/failure latch is process-global in the reference.
@@ -446,9 +444,11 @@ void CKrxMiscPreTas::OnReset()
 
 void CKrxMiscPreTas::OnShutdown()
 {
+	CancelVerify();
 	m_PredictionBenchmark.Stop();
 	const std::lock_guard<std::mutex> Lock(m_NotificationsMutex);
 	m_vNotifications.clear();
+	RestoreKillMessages();
 }
 
 void CKrxMiscPreTas::OnMessage(int MsgType, void *pRawMsg)
@@ -467,7 +467,7 @@ void CKrxMiscPreTas::OnMessage(int MsgType, void *pRawMsg)
 			Id != LocalId && GameClient()->m_aClients[Id].m_Active && str_length(pMsg->m_pMessage) >= g_Config.m_KrxChatRepeaterLength)
 		{
 			const std::string Repeated = RepeatedChat(pMsg->m_pMessage);
-			GameClient()->m_Chat.SendChat(0, Repeated.c_str());
+			GameClient()->m_Chat.SendAutomatic(Repeated.c_str());
 			// New 13610 keeps the same minimum five seconds; it only allows
 			// increasing the cooldown to ten. Original 33bc70, global6ae084.
 			m_RepeatAfterTick = Tick + std::clamp(g_Config.m_KrxChatRepeaterCooldown, 5, 10) * 50;
@@ -486,7 +486,7 @@ void CKrxMiscPreTas::OnMessage(int MsgType, void *pRawMsg)
 				return;
 			char aText[255];
 			str_format(aText, sizeof(aText), "%s: %s", GameClient()->m_aClients[OtherId].m_aName, Phrase.c_str());
-			GameClient()->m_Chat.SendChat(0, aText);
+			GameClient()->m_Chat.SendAutomatic(aText);
 		};
 		if(pMsg->m_Killer == LocalId)
 			Say(pMsg->m_Victim, m_vKillsays);
@@ -580,8 +580,6 @@ bool CKrxMiscPreTas::IsSuspicious(int Id) const
 
 void CKrxMiscPreTas::AutoVoteKick()
 {
-	if(!g_Config.m_KrxAutoVoteKick || g_Config.m_KrxAutoVoteKickMode != 1)
-		m_InvalidKickTarget = -2;
 	if(!g_Config.m_KrxAutoVoteKick || GameClient()->m_Voting.SecondsLeft() >= 0)
 		return;
 	const int LocalId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
@@ -590,29 +588,27 @@ void CKrxMiscPreTas::AutoVoteKick()
 	{
 		if(Target == LocalId || Target < 0 || Target >= MAX_CLIENTS || !GameClient()->m_aClients[Target].m_Active)
 		{
-			if(m_InvalidKickTarget != Target)
-			{
-				char aWarning[96];
-				str_format(aWarning, sizeof(aWarning), "Invalid specific target ID for AutoVoteKick: %d", Target);
-				if(g_Config.m_KrxNotifications)
-					Notify(1, "AutoVote", aWarning);
-				Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "AutoVote", aWarning);
-				m_InvalidKickTarget = Target;
-			}
+			char aWarning[96];
+			str_format(aWarning, sizeof(aWarning), "Invalid specific target ID for AutoVoteKick: %d", Target);
+			Notify(1, "AutoVote", aWarning);
+			Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "AutoVote", aWarning);
 			return;
 		}
-		m_InvalidKickTarget = -2;
 	}
 	else
 	{
 		std::vector<int> vIds;
-		for(int Id = 0; Id < std::min<int>(MAX_CLIENTS, 64); ++Id)
+		for(int Id = 0; Id < std::min<int>(MAX_CLIENTS, 128); ++Id)
 			if(Id != LocalId && GameClient()->m_aClients[Id].m_Active && GameClient()->m_aClients[Id].m_Team != TEAM_SPECTATORS && GameClient()->m_Teams.SameTeam(Id, LocalId))
 				vIds.push_back(Id);
 		if(vIds.empty())
 			return;
-		Target = vIds[ReferenceRand() % vIds.size()];
+		std::mt19937 Random(std::random_device{}());
+		Target = vIds[ReferenceUniform(Random, static_cast<uint32_t>(vIds.size()))];
 	}
+	const char *pReason = g_Config.m_KrxAutoVoteKickReason;
+	if(str_length(pReason) > 96 || str_find(pReason, "\"") || str_find(pReason, "\\") || str_find(pReason, ";") || str_find(pReason, "\n") || str_find(pReason, "\r"))
+		return;
 	char aCommand[128];
 	str_format(aCommand, sizeof(aCommand), "callvote kick %d \"%s\"", Target, g_Config.m_KrxAutoVoteKickReason);
 	Console()->ExecuteLine(aCommand, IConsole::CLIENT_ID_UNSPECIFIED);
@@ -648,7 +644,7 @@ void CKrxMiscPreTas::MassMention()
 		Message += ' ';
 		Message += GameClient()->m_aClients[Id].m_aName;
 	}
-	GameClient()->m_Chat.SendChat(0, Message.c_str());
+	GameClient()->m_Chat.SendAutomatic(Message.c_str());
 	m_MentionAfterTick = Tick + 250;
 }
 
@@ -689,18 +685,35 @@ void CKrxMiscPreTas::ChangeNameNearFinish()
 	}
 }
 
+void CKrxMiscPreTas::CancelVerify()
+{
+	if(m_pVerifyRequest && !m_pVerifyRequest->Done())
+		m_pVerifyRequest->Abort();
+	m_pVerifyRequest.reset();
+}
+
 void CKrxMiscPreTas::Verify()
 {
 	if(!g_Config.m_ClAutoVerify || m_Verified)
-		return;
-	std::shared_ptr<IHttpRequest> pRequest = HttpGet("https://ger10.ddnet.tw/");
-	pRequest->Timeout(CTimeout{10000, 0, 8000, 10});
-	Http()->Run(pRequest);
-	const int64_t Started = time_get_impl();
-	pRequest->Wait();
-	if(pRequest->State() == EHttpState::DONE)
 	{
-		dbg_msg("verify", "Verified client! Took %d ms", (int)((time_get_impl() - Started) * 1000 / time_freq()));
+		CancelVerify();
+		return;
+	}
+	if(!m_pVerifyRequest)
+	{
+		m_pVerifyRequest = HttpGet("https://ger10.ddnet.tw/");
+		m_pVerifyRequest->Timeout(CTimeout{10000, 30000, 8000, 10});
+		m_VerifyStarted = time_get_impl();
+		Http()->Run(m_pVerifyRequest);
+		return;
+	}
+	if(!m_pVerifyRequest->Done())
+		return;
+	const bool Success = m_pVerifyRequest->State() == EHttpState::DONE;
+	m_pVerifyRequest.reset();
+	if(Success)
+	{
+		dbg_msg("verify", "Verified client! Took %d ms", (int)((time_get_impl() - m_VerifyStarted) * 1000 / time_freq()));
 		m_Verified = true;
 	}
 	else
@@ -756,8 +769,8 @@ void CKrxMiscPreTas::RunVoting()
 
 void CKrxMiscPreTas::AutoVote()
 {
-	if(g_Config.m_KrxAutoVote && GameClient()->m_Voting.SecondsLeft() >= 0)
-		GameClient()->m_Voting.Vote(g_Config.m_KrxAutoVoteF4 ? -1 : 1);
+	if(g_Config.m_KrxAutoVote && GameClient()->m_Voting.CanAutoVote())
+		Console()->ExecuteLine(g_Config.m_KrxAutoVoteF4 ? "vote no" : "vote yes", IConsole::CLIENT_ID_UNSPECIFIED);
 }
 
 void CKrxMiscPreTas::BeforeInput()
@@ -776,25 +789,35 @@ void CKrxMiscPreTas::Notify(int Type, const char *pTitle, const char *pMessage, 
 	if(g_Config.m_KrxNotifications)
 	{
 		const std::lock_guard<std::mutex> Lock(m_NotificationsMutex);
-		m_vNotifications.push_back({Type, pTitle, pMessage, time_get_impl(), DurationMs});
+		const int64_t Now = time_get_impl();
+		// Repeated local warnings must also expire when the HUD is hidden.
+		const auto Expired = [Now](const CNotification &Entry) {
+			return (Now - Entry.m_Created) * 1000 >= Entry.m_DurationMs * time_freq();
+		};
+		if(!m_vNotifications.empty() && Expired(m_vNotifications.front()))
+			m_vNotifications.erase(std::remove_if(m_vNotifications.begin(), m_vNotifications.end(), Expired), m_vNotifications.end());
+		m_vNotifications.push_back({Type, pTitle, pMessage, Now, DurationMs});
 	}
 }
 
-void CKrxMiscPreTas::OnRender()
+void CKrxMiscPreTas::RestoreKillMessages()
 {
-	if(!g_Config.m_KrxNotifications)
-		return;
-	const std::lock_guard<std::mutex> Lock(m_NotificationsMutex);
-	// 30f680 reserves the kill-message corner while notifications are queued.
-	if(m_vNotifications.empty())
+	if(m_RestoreKillMessages)
 	{
-		if(m_RestoreKillMessages)
-		{
-			m_RestoreKillMessages = false;
-			g_Config.m_ClShowKillMessages = 1;
-		}
+		g_Config.m_ClShowKillMessages = 1;
+		m_RestoreKillMessages = false;
+	}
+}
+
+void CKrxMiscPreTas::RenderNotifications()
+{
+	const std::lock_guard<std::mutex> Lock(m_NotificationsMutex);
+	if(!g_Config.m_KrxNotifications || m_vNotifications.empty())
+	{
+		RestoreKillMessages();
 		return;
 	}
+	// The HUD precedes kill messages; chat restores the setting before menus or config saves.
 	if(g_Config.m_ClShowKillMessages)
 		m_RestoreKillMessages = true;
 	g_Config.m_ClShowKillMessages = 0;

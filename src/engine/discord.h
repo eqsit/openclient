@@ -13,6 +13,7 @@ class IDiscord : public IInterface
 public:
 	virtual void Initialize(bool Enabled, int ApplicationId, const char *pCustomId) {}
 	virtual void SetEnabled(bool Enabled) {}
+	virtual bool NeedsRestart(int ApplicationId, const char *pCustomId) const { return false; }
 	virtual void Update() = 0;
 
 	virtual void ClearGameInfo() = 0;
