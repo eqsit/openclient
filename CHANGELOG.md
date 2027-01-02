@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## v2.4.4
 
 - Fixed an extra jump on respawn when TAS auto-restarted a replay that ended with jump held.
 - Rewinding and stepping forward after switching characters now keeps main and dummy inputs on the correct tracks. Switching between KRX and NRX preserves each profile’s recording.
